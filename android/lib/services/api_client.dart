@@ -35,7 +35,7 @@ class ApiClient {
   }
 
   Future<AgentAccount> createAccount(String provider, String name,
-      {String? websiteUrl, String? region}) async {
+      {String? websiteUrl, String? region, String browser = 'auto'}) async {
     try {
       final r = await http.post(
         Uri.parse('$baseUrl/accounts'),
@@ -54,7 +54,7 @@ class ApiClient {
       // No backend: fall through to local save.
     }
     return _createLocalAccount(provider, name,
-        websiteUrl: websiteUrl, region: region);
+        websiteUrl: websiteUrl, region: region, browser: browser);
   }
 
   Future<void> updateAccount(AgentAccount account) async {
@@ -92,7 +92,7 @@ class ApiClient {
 
   Future<AgentAccount> _createLocalAccount(
       String provider, String name,
-      {String? websiteUrl, String? region}) async {
+      {String? websiteUrl, String? region, String browser = 'auto'}) async {
     final accounts = await _listLocalAccounts();
     final account = AgentAccount(
       id: 'local-${DateTime.now().millisecondsSinceEpoch}',
@@ -101,6 +101,7 @@ class ApiClient {
       status: 'needs_login',
       region: region ?? 'US-TX',
       websiteUrl: websiteUrl,
+      browser: browser,
     );
     accounts.add(account);
     await _storage.write(
