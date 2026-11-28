@@ -10,6 +10,6 @@ def test_account_isolation_fields():
 
 
 def test_provider_flags_are_honest():
-    p = Provider(slug="muse", display_name="Muse Meta", website_url="https://www.meta.ai/")
+    p = Provider(slug="muse", display_name="Muse Meta", website_url="https://muse.ai/")
     assert p.has_public_api is False
     assert p.webview_supported is False
