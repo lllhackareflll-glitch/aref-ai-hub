@@ -34,12 +34,17 @@ class ApiClient {
     return _listLocalAccounts();
   }
 
-  Future<AgentAccount> createAccount(String provider, String name) async {
+  Future<AgentAccount> createAccount(String provider, String name,
+      {String? websiteUrl}) async {
     try {
       final r = await http.post(
         Uri.parse('$baseUrl/accounts'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'provider_slug': provider, 'display_name': name}),
+        body: jsonEncode({
+          'provider_slug': provider,
+          'display_name': name,
+          if (websiteUrl != null) 'website_url': websiteUrl,
+        }),
       );
       if (r.statusCode == 201) {
         return AgentAccount.fromJson(jsonDecode(r.body));
@@ -47,7 +52,21 @@ class ApiClient {
     } catch (_) {
       // No backend: fall through to local save.
     }
-    return _createLocalAccount(provider, name);
+    return _createLocalAccount(provider, name, websiteUrl: websiteUrl);
+  }
+
+  Future<void> deleteAccount(String id) async {
+    try {
+      await http.delete(Uri.parse('$baseUrl/accounts/$id'));
+    } catch (_) {
+      // No backend: local delete below still runs.
+    }
+    final accounts = await _listLocalAccounts();
+    accounts.removeWhere((a) => a.id == id);
+    await _storage.write(
+      key: _accountsKey,
+      value: jsonEncode(accounts.map((a) => a.toJson()).toList()),
+    );
   }
 
   Future<List<AgentAccount>> _listLocalAccounts() async {
@@ -58,13 +77,14 @@ class ApiClient {
   }
 
   Future<AgentAccount> _createLocalAccount(
-      String provider, String name) async {
+      String provider, String name, {String? websiteUrl}) async {
     final accounts = await _listLocalAccounts();
     final account = AgentAccount(
       id: 'local-${DateTime.now().millisecondsSinceEpoch}',
       providerSlug: provider,
       displayName: name,
       status: 'needs_login',
+      websiteUrl: websiteUrl,
     );
     accounts.add(account);
     await _storage.write(
@@ -90,6 +110,15 @@ class ApiClient {
     } else {
       rooms.add(room);
     }
+    await _storage.write(
+      key: _conferencesKey,
+      value: ConferenceRoom.encodeList(rooms),
+    );
+  }
+
+  Future<void> deleteConference(String id) async {
+    final rooms = await listConferences();
+    rooms.removeWhere((r) => r.id == id);
     await _storage.write(
       key: _conferencesKey,
       value: ConferenceRoom.encodeList(rooms),
