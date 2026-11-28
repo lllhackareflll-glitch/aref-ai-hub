@@ -1,7 +1,7 @@
 {
   "slug": "muse",
   "display_name": "Muse Meta",
-  "website_url": "https://www.meta.ai/",
+  "website_url": "https://muse.ai/",
   "webview_embed": "untested",
   "system_browser_fallback": "supported",
   "official_api": "none",
