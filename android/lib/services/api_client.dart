@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../models/account.dart';
+import '../models/conference.dart';
 
 /// Backend client. Base URL is configurable; the app never embeds secrets.
 ///
@@ -16,6 +17,7 @@ class ApiClient {
   final String baseUrl;
   static const _storage = FlutterSecureStorage();
   static const _accountsKey = 'aref_ai_hub_accounts';
+  static const _conferencesKey = 'turkbot_conferences';
 
   ApiClient({this.baseUrl = 'http://10.0.2.2:8000'});
 
@@ -70,5 +72,27 @@ class ApiClient {
       value: jsonEncode(accounts.map((a) => a.toJson()).toList()),
     );
     return account;
+  }
+
+  // Conferences live on the device, same as accounts: no backend needed.
+
+  Future<List<ConferenceRoom>> listConferences() async {
+    final raw = await _storage.read(key: _conferencesKey);
+    if (raw == null || raw.isEmpty) return [];
+    return ConferenceRoom.decodeList(raw);
+  }
+
+  Future<void> saveConference(ConferenceRoom room) async {
+    final rooms = await listConferences();
+    final i = rooms.indexWhere((r) => r.id == room.id);
+    if (i >= 0) {
+      rooms[i] = room;
+    } else {
+      rooms.add(room);
+    }
+    await _storage.write(
+      key: _conferencesKey,
+      value: ConferenceRoom.encodeList(rooms),
+    );
   }
 }
