@@ -4,6 +4,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/account.dart';
 import '../services/browser_launcher.dart';
+import '../services/extension_service.dart';
+import '../services/geo_spoof_service.dart';
 import '../services/provider_urls.dart';
 
 /// A normal Chrome user-agent WITHOUT the WebView ("wv") marker.
@@ -46,8 +48,19 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   String _errorText = '';
   bool _loading = true;
   bool _cacheMissRetried = false;
+  String _injectJs = '';
 
   String get _url => providerUrlFor(widget.account);
+
+  Future<void> _injectCustomJs() async {
+    final controller = _controller;
+    if (controller == null || _injectJs.isEmpty) return;
+    try {
+      await controller.runJavaScript(_injectJs);
+    } catch (_) {
+      // Page not ready yet: the onPageFinished injection retries it.
+    }
+  }
 
   @override
   void initState() {
@@ -56,6 +69,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   }
 
   Future<void> _initWebView() async {
+    // Load the user's geo spoof + extensions once, so every page load
+    // injects them (WebView only — Chrome Custom Tabs cannot be scripted).
+    try {
+      final geo = await GeoSpoofStore().load();
+      final extJs = await ExtensionStore().enabledScriptsJs();
+      _injectJs = [
+        if (geo.enabled) geo.toJs(),
+        if (extJs.trim().isNotEmpty) extJs,
+      ].join('\n');
+    } catch (_) {
+      _injectJs = '';
+    }
     try {
       final controller = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -63,9 +88,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         ..setNavigationDelegate(NavigationDelegate(
           onPageStarted: (_) {
             if (mounted) setState(() => _loading = true);
+            _injectCustomJs();
           },
           onPageFinished: (_) {
             _cacheMissRetried = false;
+            _injectCustomJs();
             if (mounted) setState(() => _loading = false);
           },
           // Only a MAIN-FRAME error means the site itself failed to load.
@@ -90,10 +117,14 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           },
         ));
       _controller = controller;
-      // Drop stale cache entries left by older builds (cookies, and
-      // therefore logins, are untouched by clearCache).
-      await controller.clearCache();
-      await controller.loadRequest(Uri.parse(_url));
+      // First load waits until the WebViewWidget is mounted. On Windows
+      // the WebView2 platform controller does not exist before that, and
+      // calling loadRequest/clearCache earlier throws
+      // "Null check operator used on a null value" — the exact error
+      // the user saw on the computer.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _freshLoad();
+      });
     } catch (e) {
       // e.g. WebView2 runtime missing on Windows: show a readable
       // message instead of a blank white window.
@@ -132,13 +163,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     }
   }
 
-  Future<void> _goBack() async {
+  /// Back means: straight to the dashboard (میز مدیریت) — it must
+  /// never rewind the whole app or the page history step by step.
+  void _goHome() {
+    if (mounted) Navigator.popUntil(context, (route) => route.isFirst);
+  }
+
+  /// One step back inside the page itself (a separate button).
+  Future<void> _goBackInPage() async {
     final controller = _controller;
     if (controller != null && await controller.canGoBack()) {
       await controller.goBack();
-      return;
     }
-    if (mounted) Navigator.pop(context);
   }
 
   void _retry() {
@@ -151,17 +187,22 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     return PopScope(
       canPop: false,
       onPopInvoked: (didPop) {
-        if (!didPop) _goBack();
+        if (!didPop) _goHome();
       },
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
-            icon: const Icon(Icons.arrow_back),
-            tooltip: 'بازگشت',
-            onPressed: _goBack,
+            icon: const Icon(Icons.home),
+            tooltip: 'میز مدیریت',
+            onPressed: _goHome,
           ),
           title: Text(widget.account.displayName),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.undo),
+              tooltip: 'برگشت در صفحه',
+              onPressed: _goBackInPage,
+            ),
             IconButton(
               icon: const Icon(Icons.open_in_browser),
               tooltip: 'باز کردن در کروم',
@@ -174,20 +215,23 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             ),
           ],
         ),
-        body: _blocked
-            ? _BlockedView(
+        body: Stack(
+          children: [
+            // The WebView stays mounted even when the page is blocked:
+            // on Windows its platform controller is created only when
+            // this widget is in the tree, and retry needs it.
+            if (_controller != null)
+              WebViewWidget(controller: _controller!),
+            if (_loading && !_blocked)
+              const Center(child: CircularProgressIndicator()),
+            if (_blocked)
+              _BlockedView(
                 errorText: _errorText,
                 url: _url,
                 onRetry: _retry,
-              )
-            : Stack(
-                children: [
-                  if (_controller != null)
-                    WebViewWidget(controller: _controller!),
-                  if (_loading)
-                    const Center(child: CircularProgressIndicator()),
-                ],
               ),
+          ],
+        ),
       ),
     );
   }
@@ -206,43 +250,46 @@ class _BlockedView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isCacheMiss = errorText.contains('ERR_CACHE_MISS');
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              isCacheMiss
-                  ? 'صفحه از حافظه موقت باز نشد. اینترنت و VPN را بررسی کنید و دوباره تلاش کنید.'
-                  : 'این سرویس نمایش درون‌برنامه‌ای را مسدود کرده است.',
-              textAlign: TextAlign.center,
-            ),
-            if (errorText.isNotEmpty) ...[
-              const SizedBox(height: 12),
+    return Container(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               Text(
-                errorText,
+                isCacheMiss
+                    ? 'صفحه از حافظه موقت باز نشد. اینترنت و VPN را بررسی کنید و دوباره تلاش کنید.'
+                    : 'این سرویس نمایش درون‌برنامه‌ای را مسدود کرده است.',
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.grey),
+              ),
+              if (errorText.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  errorText,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.grey),
+                ),
+              ],
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: onRetry,
+                child: const Text('تلاش دوباره'),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: () => openInChrome(url),
+                child: const Text('باز کردن در کروم'),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: () => launchUrl(Uri.parse(url),
+                    mode: LaunchMode.externalApplication),
+                child: const Text('باز کردن در مرورگر سیستم'),
               ),
             ],
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: onRetry,
-              child: const Text('تلاش دوباره'),
-            ),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: () => openInChrome(url),
-              child: const Text('باز کردن در کروم'),
-            ),
-            const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: () =>
-                  launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
-              child: const Text('باز کردن در مرورگر سیستم'),
-            ),
-          ],
+          ),
         ),
       ),
     );
