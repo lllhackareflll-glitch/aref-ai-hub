@@ -8,7 +8,7 @@ router = APIRouter(prefix="/providers", tags=["providers"])
 PROVIDERS = [
     ProviderOut(
         slug="muse", display_name="Muse Meta",
-        website_url="https://www.meta.ai/",
+        website_url="https://muse.ai/",
         webview_supported=False,
         has_public_api=False,
         notes="No public API. Real website workspace via WebView where permitted; "
