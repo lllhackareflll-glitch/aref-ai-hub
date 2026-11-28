@@ -50,7 +50,10 @@ class ConferenceOut(BaseModel):
     brief: str
     member_account_ids: list[str]
     executor_account_id: str | None = None
+    supervisor_account_id: str | None = None
+    chief_account_id: str | None = None
     status: str
+    stage: str
 
 
 class ConclusionCreate(BaseModel):
@@ -60,3 +63,12 @@ class ConclusionCreate(BaseModel):
 
 class ExecutorPick(BaseModel):
     account_id: str = Field(..., min_length=1)
+
+
+class RolesPick(BaseModel):
+    """Voting result: executor runs the work, supervisor watches it,
+    chief has the final say. Any role may be left empty."""
+
+    executor_account_id: str | None = None
+    supervisor_account_id: str | None = None
+    chief_account_id: str | None = None
