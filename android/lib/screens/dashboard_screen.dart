@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
 import '../services/api_client.dart';
 import '../services/browser_launcher.dart';
+import '../services/settings_service.dart';
 import '../models/account.dart';
 import 'conference_screen.dart';
+import 'extensions_screen.dart';
+import 'geo_settings_screen.dart';
+import 'permissions_screen.dart';
+import 'settings_screen.dart';
 import 'workspace_screen.dart';
 
 /// Mission Control dashboard — Persian RTL, dark glass + gold.
@@ -33,6 +38,64 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) setState(() {});
   }
 
+  static const _providerLabels = {
+    'muse': 'Muse Meta',
+    'grok': 'Grok',
+    'chatgpt': 'ChatGPT',
+    'generic': 'سایر',
+  };
+
+  /// Accounts grouped by provider, alphabetical inside each group,
+  /// so a long list does not look piled up.
+  Map<String, List<AgentAccount>> _groupedAccounts() {
+    const order = ['muse', 'grok', 'chatgpt', 'generic'];
+    final groups = <String, List<AgentAccount>>{};
+    for (final a in accounts) {
+      groups.putIfAbsent(a.providerSlug, () => []).add(a);
+    }
+    for (final list in groups.values) {
+      list.sort((x, y) => x.displayName.compareTo(y.displayName));
+    }
+    final ordered = <String, List<AgentAccount>>{};
+    for (final slug in order) {
+      if (groups.containsKey(slug)) ordered[slug] = groups.remove(slug)!;
+    }
+    ordered.addAll(groups);
+    return ordered;
+  }
+
+  Widget _accountTile(AgentAccount a) {
+    return ListTile(
+      title: Text(a.displayName),
+      subtitle: Text('${a.providerSlug} • ${a.status} • ${a.region}'),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            icon: const Icon(Icons.edit),
+            tooltip: 'ویرایش نام',
+            onPressed: () => _editAccount(a),
+          ),
+          IconButton(
+            icon: const Icon(Icons.web),
+            tooltip: 'مرورگر داخلی',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => WorkspaceScreen(account: a)),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete),
+            tooltip: 'حذف حساب',
+            onPressed: () => _deleteAccount(a),
+          ),
+        ],
+      ),
+      onTap: () => openProvider(context, a),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -49,6 +112,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 MaterialPageRoute(
                     builder: (_) => const ConferenceListScreen()),
               ),
+            ),
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert),
+              tooltip: 'بیشتر',
+              onSelected: (value) {
+                if (value == 'settings') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const SettingsScreen()),
+                  );
+                } else if (value == 'permissions') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const PermissionsScreen()),
+                  );
+                } else if (value == 'extensions') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const ExtensionsScreen()),
+                  );
+                } else if (value == 'geo') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const GeoSettingsScreen()),
+                  );
+                }
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: 'settings',
+                  child: Text('تنظیمات'),
+                ),
+                PopupMenuItem(
+                  value: 'permissions',
+                  child: Text('مجوزهای دستگاه'),
+                ),
+                PopupMenuItem(
+                  value: 'extensions',
+                  child: Text('افزونه‌ها'),
+                ),
+                PopupMenuItem(
+                  value: 'geo',
+                  child: Text('موقعیت جغرافیایی'),
+                ),
+              ],
             ),
             IconButton(
               icon: const Icon(Icons.help_outline),
@@ -77,31 +189,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 padding: EdgeInsets.symmetric(vertical: 24),
                 child: Text('هنوز حسابی اضافه نشده است.'),
               ),
-            for (final a in accounts)
-              ListTile(
-                title: Text(a.displayName),
-                subtitle: Text('${a.providerSlug} • ${a.status} • ${a.region}'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.web),
-                      tooltip: 'مرورگر داخلی',
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => WorkspaceScreen(account: a)),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.delete),
-                      tooltip: 'حذف حساب',
-                      onPressed: () => _deleteAccount(a),
-                    ),
-                  ],
+            for (final group in _groupedAccounts().entries) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 16, bottom: 4),
+                child: Text(
+                  _providerLabels[group.key] ?? group.key,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFFD4AF37),
+                  ),
                 ),
-                onTap: () => openProvider(context, a),
               ),
+              for (final a in group.value) _accountTile(a),
+            ],
           ],
         ),
         floatingActionButton: FloatingActionButton(
@@ -111,6 +212,91 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _editAccount(AgentAccount account) async {
+    final nameController = TextEditingController(text: account.displayName);
+    final urlController =
+        TextEditingController(text: account.websiteUrl ?? '');
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('ویرایش حساب'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                decoration: const InputDecoration(labelText: 'نام حساب'),
+              ),
+              if (account.providerSlug == 'generic') ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: urlController,
+                  decoration: const InputDecoration(
+                    labelText: 'آدرس ایجنت',
+                    hintText: 'https://example.com',
+                  ),
+                  textDirection: TextDirection.ltr,
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('ذخیره'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result != true) return;
+    final name = nameController.text.trim();
+    if (name.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('نام حساب را وارد کنید.')),
+        );
+      }
+      return;
+    }
+    String? websiteUrl = account.websiteUrl;
+    if (account.providerSlug == 'generic') {
+      websiteUrl = urlController.text.trim();
+      if (!websiteUrl.startsWith('http://') &&
+          !websiteUrl.startsWith('https://')) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+                content: Text('آدرس ایجنت باید با http:// یا https:// شروع شود.')),
+          );
+        }
+        return;
+      }
+    }
+    final updated = AgentAccount(
+      id: account.id,
+      providerSlug: account.providerSlug,
+      displayName: name,
+      status: account.status,
+      region: account.region,
+      lastActivityAt: account.lastActivityAt,
+      websiteUrl: websiteUrl,
+    );
+    await api.updateAccount(updated);
+    await _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('نام حساب ویرایش شد.')),
+      );
+    }
   }
 
   Future<void> _deleteAccount(AgentAccount account) async {
@@ -231,7 +417,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     }
     try {
-      await api.createAccount(provider, name, websiteUrl: websiteUrl);
+      final settings = await AppSettingsStore().load();
+      await api.createAccount(provider, name,
+          websiteUrl: websiteUrl, region: settings.defaultRegion);
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
