@@ -166,7 +166,14 @@ class ConferenceRoom(Base):
     executor_account_id = Column(
         String(36), ForeignKey("agent_accounts.id"), nullable=True
     )
+    supervisor_account_id = Column(
+        String(36), ForeignKey("agent_accounts.id"), nullable=True
+    )
+    chief_account_id = Column(
+        String(36), ForeignKey("agent_accounts.id"), nullable=True
+    )
     status = Column(String(50), default="open", nullable=False)
+    stage = Column(String(50), default="discussion", nullable=False)
     created_at = Column(DateTime, default=dt.datetime.utcnow, nullable=False)
     notes = relationship("ConferenceNote", back_populates="room")
 
