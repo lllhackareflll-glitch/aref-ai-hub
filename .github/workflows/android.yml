@@ -21,18 +21,21 @@ jobs:
           if [ ! -d android ]; then
             flutter create --platforms=android .
           fi
-      - name: Use Kotlin 2.1.0 for Android build
+      - name: Use Kotlin 2.1.0 and AGP 7.3.1 for Android build
         working-directory: android
         run: |
           if [ -f android/settings.gradle ]; then
-            sed -i '/org.jetbrains.kotlin.android/s/version "[0-9.]*"/version "2.1.0"/' android/settings.gradle
+            SETTINGS=android/settings.gradle
           elif [ -f android/settings.gradle.kts ]; then
-            sed -i '/org.jetbrains.kotlin.android/s/version "[0-9.]*"/version "2.1.0"/' android/settings.gradle.kts
+            SETTINGS=android/settings.gradle.kts
           else
             echo "No scaffolded Android settings.gradle file found" >&2
             exit 1
           fi
-          grep -n "org.jetbrains.kotlin.android" android/settings.gradle*
+          sed -i '/org.jetbrains.kotlin.android/s/version "[0-9.]*"/version "2.1.0"/' "$SETTINGS"
+          sed -i '/com.android.application/s/version "[0-9.]*"/version "7.3.1"/' "$SETTINGS"
+          grep -nE "org.jetbrains.kotlin.android|com.android.application" "$SETTINGS"
+          grep -q 'com.android.application.*version "7.3.1"' "$SETTINGS" || { echo "AGP version was not set to 7.3.1 in $SETTINGS" >&2; exit 1; }
       - name: Install dependencies
         working-directory: android
         run: flutter pub get
