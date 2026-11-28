@@ -43,7 +43,7 @@ Future<bool> openInFirefox(String url) async {
   }
 }
 
-String _chromeProfileName(String accountId) {
+String chromeProfileName(String accountId) {
   final safe = accountId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
   return 'TurkBot_$safe';
 }
@@ -124,7 +124,7 @@ Future<void> openProvider(
   }
   if (choice != 'webview') {
     try {
-      await openInChrome(url, profileName: _chromeProfileName(account.id));
+      await openInChrome(url, profileName: chromeProfileName(account.id));
       return;
     } catch (_) {
       // Chrome unavailable: fall through to the WebView.
