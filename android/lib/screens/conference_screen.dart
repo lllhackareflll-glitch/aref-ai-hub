@@ -39,6 +39,38 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _renameRoom(ConferenceRoom room) async {
+    final nameController = TextEditingController(text: room.title);
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('ویرایش نام کنفرانس'),
+          content: TextField(
+            controller: nameController,
+            decoration: const InputDecoration(labelText: 'نام کنفرانس'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('ذخیره'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result != true) return;
+    final name = nameController.text.trim();
+    if (name.isEmpty) return;
+    await api.saveConference(room.copyWith(title: name));
+    _load();
+  }
+
   Future<void> _deleteRoom(ConferenceRoom room) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -64,6 +96,11 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
   }
 
   Future<void> _createRoom() async {
+    // Reload accounts fresh: a stale list would wrongly block creation
+    // right after the user added an account.
+    try {
+      accounts = await api.listAccounts();
+    } catch (_) {}
     if (accounts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('اول از دکمه + یک حساب اضافه کنید.')),
@@ -156,7 +193,16 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
       brief: briefController.text.trim(),
       memberIds: selected.toList(),
     );
-    await api.saveConference(room);
+    try {
+      await api.saveConference(room);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ساخت کنفرانس ناموفق بود: $e')),
+        );
+      }
+      return;
+    }
     await _load();
   }
 
@@ -201,6 +247,11 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          IconButton(
+                            icon: const Icon(Icons.edit),
+                            tooltip: 'ویرایش نام',
+                            onPressed: () => _renameRoom(r),
+                          ),
                           IconButton(
                             icon: const Icon(Icons.delete),
                             tooltip: 'حذف',
@@ -287,8 +338,17 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
       final text = e.value.text.trim();
       if (text.isNotEmpty) conclusions[e.key] = text;
     }
-    room = room.copyWith(conclusions: conclusions);
-    await api.saveConference(room);
+    try {
+      room = room.copyWith(conclusions: conclusions);
+      await api.saveConference(room);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ذخیره نشد: $e')),
+        );
+      }
+      return;
+    }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('نتیجه‌ها ذخیره شد.')),
@@ -299,29 +359,53 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
 
   Future<void> _saveRoles() async {
     final stage = room.executorId != null ? 'running' : 'voting';
-    room = room.copyWith(stage: stage, status: stage == 'running' ? 'decided' : room.status);
-    await api.saveConference(room);
+    try {
+      room = room.copyWith(stage: stage, status: stage == 'running' ? 'decided' : room.status);
+      await api.saveConference(room);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ذخیره نشد: $e')),
+        );
+      }
+      return;
+    }
     setState(() {});
   }
 
   Future<void> _pickRole(String role, String? memberId) async {
-    switch (role) {
-      case 'executor':
-        room = room.copyWith(executorId: memberId);
-        break;
-      case 'supervisor':
-        room = room.copyWith(supervisorId: memberId);
-        break;
-      case 'chief':
-        room = room.copyWith(chiefId: memberId);
-        break;
+    try {
+      switch (role) {
+        case 'executor':
+          room = memberId == null
+              ? room.copyWith(clearExecutor: true)
+              : room.copyWith(executorId: memberId);
+          break;
+        case 'supervisor':
+          room = memberId == null
+              ? room.copyWith(clearSupervisor: true)
+              : room.copyWith(supervisorId: memberId);
+          break;
+        case 'chief':
+          room = memberId == null
+              ? room.copyWith(clearChief: true)
+              : room.copyWith(chiefId: memberId);
+          break;
+      }
+      if (room.executorId != null &&
+          room.supervisorId != null &&
+          room.chiefId != null) {
+        room = room.copyWith(stage: 'voting');
+      }
+      await api.saveConference(room);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ذخیره نشد: $e')),
+        );
+      }
+      return;
     }
-    if (room.executorId != null &&
-        room.supervisorId != null &&
-        room.chiefId != null) {
-      room = room.copyWith(stage: 'voting');
-    }
-    await api.saveConference(room);
     setState(() {});
   }
 
@@ -352,8 +436,12 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   Widget _memberDropdown(String label, String? value, String role) {
     final members =
         room.memberIds.map(_account).whereType<AgentAccount>().toList();
+    // A stored role may point at an account that was deleted since:
+    // guard the value, or the dropdown crashes (no matching item).
+    final safeValue =
+        (value != null && members.any((m) => m.id == value)) ? value : null;
     return DropdownButtonFormField<String>(
-      value: value,
+      value: safeValue,
       decoration: InputDecoration(labelText: label),
       items: [
         const DropdownMenuItem(value: null, child: Text('— انتخاب —')),
