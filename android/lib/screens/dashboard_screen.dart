@@ -37,7 +37,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       textDirection: TextDirection.rtl,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('AREF AI HUB — مرکز فرماندهی'),
+          title: const Text('TurkBot — مرکز فرماندهی'),
           actions: [
             IconButton(
               icon: const Icon(Icons.help_outline),
