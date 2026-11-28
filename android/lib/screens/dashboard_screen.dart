@@ -79,13 +79,92 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
         floatingActionButton: FloatingActionButton(
-          onPressed: () async {
-            await api.createAccount('muse', 'Muse ${accounts.length + 1}');
-            _load();
-          },
+          onPressed: _showAddAccountDialog,
+          tooltip: 'افزودن حساب',
           child: const Icon(Icons.add),
         ),
       ),
     );
+  }
+
+  Future<void> _showAddAccountDialog() async {
+    const providers = {
+      'muse': 'Muse Meta',
+      'grok': 'Grok',
+      'chatgpt': 'ChatGPT',
+    };
+    String provider = 'muse';
+    final nameController = TextEditingController();
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('افزودن حساب'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: provider,
+                  decoration: const InputDecoration(labelText: 'سرویس'),
+                  items: providers.entries
+                      .map((e) => DropdownMenuItem(
+                            value: e.key,
+                            child: Text(e.value),
+                          ))
+                      .toList(),
+                  onChanged: (v) =>
+                      setDialogState(() => provider = v ?? 'muse'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'نام حساب',
+                    hintText: 'مثلاً Muse شخصی',
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('لغو'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('افزودن'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (result != true) return;
+    final name = nameController.text.trim();
+    if (name.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('نام حساب را وارد کنید.')),
+        );
+      }
+      return;
+    }
+    try {
+      await api.createAccount(provider, name);
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('حساب «$name» اضافه شد.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('افزودن حساب ناموفق بود: $e')),
+        );
+      }
+    }
   }
 }
