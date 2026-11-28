@@ -25,9 +25,9 @@ String _browserUserAgent() {
 
 /// Real provider website inside the app's own browser, with a
 /// system-browser fallback only when the provider blocks loading.
-/// Nothing here is a fake chat. Back navigation always works: the
-/// system back button first goes back inside the page, then leaves
-/// the workspace — the user is never stuck on one screen.
+/// Nothing here is a fake chat. Back always goes straight home to the
+/// dashboard (میز مدیریت); a separate button goes back inside the
+/// page. The user is never stuck on one screen.
 ///
 /// ERR_CACHE_MISS note: Android WebView shows net::ERR_CACHE_MISS
 /// when it tries to replay a POST navigation (login redirects, or a
@@ -182,6 +182,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     _freshLoad();
   }
 
+  /// Log out of the shared browser session and load a fresh login
+  /// page, so a different account can sign in here.
+  Future<void> _freshLogin() async {
+    try {
+      await WebViewCookieManager().clearCookies();
+    } catch (_) {
+      // Cookies already clear or unavailable.
+    }
+    _retry();
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -204,9 +215,15 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               onPressed: _goBackInPage,
             ),
             IconButton(
+              icon: const Icon(Icons.logout),
+              tooltip: 'خروج و ورود تازه',
+              onPressed: _freshLogin,
+            ),
+            IconButton(
               icon: const Icon(Icons.open_in_browser),
               tooltip: 'باز کردن در کروم',
-              onPressed: () => openInChrome(_url),
+              onPressed: () => openInChrome(_url,
+                  profileName: chromeProfileName(widget.account.id)),
             ),
             IconButton(
               icon: const Icon(Icons.refresh),
@@ -228,6 +245,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               _BlockedView(
                 errorText: _errorText,
                 url: _url,
+                profileName: chromeProfileName(widget.account.id),
                 onRetry: _retry,
               ),
           ],
@@ -240,10 +258,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
 class _BlockedView extends StatelessWidget {
   final String errorText;
   final String url;
+  final String profileName;
   final VoidCallback onRetry;
   const _BlockedView({
     required this.errorText,
     required this.url,
+    required this.profileName,
     required this.onRetry,
   });
 
@@ -279,7 +299,7 @@ class _BlockedView extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               ElevatedButton(
-                onPressed: () => openInChrome(url),
+                onPressed: () => openInChrome(url, profileName: profileName),
                 child: const Text('باز کردن در کروم'),
               ),
               const SizedBox(height: 12),
