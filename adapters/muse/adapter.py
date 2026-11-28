@@ -4,7 +4,7 @@ from adapters.base import BaseAdapter, Capability
 ADAPTER = BaseAdapter(
     slug="muse",
     display_name="Muse Meta",
-    website_url="https://www.meta.ai/",
+    website_url="https://muse.ai/",
     capability=Capability(
         webview_embed="untested",
         system_browser_fallback="supported",
