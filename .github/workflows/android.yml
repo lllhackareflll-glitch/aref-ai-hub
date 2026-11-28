@@ -21,6 +21,10 @@ jobs:
           if [ ! -d android ]; then
             flutter create --platforms=android .
           fi
+      - name: Set Android app label to TurkBot
+        working-directory: android
+        run: |
+          sed -i 's/android:label="[^"]*"/android:label="TurkBot"/' android/app/src/main/AndroidManifest.xml
       - name: Use Kotlin 2.1.0 and AGP 7.3.1 for Android build
         working-directory: android
         run: |
