@@ -1,4 +1,3 @@
-
 name: Android APK
 on:
   push:
@@ -22,6 +21,18 @@ jobs:
           if [ ! -d android ]; then
             flutter create --platforms=android .
           fi
+      - name: Use Kotlin 2.1.0 for Android build
+        working-directory: android
+        run: |
+          if [ -f android/settings.gradle ]; then
+            sed -i '/org.jetbrains.kotlin.android/s/version "[0-9.]*"/version "2.1.0"/' android/settings.gradle
+          elif [ -f android/settings.gradle.kts ]; then
+            sed -i '/org.jetbrains.kotlin.android/s/version "[0-9.]*"/version "2.1.0"/' android/settings.gradle.kts
+          else
+            echo "No scaffolded Android settings.gradle file found" >&2
+            exit 1
+          fi
+          grep -n "org.jetbrains.kotlin.android" android/settings.gradle*
       - name: Install dependencies
         working-directory: android
         run: flutter pub get
