@@ -1,0 +1,44 @@
+
+name: Windows EXE
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.0"
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+      # Flutter project root is android/ (pubspec.yaml + lib/).
+      # There is no android/windows runner folder in the repo yet, so
+      # scaffold it once; skip if it already exists so a customised
+      # runner is never overwritten. This matches windows/build-windows.ps1.
+      - name: Scaffold Windows runner if missing
+        working-directory: android
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "windows")) { flutter create --platforms=windows . }
+      - name: Install dependencies
+        working-directory: android
+        run: flutter pub get
+      - name: Build Windows release
+        working-directory: android
+        run: flutter build windows --release
+      # windows/installer.iss reads ..\android\build\windows\x64\runner\Release\*
+      # and writes the installer to windows/Output/ by default.
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup not found at $iscc" }
+          & $iscc windows\installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aref-ai-hub-windows
+          path: windows/Output/*.exe
