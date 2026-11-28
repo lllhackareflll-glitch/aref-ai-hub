@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/api_client.dart';
 import '../models/account.dart';
+import 'conference_screen.dart';
 import 'workspace_screen.dart';
 
 /// Mission Control dashboard — Persian RTL, dark glass + gold.
@@ -39,6 +40,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         appBar: AppBar(
           title: const Text('TurkBot — مرکز فرماندهی'),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.groups),
+              tooltip: 'کنفرانس‌ها',
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const ConferenceListScreen()),
+              ),
+            ),
             IconButton(
               icon: const Icon(Icons.help_outline),
               tooltip: 'راهنما',
