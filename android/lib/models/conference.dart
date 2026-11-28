@@ -48,6 +48,9 @@ class ConferenceRoom {
     String? chiefId,
     String? status,
     String? stage,
+    bool clearExecutor = false,
+    bool clearSupervisor = false,
+    bool clearChief = false,
   }) =>
       ConferenceRoom(
         id: id,
@@ -55,9 +58,10 @@ class ConferenceRoom {
         brief: brief ?? this.brief,
         memberIds: memberIds ?? this.memberIds,
         conclusions: conclusions ?? this.conclusions,
-        executorId: executorId ?? this.executorId,
-        supervisorId: supervisorId ?? this.supervisorId,
-        chiefId: chiefId ?? this.chiefId,
+        executorId: clearExecutor ? null : (executorId ?? this.executorId),
+        supervisorId:
+            clearSupervisor ? null : (supervisorId ?? this.supervisorId),
+        chiefId: clearChief ? null : (chiefId ?? this.chiefId),
         status: status ?? this.status,
         stage: stage ?? this.stage,
       );
