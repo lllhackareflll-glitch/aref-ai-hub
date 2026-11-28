@@ -36,3 +36,27 @@ class ProviderOut(BaseModel):
     webview_supported: bool
     has_public_api: bool
     notes: str
+
+
+class ConferenceCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=500)
+    brief: str = Field(..., min_length=1)
+    member_account_ids: list[str] = Field(..., min_length=2)
+
+
+class ConferenceOut(BaseModel):
+    id: str
+    title: str
+    brief: str
+    member_account_ids: list[str]
+    executor_account_id: str | None = None
+    status: str
+
+
+class ConclusionCreate(BaseModel):
+    account_id: str = Field(..., min_length=1)
+    conclusion: str = Field(..., min_length=1)
+
+
+class ExecutorPick(BaseModel):
+    account_id: str = Field(..., min_length=1)
