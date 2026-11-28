@@ -148,6 +148,41 @@ class Attachment(Base):
     created_at = Column(DateTime, default=dt.datetime.utcnow, nullable=False)
 
 
+class ConferenceRoom(Base):
+    """A conference: several accounts analyse ONE brief; each writes a
+    conclusion; one member is picked as the executor that runs the work.
+
+    Members never talk to each other directly (no provider offers an
+    API for that); the room is the record of the shared brief, the
+    collected conclusions and the executor choice.
+    """
+
+    __tablename__ = "conference_rooms"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    user_id = Column(String(36), ForeignKey("users.id"), nullable=False)
+    title = Column(String(500), nullable=False)
+    brief = Column(Text, nullable=False)
+    member_ids_json = Column(Text, nullable=False, default="[]")
+    executor_account_id = Column(
+        String(36), ForeignKey("agent_accounts.id"), nullable=True
+    )
+    status = Column(String(50), default="open", nullable=False)
+    created_at = Column(DateTime, default=dt.datetime.utcnow, nullable=False)
+    notes = relationship("ConferenceNote", back_populates="room")
+
+
+class ConferenceNote(Base):
+    """One member's conclusion inside a conference room."""
+
+    __tablename__ = "conference_notes"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    room_id = Column(String(36), ForeignKey("conference_rooms.id"), nullable=False)
+    account_id = Column(String(36), ForeignKey("agent_accounts.id"), nullable=False)
+    conclusion = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=dt.datetime.utcnow, nullable=False)
+    room = relationship("ConferenceRoom", back_populates="notes")
+
+
 class Workflow(Base):
     __tablename__ = "workflows"
     id = Column(String(36), primary_key=True, default=_uuid)
