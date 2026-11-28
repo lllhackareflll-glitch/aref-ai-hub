@@ -137,6 +137,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   const Text('مرورگر پیش‌فرض:',
                       style: TextStyle(fontWeight: FontWeight.bold)),
+                  const Text(
+                    'یک مرورگر فقط یک ورود را نگه می‌دارد؛ برای اینکه هر حساب ورود خودش را داشته باشد (کلون شود)، در ویرایش هر حساب مرورگر خودش را انتخاب کنید — روی کامپیوتر هر حساب پروفایل کروم خودش را می‌گیرد.',
+                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                  ),
                   RadioListTile<String>(
                     title: const Text('کروم'),
                     subtitle: const Text(
