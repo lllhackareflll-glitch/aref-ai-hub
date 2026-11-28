@@ -20,7 +20,7 @@ app.include_router(accounts.router)
 app.include_router(tasks.router)
 
 SEED_PROVIDERS = [
-    ("muse", "Muse Meta", "https://www.meta.ai/"),
+    ("muse", "Muse Meta", "https://muse.ai/"),
     ("grok", "Grok", "https://grok.com/"),
     ("chatgpt", "ChatGPT", "https://chatgpt.com/"),
     ("generic", "Other AI", ""),
