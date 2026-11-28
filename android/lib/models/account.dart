@@ -7,6 +7,9 @@ class AgentAccount {
   final String status; // needs_login | connected | paused | expired
   final String region; // e.g. US-TX
   final DateTime? lastActivityAt;
+  /// Custom website for a user-added agent (providerSlug 'generic').
+  /// When set, it wins over the built-in provider URL table.
+  final String? websiteUrl;
 
   const AgentAccount({
     required this.id,
@@ -15,6 +18,7 @@ class AgentAccount {
     this.status = 'needs_login',
     this.region = 'US-TX',
     this.lastActivityAt,
+    this.websiteUrl,
   });
 
   factory AgentAccount.fromJson(Map<String, dynamic> j) => AgentAccount(
@@ -23,6 +27,7 @@ class AgentAccount {
         displayName: j['display_name'] as String,
         status: j['status'] as String? ?? 'needs_login',
         region: j['region'] as String? ?? 'US-TX',
+        websiteUrl: j['website_url'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -31,5 +36,6 @@ class AgentAccount {
         'display_name': displayName,
         'status': status,
         'region': region,
+        'website_url': websiteUrl,
       };
 }
