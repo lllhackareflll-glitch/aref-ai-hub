@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .database import Base, engine
 from .models import Provider
-from .routers import accounts, providers, tasks
+from .routers import accounts, conferences, providers, tasks
 
 app = FastAPI(title="AREF AI HUB", version="0.1.0", docs_url="/docs")
 app.add_middleware(
@@ -18,6 +18,7 @@ app.add_middleware(
 app.include_router(providers.router)
 app.include_router(accounts.router)
 app.include_router(tasks.router)
+app.include_router(conferences.router)
 
 SEED_PROVIDERS = [
     ("muse", "Muse Meta", "https://muse.ai/"),
