@@ -16,6 +16,7 @@ dependencies:
   url_launcher: ^6.3.0
   flutter_custom_tabs: ^2.0.0
   permission_handler: ^11.3.0
+  android_intent_plus: ^4.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
