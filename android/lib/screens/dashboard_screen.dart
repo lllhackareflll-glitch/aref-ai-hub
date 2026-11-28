@@ -45,6 +45,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     'generic': 'سایر',
   };
 
+  static const _browserLabels = {
+    'auto': 'خودکار',
+    'chrome': 'کروم',
+    'kiwi': 'کیوی',
+    'firefox': 'فایرفاکس',
+    'webview': 'مرورگر داخلی',
+  };
+
   /// Accounts grouped by provider, alphabetical inside each group,
   /// so a long list does not look piled up.
   Map<String, List<AgentAccount>> _groupedAccounts() {
@@ -67,7 +75,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _accountTile(AgentAccount a) {
     return ListTile(
       title: Text(a.displayName),
-      subtitle: Text('${a.providerSlug} • ${a.status} • ${a.region}'),
+      subtitle: Text(
+          '${a.providerSlug} • ${a.status} • ${a.region} • ${_browserLabels[a.browser] ?? a.browser}'),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -177,9 +186,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: Padding(
                   padding: EdgeInsets.all(16),
                   child: Text(
-                    'راهنما: ۱) یک حساب اضافه کنید ۲) روی آن بزنید تا فضای کاری '
-                    'واقعی سرویس باز شود ۳) در همان صفحه وارد شوید ۴) دستور را '
-                    'در همان حساب بدهید. Muse Meta API عمومی ندارد؛ ورود دستی است.',
+                    'راهنما: ۱) با دکمه + یک حساب اضافه کنید و برایش مرورگر انتخاب کنید — هر حساب برای اینکه ورود خودش را داشته باشد باید مرورگر خودش را داشته باشد ۲) روی حساب بزنید تا در مرورگرش باز شود و همان‌جا وارد شوید ۳) دکمه خانه شما را مستقیم به میز مدیریت برمی‌گرداند ۴) در فضای کاری، دکمه «خروج و ورود تازه» ورود را پاک می‌کند تا با حساب دیگری وارد شوید. Muse Meta API عمومی ندارد؛ ورود دستی است.',
                   ),
                 ),
               ),
