@@ -3,11 +3,19 @@ import 'package:flutter/services.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/api_client.dart';
-import 'workspace_screen.dart';
+import '../services/browser_launcher.dart';
 
 /// Conference rooms: several connected AI accounts analyse ONE brief
-/// from the user. Each member's conclusion is collected in the room,
-/// and one member is picked as the executor that actually runs the work.
+/// from the user. The room works like a group chat: the brief is the
+/// first message, each member's conclusion appears as its own message,
+/// and after the discussion the members are voted into roles — one
+/// executor (مجری) runs the work, one supervisor (ناظر) watches it,
+/// one chief (ریس) has the final say.
+///
+/// The agents answer in their own workspaces (each provider's own
+/// chat); the room gathers their conclusions here. No provider offers
+/// an API for agents to talk to each other directly, so nothing here
+/// pretends they do.
 class ConferenceListScreen extends StatefulWidget {
   const ConferenceListScreen({super.key});
   @override
@@ -29,6 +37,30 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
     rooms = await api.listConferences();
     accounts = await api.listAccounts();
     if (mounted) setState(() {});
+  }
+
+  Future<void> _deleteRoom(ConferenceRoom room) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('حذف کنفرانس'),
+        content: Text('کنفرانس «${room.title}» حذف شود؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('لغو'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await api.deleteConference(room.id);
+      _load();
+    }
   }
 
   Future<void> _createRoom() async {
@@ -128,6 +160,19 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
     await _load();
   }
 
+  String _stageLabel(ConferenceRoom r) {
+    switch (r.stage) {
+      case 'voting':
+        return 'رای‌گیری نقش‌ها';
+      case 'running':
+        return 'در حال اجرا';
+      case 'done':
+        return 'انجام شد';
+      default:
+        return 'در حال گفت‌وگو';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -152,8 +197,18 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
                     ListTile(
                       title: Text(r.title),
                       subtitle: Text(
-                          '${r.memberIds.length} عضو • ${r.status == 'decided' ? 'مجری انتخاب شد' : r.status == 'done' ? 'انجام شد' : 'در حال تحلیل'}'),
-                      trailing: const Icon(Icons.chevron_left),
+                          '${r.memberIds.length} عضو • ${_stageLabel(r)}'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.delete),
+                            tooltip: 'حذف',
+                            onPressed: () => _deleteRoom(r),
+                          ),
+                          const Icon(Icons.chevron_left),
+                        ],
+                      ),
                       onTap: () async {
                         await Navigator.push(
                           context,
@@ -223,7 +278,10 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     return null;
   }
 
-  Future<void> _save() async {
+  int get _concludedCount =>
+      room.conclusions.values.where((c) => c.trim().isNotEmpty).length;
+
+  Future<void> _saveConclusions() async {
     final conclusions = <String, String>{};
     for (final e in _conclusionControllers.entries) {
       final text = e.value.text.trim();
@@ -233,35 +291,76 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     await api.saveConference(room);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('ذخیره شد.')),
+        const SnackBar(content: Text('نتیجه‌ها ذخیره شد.')),
       );
       setState(() {});
     }
   }
 
-  Future<void> _pickExecutor(String id) async {
-    room = room.copyWith(executorId: id, status: 'decided');
+  Future<void> _saveRoles() async {
+    final stage = room.executorId != null ? 'running' : 'voting';
+    room = room.copyWith(stage: stage, status: stage == 'running' ? 'decided' : room.status);
     await api.saveConference(room);
     setState(() {});
   }
 
-  void _openExecutor() {
-    final executor = room.executorId == null
-        ? null
-        : _account(room.executorId!);
-    if (executor == null) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => WorkspaceScreen(account: executor)),
-    );
+  Future<void> _pickRole(String role, String? memberId) async {
+    switch (role) {
+      case 'executor':
+        room = room.copyWith(executorId: memberId);
+        break;
+      case 'supervisor':
+        room = room.copyWith(supervisorId: memberId);
+        break;
+      case 'chief':
+        room = room.copyWith(chiefId: memberId);
+        break;
+    }
+    if (room.executorId != null &&
+        room.supervisorId != null &&
+        room.chiefId != null) {
+      room = room.copyWith(stage: 'voting');
+    }
+    await api.saveConference(room);
+    setState(() {});
   }
 
-  void _openMember(String id) {
-    final account = _account(id);
-    if (account == null) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => WorkspaceScreen(account: account)),
+  Future<void> _deleteRoom() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('حذف کنفرانس'),
+        content: Text('کنفرانس «${room.title}» حذف شود؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('لغو'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await api.deleteConference(room.id);
+      if (mounted) Navigator.pop(context);
+    }
+  }
+
+  Widget _memberDropdown(String label, String? value, String role) {
+    final members =
+        room.memberIds.map(_account).whereType<AgentAccount>().toList();
+    return DropdownButtonFormField<String>(
+      value: value,
+      decoration: InputDecoration(labelText: label),
+      items: [
+        const DropdownMenuItem(value: null, child: Text('— انتخاب —')),
+        for (final m in members)
+          DropdownMenuItem(value: m.id, child: Text(m.displayName)),
+      ],
+      onChanged: (v) => _pickRole(role, v),
     );
   }
 
@@ -281,42 +380,54 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           title: Text(room.title),
           actions: [
             IconButton(
+              icon: const Icon(Icons.delete),
+              tooltip: 'حذف کنفرانس',
+              onPressed: _deleteRoom,
+            ),
+            IconButton(
               icon: const Icon(Icons.save),
               tooltip: 'ذخیره نتیجه‌ها',
-              onPressed: _save,
+              onPressed: _saveConclusions,
             ),
           ],
         ),
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('پیام شما (برای همه اعضا):',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    Text(room.brief),
-                    const SizedBox(height: 8),
-                    TextButton.icon(
-                      icon: const Icon(Icons.copy),
-                      label: const Text('کپی پیام'),
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: room.brief));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('پیام کپی شد.')),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
+            // The brief, as the first chat message.
+            _ChatBubble(
+              sender: 'شما',
+              text: room.brief,
+              isUser: true,
             ),
             const SizedBox(height: 8),
-            const Text('اعضا — روی هر عضو بزنید تا فضای کاری‌اش باز شود و پیام را آنجا بدهید. نتیجه هر کدام را اینجا بنویسید:',
+            TextButton.icon(
+              icon: const Icon(Icons.copy),
+              label: const Text('کپی پیام برای همه اعضا'),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: room.brief));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('پیام کپی شد.')),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            // Discussion: each member's conclusion as its own message.
+            if (room.conclusions.isNotEmpty) ...[
+              const Text('گفت‌وگو — نتیجه هر عضو:',
+                  style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              for (final e in room.conclusions.entries)
+                if (_account(e.key) != null)
+                  _ChatBubble(
+                    sender: _account(e.key)!.displayName,
+                    text: e.value,
+                    isUser: false,
+                  ),
+              const SizedBox(height: 8),
+            ],
+            const Text(
+                'روی هر عضو بزنید تا در کروم باز شود و پیام را آنجا بدهید؛ نتیجه‌اش را اینجا بنویسید:',
                 style: TextStyle(fontWeight: FontWeight.bold)),
             for (final id in room.memberIds)
               if (_account(id) != null)
@@ -330,14 +441,8 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                           contentPadding: EdgeInsets.zero,
                           title: Text(_account(id)!.displayName),
                           subtitle: Text(_account(id)!.providerSlug),
-                          trailing: Radio<String>(
-                            value: id,
-                            groupValue: room.executorId,
-                            onChanged: (v) {
-                              if (v != null) _pickExecutor(v);
-                            },
-                          ),
-                          onTap: () => _openMember(id),
+                          trailing: const Icon(Icons.open_in_browser),
+                          onTap: () => openProvider(context, _account(id)!),
                         ),
                         TextField(
                           controller: _conclusionControllers[id],
@@ -347,35 +452,90 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                           ),
                           maxLines: 3,
                         ),
-                        if (room.executorId == id)
-                          const Padding(
-                            padding: EdgeInsets.only(top: 8),
-                            child: Text('مجری انتخاب‌شده ✓',
-                                style: TextStyle(
-                                    color: Color(0xFFD4AF37),
-                                    fontWeight: FontWeight.bold)),
-                          ),
                       ],
                     ),
                   ),
                 ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             ElevatedButton(
-              onPressed: _save,
+              onPressed: _saveConclusions,
               child: const Text('ذخیره نتیجه‌ها'),
             ),
+            const SizedBox(height: 16),
+            // Voting: roles after the discussion.
+            const Text('رای‌گیری نقش‌ها:',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            _memberDropdown('مجری — کار را عملی می‌کند',
+                room.executorId, 'executor'),
+            const SizedBox(height: 8),
+            _memberDropdown(
+                'ناظر — بر اجرا نظارت می‌کند', room.supervisorId, 'supervisor'),
+            const SizedBox(height: 8),
+            _memberDropdown(
+                'ریس — حرف آخر را می‌زند', room.chiefId, 'chief'),
             const SizedBox(height: 8),
             ElevatedButton(
-              onPressed: executor == null ? null : _openExecutor,
-              child: Text(executor == null
-                  ? 'اول یک مجری انتخاب کنید'
-                  : 'باز کردن فضای کاری مجری (${executor.displayName})'),
+              onPressed: _saveRoles,
+              child: const Text('ثبت رای‌ها'),
             ),
             const SizedBox(height: 8),
+            ElevatedButton(
+              onPressed: executor == null
+                  ? null
+                  : () => openProvider(context, executor),
+              child: Text(executor == null
+                  ? 'اول مجری را انتخاب کنید'
+                  : 'شروع اجرا با مجری (${executor.displayName})'),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'وضعیت: $_concludedCount از ${room.memberIds.length} عضو نتیجه داده‌اند.',
+              style: const TextStyle(color: Colors.grey),
+            ),
             const Text(
-              'توضیح: هر سرویس API عمومی برای گفت‌وگوی مستقیم ایجنت‌ها ندارد؛ پس هر عضو پیام را در فضای کاری خودش تحلیل می‌کند، نتیجه‌اش اینجا جمع می‌شود و مجری کار را اجرا می‌کند.',
+              'توضیح: هر عضو پیام را در فضای کاری خودش (در کروم) تحلیل می‌کند و نتیجه‌اش اینجا جمع می‌شود؛ سرویس‌ها API مستقیمی برای گفت‌وگوی ایجنت‌ها با هم ندارند.',
               style: TextStyle(color: Colors.grey),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatBubble extends StatelessWidget {
+  final String sender;
+  final String text;
+  final bool isUser;
+  const _ChatBubble({
+    required this.sender,
+    required this.text,
+    required this.isUser,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: isUser ? Alignment.centerLeft : Alignment.centerRight,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isUser
+              ? const Color(0xFFD4AF37).withOpacity(0.2)
+              : const Color(0xFF0E1526),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFD4AF37).withOpacity(0.3)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(sender,
+                style: const TextStyle(
+                    fontWeight: FontWeight.bold, fontSize: 12)),
+            const SizedBox(height: 4),
+            Text(text),
           ],
         ),
       ),
