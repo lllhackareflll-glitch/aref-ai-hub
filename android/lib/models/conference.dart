@@ -9,14 +9,21 @@ import 'dart:convert';
 /// one brief, sent to every member's own workspace; conclusions are
 /// collected in the room; the chosen executor's workspace is opened
 /// to do the job.
+///
+/// Roles are picked by vote after the discussion: one executor
+/// (مجری) runs the work, one supervisor (ناظر) watches it, one chief
+/// (ریس) has the final say.
 class ConferenceRoom {
   final String id;
   final String title;
   final String brief;
   final List<String> memberIds; // AgentAccount ids
   final Map<String, String> conclusions; // accountId -> conclusion text
-  final String? executorId; // accountId picked to run the work
+  final String? executorId; // مجری: runs the work
+  final String? supervisorId; // ناظر: watches the work
+  final String? chiefId; // ریس: final say
   final String status; // open | decided | done
+  final String stage; // discussion | voting | running | done
 
   const ConferenceRoom({
     required this.id,
@@ -25,7 +32,10 @@ class ConferenceRoom {
     required this.memberIds,
     this.conclusions = const {},
     this.executorId,
+    this.supervisorId,
+    this.chiefId,
     this.status = 'open',
+    this.stage = 'discussion',
   });
 
   ConferenceRoom copyWith({
@@ -34,7 +44,10 @@ class ConferenceRoom {
     List<String>? memberIds,
     Map<String, String>? conclusions,
     String? executorId,
+    String? supervisorId,
+    String? chiefId,
     String? status,
+    String? stage,
   }) =>
       ConferenceRoom(
         id: id,
@@ -43,7 +56,10 @@ class ConferenceRoom {
         memberIds: memberIds ?? this.memberIds,
         conclusions: conclusions ?? this.conclusions,
         executorId: executorId ?? this.executorId,
+        supervisorId: supervisorId ?? this.supervisorId,
+        chiefId: chiefId ?? this.chiefId,
         status: status ?? this.status,
+        stage: stage ?? this.stage,
       );
 
   factory ConferenceRoom.fromJson(Map<String, dynamic> j) => ConferenceRoom(
@@ -54,7 +70,10 @@ class ConferenceRoom {
         conclusions: (j['conclusions'] as Map<String, dynamic>? ?? {})
             .map((k, v) => MapEntry(k, v as String)),
         executorId: j['executor_id'] as String?,
+        supervisorId: j['supervisor_id'] as String?,
+        chiefId: j['chief_id'] as String?,
         status: j['status'] as String? ?? 'open',
+        stage: j['stage'] as String? ?? 'discussion',
       );
 
   Map<String, dynamic> toJson() => {
@@ -64,7 +83,10 @@ class ConferenceRoom {
         'member_ids': memberIds,
         'conclusions': conclusions,
         'executor_id': executorId,
+        'supervisor_id': supervisorId,
+        'chief_id': chiefId,
         'status': status,
+        'stage': stage,
       };
 
   static String encodeList(List<ConferenceRoom> rooms) =>
