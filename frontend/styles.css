@@ -1,0 +1,40 @@
+/* AREF AI HUB — Mission Control: black / dark navy, glass, gold accents */
+:root {
+  --bg: #05070f; --navy: #0e1526; --glass: rgba(255,255,255,.06);
+  --gold: #d4af37; --text: #e8eaf2; --muted: #9aa3b8; --border: rgba(212,175,55,.25);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font-family: Tahoma, "Vazirmatn", sans-serif; }
+.layout { display: flex; min-height: 100vh; }
+.sidebar { width: 260px; background: var(--navy); padding: 20px;
+  border-inline-end: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+.brand { font-size: 22px; font-weight: 800; letter-spacing: 1px; margin-bottom: 12px; }
+.brand span { color: var(--gold); }
+#menu button, .guide-btn {
+  display: block; width: 100%; text-align: right; background: var(--glass);
+  color: var(--text); border: 1px solid transparent; border-radius: 12px;
+  padding: 10px 12px; cursor: pointer; font-size: 15px; }
+#menu button.active { border-color: var(--gold); color: var(--gold); }
+.guide-btn { margin-top: auto; border-color: var(--gold); color: var(--gold); }
+.region { color: var(--muted); font-size: 12px; margin-top: 10px; }
+.main { flex: 1; padding: 24px; }
+h1 { margin: 0; font-size: 32px; }
+.sub { color: var(--muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 16px 0; }
+.card { background: var(--glass); border: 1px solid var(--border); border-radius: 16px;
+  padding: 16px; backdrop-filter: blur(8px); }
+.card span { color: var(--muted); font-size: 13px; display: block; }
+.card b { font-size: 26px; color: var(--gold); }
+.guide { background: var(--glass); border: 1px solid var(--gold); border-radius: 16px; padding: 16px; }
+.hidden { display: none; }
+.account-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.account { background: var(--glass); border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px; cursor: pointer; text-align: right; color: var(--text); width: 100%; }
+.account small { color: var(--muted); display: block; }
+.workspace iframe { width: 100%; height: 520px; border: 1px solid var(--border); border-radius: 16px; background: #fff; }
+form { display: flex; gap: 8px; flex-wrap: wrap; }
+input, select, button { padding: 10px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--navy); color: var(--text); }
+button[type="submit"] { background: var(--gold); color: #111; font-weight: 700; border: none; cursor: pointer; }
+@media (max-width: 700px) { .layout { flex-direction: column; } .sidebar { width: 100%; } }
