@@ -35,7 +35,7 @@ class ApiClient {
   }
 
   Future<AgentAccount> createAccount(String provider, String name,
-      {String? websiteUrl}) async {
+      {String? websiteUrl, String? region}) async {
     try {
       final r = await http.post(
         Uri.parse('$baseUrl/accounts'),
@@ -44,6 +44,7 @@ class ApiClient {
           'provider_slug': provider,
           'display_name': name,
           if (websiteUrl != null) 'website_url': websiteUrl,
+          if (region != null) 'region': region,
         }),
       );
       if (r.statusCode == 201) {
@@ -52,7 +53,20 @@ class ApiClient {
     } catch (_) {
       // No backend: fall through to local save.
     }
-    return _createLocalAccount(provider, name, websiteUrl: websiteUrl);
+    return _createLocalAccount(provider, name,
+        websiteUrl: websiteUrl, region: region);
+  }
+
+  Future<void> updateAccount(AgentAccount account) async {
+    final accounts = await _listLocalAccounts();
+    final i = accounts.indexWhere((a) => a.id == account.id);
+    if (i >= 0) {
+      accounts[i] = account;
+      await _storage.write(
+        key: _accountsKey,
+        value: jsonEncode(accounts.map((a) => a.toJson()).toList()),
+      );
+    }
   }
 
   Future<void> deleteAccount(String id) async {
@@ -77,13 +91,15 @@ class ApiClient {
   }
 
   Future<AgentAccount> _createLocalAccount(
-      String provider, String name, {String? websiteUrl}) async {
+      String provider, String name,
+      {String? websiteUrl, String? region}) async {
     final accounts = await _listLocalAccounts();
     final account = AgentAccount(
       id: 'local-${DateTime.now().millisecondsSinceEpoch}',
       providerSlug: provider,
       displayName: name,
       status: 'needs_login',
+      region: region ?? 'US-TX',
       websiteUrl: websiteUrl,
     );
     accounts.add(account);
