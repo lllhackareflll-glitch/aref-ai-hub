@@ -1,0 +1,9 @@
+# Production overlay: same services as docker-compose.yml, no dev ports.
+# Copy docker-compose.yml here and remove the db/redis port mappings,
+# put real secrets in a vault (never in this file), and run behind nginx
+# with TLS (see deployment/nginx.conf).
+services:
+  backend:
+    restart: always
+  worker:
+    restart: always
