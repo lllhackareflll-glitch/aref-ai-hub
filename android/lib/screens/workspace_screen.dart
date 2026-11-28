@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/account.dart';
@@ -31,6 +30,13 @@ String _browserUserAgent() {
 /// Nothing here is a fake chat. Back navigation always works: the
 /// system back button first goes back inside the page, then leaves
 /// the workspace — the user is never stuck on one screen.
+///
+/// ERR_CACHE_MISS note: Android WebView shows net::ERR_CACHE_MISS
+/// when it tries to replay a POST navigation (login redirects, or a
+/// plain reload() after a failed load) from an empty/stale cache.
+/// So this screen NEVER uses reload(): every (re)load is a fresh GET
+/// after clearing the cache, and a cache-miss is auto-retried once
+/// instead of showing the error screen.
 class WorkspaceScreen extends StatefulWidget {
   final AgentAccount account;
   const WorkspaceScreen({super.key, required this.account});
@@ -43,6 +49,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   bool _blocked = false;
   String _errorText = '';
   bool _loading = true;
+  bool _cacheMissRetried = false;
 
   String get _url => _providerUrls[widget.account.providerSlug] ?? '';
 
@@ -52,38 +59,80 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     _initWebView();
   }
 
-  void _initWebView() {
+  Future<void> _initWebView() async {
     try {
       final controller = WebViewController()
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..setUserAgent(_browserUserAgent())
         ..setNavigationDelegate(NavigationDelegate(
-          onPageStarted: (_) => setState(() => _loading = true),
-          onPageFinished: (_) => setState(() => _loading = false),
+          onPageStarted: (_) {
+            if (mounted) setState(() => _loading = true);
+          },
+          onPageFinished: (_) {
+            _cacheMissRetried = false;
+            if (mounted) setState(() => _loading = false);
+          },
           // Only a MAIN-FRAME error means the site itself failed to load.
           // Sub-resource errors (a tracking pixel, a font) must NOT kick
           // the user out of the in-app browser: login happens here,
           // inside the app, not in the system browser.
           onWebResourceError: (e) {
-            if (e.isForMainFrame == true) {
-              setState(() {
-                _blocked = true;
-                _loading = false;
-                _errorText = e.description;
-              });
+            if (e.isForMainFrame != true || !mounted) return;
+            if (e.description.contains('ERR_CACHE_MISS') &&
+                !_cacheMissRetried) {
+              // Stale/empty cache after a POST navigation: retry once
+              // with a fresh GET instead of showing the error screen.
+              _cacheMissRetried = true;
+              _freshLoad();
+              return;
             }
+            setState(() {
+              _blocked = true;
+              _loading = false;
+              _errorText = e.description;
+            });
           },
-        ))
-        ..loadRequest(Uri.parse(_url));
+        ));
       _controller = controller;
+      // Drop stale cache entries left by older builds (cookies, and
+      // therefore logins, are untouched by clearCache).
+      await controller.clearCache();
+      await controller.loadRequest(Uri.parse(_url));
     } catch (e) {
       // e.g. WebView2 runtime missing on Windows: show a readable
       // message instead of a blank white window.
-      setState(() {
-        _blocked = true;
-        _loading = false;
-        _errorText = e.toString();
-      });
+      if (mounted) {
+        setState(() {
+          _blocked = true;
+          _loading = false;
+          _errorText = e.toString();
+        });
+      }
+    }
+  }
+
+  /// A clean GET after clearing the cache — never reload(), which
+  /// replays the last navigation and causes ERR_CACHE_MISS on POST
+  /// pages such as login redirects.
+  Future<void> _freshLoad() async {
+    final controller = _controller;
+    if (controller == null) return;
+    setState(() {
+      _blocked = false;
+      _errorText = '';
+      _loading = true;
+    });
+    try {
+      await controller.clearCache();
+      await controller.loadRequest(Uri.parse(_url));
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _blocked = true;
+          _loading = false;
+          _errorText = e.toString();
+        });
+      }
     }
   }
 
@@ -97,12 +146,8 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   }
 
   void _retry() {
-    setState(() {
-      _blocked = false;
-      _errorText = '';
-      _loading = true;
-    });
-    _controller?.reload();
+    _cacheMissRetried = false;
+    _freshLoad();
   }
 
   @override
@@ -159,14 +204,17 @@ class _BlockedView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isCacheMiss = errorText.contains('ERR_CACHE_MISS');
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'این سرویس نمایش درون‌برنامه‌ای را مسدود کرده است.',
+            Text(
+              isCacheMiss
+                  ? 'صفحه از حافظه موقت باز نشد. اینترنت و VPN را بررسی کنید و دوباره تلاش کنید.'
+                  : 'این سرویس نمایش درون‌برنامه‌ای را مسدود کرده است.',
               textAlign: TextAlign.center,
             ),
             if (errorText.isNotEmpty) ...[
