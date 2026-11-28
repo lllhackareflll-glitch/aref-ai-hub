@@ -4,7 +4,7 @@
 
 | Provider | Website | Public API | WebView embed | Manual login | File upload | Status |
 |---|---|---|---|---|---|---|
-| Muse Meta | https://www.meta.ai/ | **No** | untested (may be blocked) | supported | untested | **Primary. Real website workspace; system-browser fallback.** |
+| Muse Meta | https://muse.ai/ | **No** | untested (may be blocked) | supported | untested | **Primary. Real website workspace; system-browser fallback.** |
 | Grok | https://grok.com/ | No | untested | supported | untested | Fallback until tested |
 | ChatGPT | https://chatgpt.com/ | Partial (API for some features) | untested | supported | untested | API ≠ full website workspace |
 | Other / generic | — | No | untested | supported | untested | Per-provider check |
