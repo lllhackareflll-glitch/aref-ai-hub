@@ -1,0 +1,171 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../services/browser_launcher.dart';
+
+/// Device permissions, turned on by the user by hand.
+///
+/// Each row shows the current state and a button: "فعال کردن" asks
+/// for the permission; if it was denied permanently, the button opens
+/// the app's system settings page instead. Nothing is requested
+/// automatically — the user taps each one.
+///
+/// Gmail is not a device permission: it is an account login, so its
+/// row opens mail.google.com in Chrome for the user to sign in there.
+class _PermissionRow {
+  final String title;
+  final String description;
+  final Permission permission;
+  final IconData icon;
+  const _PermissionRow(this.title, this.description, this.permission, this.icon);
+}
+
+const _rows = [
+  _PermissionRow('میکروفون', 'برای صحبت با دستیار صوتی', Permission.microphone,
+      Icons.mic),
+  _PermissionRow('تلفن و تماس', 'برای تماس و دسترسی به وضعیت گوشی', Permission.phone,
+      Icons.phone),
+  _PermissionRow('پیامک', 'برای خواندن و فرستادن پیامک', Permission.sms,
+      Icons.sms),
+  _PermissionRow('مخاطبین', 'برای دسترسی به دفترچه تلفن', Permission.contacts,
+      Icons.contacts),
+  _PermissionRow('تقویم', 'برای خواندن و نوشتن رویدادها', Permission.calendarFullAccess,
+      Icons.calendar_today),
+  _PermissionRow('دوربین', 'برای عکس و ویدیو', Permission.camera, Icons.camera_alt),
+  _PermissionRow('موقعیت مکانی', 'برای سرویس‌های مکانی', Permission.location,
+      Icons.location_on),
+  _PermissionRow('حافظه', 'برای ذخیره و خواندن فایل‌ها', Permission.storage,
+      Icons.folder),
+  _PermissionRow('اعلان‌ها', 'برای خبر دادن رویدادها', Permission.notification,
+      Icons.notifications),
+];
+
+class PermissionsScreen extends StatefulWidget {
+  const PermissionsScreen({super.key});
+  @override
+  State<PermissionsScreen> createState() => _PermissionsScreenState();
+}
+
+class _PermissionsScreenState extends State<PermissionsScreen> {
+  final _statuses = <Permission, PermissionStatus>{};
+  bool _loaded = false;
+
+  bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    if (!_isAndroid) {
+      if (mounted) setState(() => _loaded = true);
+      return;
+    }
+    for (final row in _rows) {
+      _statuses[row.permission] = await row.permission.status;
+    }
+    if (mounted) setState(() => _loaded = true);
+  }
+
+  Future<void> _request(_PermissionRow row) async {
+    final status = await row.permission.request();
+    _statuses[row.permission] = status;
+    if (status.isPermanentlyDenied && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('این مجوز دائمی رد شده است؛ از تنظیمات اپ فعالش کنید.')),
+      );
+    }
+    setState(() {});
+  }
+
+  String _statusLabel(PermissionStatus? s) {
+    if (s == null) return 'نامشخص';
+    if (s.isGranted) return 'فعال است';
+    if (s.isPermanentlyDenied) return 'رد دائمی — از تنظیمات';
+    if (s.isDenied) return 'فعال نشده';
+    return 'محدود';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            tooltip: 'بازگشت',
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: const Text('مجوزهای دستگاه'),
+          actions: [
+            if (_isAndroid)
+              IconButton(
+                icon: const Icon(Icons.settings),
+                tooltip: 'تنظیمات اپ',
+                onPressed: openAppSettings,
+              ),
+          ],
+        ),
+        body: !_loaded
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (!_isAndroid)
+                    const Text(
+                      'روی ویندوز، مجوزهای دستگاه از طریق تنظیمات ویندوز داده می‌شوند؛ اینجا فقط ورود به جیمیل در دسترس است.',
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  if (_isAndroid)
+                    const Text(
+                      'هر مجوز را خودتان با دکمه‌اش فعال کنید. اگر مجوزی دائمی رد شده باشد، دکمه‌اش شما را به تنظیمات اپ می‌برد.',
+                      style: TextStyle(color: Colors.grey),
+                    ),
+                  const SizedBox(height: 12),
+                  if (_isAndroid)
+                    for (final row in _rows)
+                      ListTile(
+                        leading: Icon(row.icon),
+                        title: Text(row.title),
+                        subtitle: Text(
+                            '${row.description} • ${_statusLabel(_statuses[row.permission])}'),
+                        trailing: ElevatedButton(
+                          onPressed: _statuses[row.permission]?.isGranted == true
+                              ? null
+                              : () async {
+                                  if (_statuses[row.permission]
+                                          ?.isPermanentlyDenied ==
+                                      true) {
+                                    await openAppSettings();
+                                    _refresh();
+                                  } else {
+                                    _request(row);
+                                  }
+                                },
+                          child: Text(
+                              _statuses[row.permission]?.isPermanentlyDenied == true
+                                  ? 'تنظیمات'
+                                  : 'فعال کردن'),
+                        ),
+                      ),
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.mail),
+                    title: const Text('دسترسی به جیمیل'),
+                    subtitle: const Text(
+                        'جیمیل مجوز دستگاه نیست؛ ورود به حساب است. در کروم باز می‌شود تا وارد شوید.'),
+                    trailing: ElevatedButton(
+                      onPressed: () => openInChrome('https://mail.google.com/'),
+                      child: const Text('ورود به جیمیل'),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}
