@@ -24,4 +24,12 @@ class AgentAccount {
         status: j['status'] as String? ?? 'needs_login',
         region: j['region'] as String? ?? 'US-TX',
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'provider_slug': providerSlug,
+        'display_name': displayName,
+        'status': status,
+        'region': region,
+      };
 }
