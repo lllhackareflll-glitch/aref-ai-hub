@@ -21,7 +21,7 @@ jobs:
         working-directory: android
         shell: pwsh
         run: |
-          if (-not (Test-Path "windows")) { flutter create --platforms=windows . }
+          if (-not (Test-Path "windows")) { flutter create --platforms=windows --project-name aref_ai_hub . }
       - name: Install dependencies
         working-directory: android
         run: flutter pub get
