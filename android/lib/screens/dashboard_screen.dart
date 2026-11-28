@@ -218,31 +218,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final nameController = TextEditingController(text: account.displayName);
     final urlController =
         TextEditingController(text: account.websiteUrl ?? '');
+    const browsers = {
+      'auto': 'خودکار (تنظیمات)',
+      'chrome': 'کروم',
+      'kiwi': 'کیوی (افزونه‌دار)',
+      'firefox': 'فایرفاکس',
+      'webview': 'مرورگر داخلی',
+    };
+    String browser = account.browser;
     final result = await showDialog<bool>(
       context: context,
       builder: (context) => Directionality(
         textDirection: TextDirection.rtl,
-        child: AlertDialog(
+        child: StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
           title: const Text('ویرایش حساب'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                decoration: const InputDecoration(labelText: 'نام حساب'),
-              ),
-              if (account.providerSlug == 'generic') ...[
-                const SizedBox(height: 12),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 TextField(
-                  controller: urlController,
-                  decoration: const InputDecoration(
-                    labelText: 'آدرس ایجنت',
-                    hintText: 'https://example.com',
+                  controller: nameController,
+                  decoration: const InputDecoration(labelText: 'نام حساب'),
+                ),
+                if (account.providerSlug == 'generic') ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: urlController,
+                    decoration: const InputDecoration(
+                      labelText: 'آدرس ایجنت',
+                      hintText: 'https://example.com',
+                    ),
+                    textDirection: TextDirection.ltr,
                   ),
-                  textDirection: TextDirection.ltr,
+                ],
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: browsers.containsKey(browser) ? browser : 'auto',
+                  decoration: const InputDecoration(labelText: 'مرورگر'),
+                  items: browsers.entries
+                      .map((e) => DropdownMenuItem(
+                            value: e.key,
+                            child: Text(e.value),
+                          ))
+                      .toList(),
+                  onChanged: (v) =>
+                      setDialogState(() => browser = v ?? 'auto'),
                 ),
               ],
-            ],
+            ),
           ),
           actions: [
             TextButton(
@@ -254,6 +278,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: const Text('ذخیره'),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -289,6 +314,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       region: account.region,
       lastActivityAt: account.lastActivityAt,
       websiteUrl: websiteUrl,
+      browser: browser,
     );
     await api.updateAccount(updated);
     await _load();
@@ -330,7 +356,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       'chatgpt': 'ChatGPT',
       'generic': 'سایر (ایجنت دلخواه)',
     };
+    const browsers = {
+      'auto': 'خودکار (تنظیمات)',
+      'chrome': 'کروم',
+      'kiwi': 'کیوی (افزونه‌دار)',
+      'firefox': 'فایرفاکس',
+      'webview': 'مرورگر داخلی',
+    };
     String provider = 'muse';
+    String browser = 'auto';
     final nameController = TextEditingController();
     final urlController = TextEditingController();
     final result = await showDialog<bool>(
@@ -375,6 +409,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       textDirection: TextDirection.ltr,
                     ),
                   ],
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: browser,
+                    decoration: const InputDecoration(labelText: 'مرورگر'),
+                    items: browsers.entries
+                        .map((e) => DropdownMenuItem(
+                              value: e.key,
+                              child: Text(e.value),
+                            ))
+                        .toList(),
+                    onChanged: (v) =>
+                        setDialogState(() => browser = v ?? 'auto'),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'هر حساب برای جدا بودن باید مرورگر خودش را داشته باشد؛ وگرنه همه حساب‌ها همان ورود قبلی را نشان می‌دهند.',
+                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                  ),
                 ],
               ),
             ),
@@ -419,7 +471,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       final settings = await AppSettingsStore().load();
       await api.createAccount(provider, name,
-          websiteUrl: websiteUrl, region: settings.defaultRegion);
+          websiteUrl: websiteUrl,
+          region: settings.defaultRegion,
+          browser: browser);
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
