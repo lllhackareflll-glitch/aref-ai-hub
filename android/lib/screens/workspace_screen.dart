@@ -3,12 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/account.dart';
-
-const _providerUrls = {
-  'muse': 'https://muse.ai/',
-  'grok': 'https://grok.com/',
-  'chatgpt': 'https://chatgpt.com/',
-};
+import '../services/browser_launcher.dart';
+import '../services/provider_urls.dart';
 
 /// A normal Chrome user-agent WITHOUT the WebView ("wv") marker.
 ///
@@ -51,7 +47,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   bool _loading = true;
   bool _cacheMissRetried = false;
 
-  String get _url => _providerUrls[widget.account.providerSlug] ?? '';
+  String get _url => providerUrlFor(widget.account);
 
   @override
   void initState() {
@@ -167,6 +163,11 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           title: Text(widget.account.displayName),
           actions: [
             IconButton(
+              icon: const Icon(Icons.open_in_browser),
+              tooltip: 'باز کردن در کروم',
+              onPressed: () => openInChrome(_url),
+            ),
+            IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'بارگذاری دوباره',
               onPressed: _retry,
@@ -229,6 +230,11 @@ class _BlockedView extends StatelessWidget {
             ElevatedButton(
               onPressed: onRetry,
               child: const Text('تلاش دوباره'),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: () => openInChrome(url),
+              child: const Text('باز کردن در کروم'),
             ),
             const SizedBox(height: 12),
             ElevatedButton(
