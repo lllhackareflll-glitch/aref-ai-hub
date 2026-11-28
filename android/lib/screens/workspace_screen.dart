@@ -4,7 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/account.dart';
 
 const _providerUrls = {
-  'muse': 'https://www.meta.ai/',
+  'muse': 'https://muse.ai/',
   'grok': 'https://grok.com/',
   'chatgpt': 'https://chatgpt.com/',
 };
@@ -29,7 +29,13 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(NavigationDelegate(
-        onWebResourceError: (e) => setState(() => _blocked = true),
+        // Only a MAIN-FRAME error means the site itself failed to load.
+        // Sub-resource errors (a tracking pixel, a font, an ad) must NOT
+        // kick the user out of the in-app browser: login happens here,
+        // inside the app, not in the system browser.
+        onWebResourceError: (e) {
+          if (e.isForMainFrame == true) setState(() => _blocked = true);
+        },
       ))
       ..loadRequest(Uri.parse(url));
   }
