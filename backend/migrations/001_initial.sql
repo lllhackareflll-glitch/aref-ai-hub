@@ -88,3 +88,20 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_accounts_user ON agent_accounts(user_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_account ON tasks(account_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_account ON encrypted_sessions(account_id);
+CREATE TABLE IF NOT EXISTS conference_rooms (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title VARCHAR(500) NOT NULL, brief TEXT NOT NULL,
+  member_ids_json TEXT NOT NULL DEFAULT '[]',
+  executor_account_id UUID REFERENCES agent_accounts(id) ON DELETE SET NULL,
+  status VARCHAR(50) NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS conference_notes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  room_id UUID NOT NULL REFERENCES conference_rooms(id) ON DELETE CASCADE,
+  account_id UUID NOT NULL REFERENCES agent_accounts(id) ON DELETE CASCADE,
+  conclusion TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_conference_room ON conference_notes(room_id);
