@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AREF AI HUB — مرکز فرماندهی</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">AREF <span>AI HUB</span></div>
+    <nav id="menu">
+      <button data-view="dashboard" class="active">داشبورد</button>
+      <button data-view="muse">حساب‌های Muse</button>
+      <button data-view="grok">حساب‌های Grok</button>
+      <button data-view="chatgpt">حساب‌های ChatGPT</button>
+      <button data-view="other">سایر ایجنت‌ها</button>
+      <button data-view="workspaces">فضاهای کاری فعال</button>
+      <button data-view="history">تاریخچه وظایف</button>
+      <button data-view="files">دانلودها و فایل‌ها</button>
+      <button data-view="settings">تنظیمات</button>
+      <button data-view="security">امنیت و نشست‌ها</button>
+    </nav>
+    <button id="guideBtn" class="guide-btn">راهنما</button>
+    <div class="region">منطقه پیش‌فرض: آمریکا، تگزاس (US-TX)</div>
+  </aside>
+  <main class="main">
+    <header>
+      <h1 id="viewTitle">مرکز فرماندهی</h1>
+      <p class="sub">وضعیت هر ایجنت، هر حافظه، هر سیگنال.</p>
+    </header>
+    <section id="guide" class="guide hidden">
+      <h2>راهنمای سریع</h2>
+      <ol>
+        <li>از منو، سرویس را انتخاب کنید (Muse، Grok، ChatGPT).</li>
+        <li>«افزودن حساب» را بزنید و نام نمایشی بدهید. رمز اینجا وارد نمی‌شود.</li>
+        <li>روی حساب بزنید تا وب‌سایت واقعی سرویس باز شود و در همان صفحه وارد شوید.</li>
+        <li>دستور را در همان حساب بدهید؛ صف و وضعیت همان حساب جداست.</li>
+        <li>اگر سرویس WebView را مسدود کرد، دکمه «باز کردن در مرورگر سیستم» را بزنید.</li>
+        <li>Muse Meta API عمومی ندارد؛ ورود دستی و نشست جدا برای هر حساب است.</li>
+      </ol>
+      <button id="guideClose">بستن راهنما</button>
+    </section>
+    <section class="cards" id="stats">
+      <div class="card"><span>حساب‌های فعال</span><b id="statAccounts">۰</b></div>
+      <div class="card"><span>وظایف در صف</span><b id="statTasks">۰</b></div>
+      <div class="card"><span>وظایف کامل‌شده</span><b id="statDone">۰</b></div>
+      <div class="card"><span>موفقیت</span><b>—</b></div>
+    </section>
+    <section>
+      <h2>حساب‌ها</h2>
+      <div id="accountList" class="account-list"><p class="empty">هنوز حسابی اضافه نشده است.</p></div>
+      <form id="addForm">
+        <select id="provider">
+          <option value="muse">Muse Meta</option>
+          <option value="grok">Grok</option>
+          <option value="chatgpt">ChatGPT</option>
+          <option value="generic">سایر</option>
+        </select>
+        <input id="accName" placeholder="نام نمایشی حساب، مثلاً Muse ۱" required>
+        <button type="submit">افزودن حساب</button>
+      </form>
+    </section>
+    <section>
+      <h2>فضای کاری</h2>
+      <p class="hint">روی یک حساب بزنید تا وب‌سایت واقعی آن سرویس اینجا باز شود.</p>
+      <div class="workspace">
+        <iframe id="workspaceFrame" title="فضای کاری سرویس" src="about:blank"></iframe>
+        <div id="workspaceFallback" class="hidden">
+          <p>این سرویس نمایش درون‌برنامه‌ای را مسدود کرده است.</p>
+          <a id="fallbackLink" href="#" target="_blank" rel="noopener">باز کردن در مرورگر سیستم</a>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
