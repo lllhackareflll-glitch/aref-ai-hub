@@ -16,6 +16,7 @@ from ..schemas import (
     ConferenceCreate,
     ConferenceOut,
     ExecutorPick,
+    RolesPick,
 )
 
 router = APIRouter(prefix="/conferences", tags=["conferences"])
@@ -28,7 +29,10 @@ def _out(room: ConferenceRoom) -> ConferenceOut:
         brief=room.brief,
         member_account_ids=json.loads(room.member_ids_json or "[]"),
         executor_account_id=room.executor_account_id,
+        supervisor_account_id=room.supervisor_account_id,
+        chief_account_id=room.chief_account_id,
         status=room.status,
+        stage=room.stage,
     )
 
 
@@ -96,3 +100,38 @@ def pick_executor(
     db.commit()
     db.refresh(room)
     return _out(room)
+
+
+@router.post("/{room_id}/roles", response_model=ConferenceOut)
+def pick_roles(room_id: str, payload: RolesPick, db: Session = Depends(get_db)):
+    room = db.query(ConferenceRoom).filter(ConferenceRoom.id == room_id).first()
+    if room is None:
+        raise HTTPException(status_code=404, detail="conference not found")
+    members = json.loads(room.member_ids_json or "[]")
+    for account_id in (
+        payload.executor_account_id,
+        payload.supervisor_account_id,
+        payload.chief_account_id,
+    ):
+        if account_id is not None and account_id not in members:
+            raise HTTPException(status_code=400, detail="account is not a member")
+    room.executor_account_id = payload.executor_account_id
+    room.supervisor_account_id = payload.supervisor_account_id
+    room.chief_account_id = payload.chief_account_id
+    room.stage = "running" if payload.executor_account_id else "voting"
+    if payload.executor_account_id:
+        room.status = "decided"
+    db.commit()
+    db.refresh(room)
+    return _out(room)
+
+
+@router.delete("/{room_id}", status_code=204)
+def remove_conference(room_id: str, db: Session = Depends(get_db)):
+    room = db.query(ConferenceRoom).filter(ConferenceRoom.id == room_id).first()
+    if room is None:
+        raise HTTPException(status_code=404, detail="conference not found")
+    db.query(ConferenceNote).filter(ConferenceNote.room_id == room.id).delete()
+    db.delete(room)
+    db.commit()
+    return None
