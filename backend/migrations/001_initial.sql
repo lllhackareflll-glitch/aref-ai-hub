@@ -94,7 +94,10 @@ CREATE TABLE IF NOT EXISTS conference_rooms (
   title VARCHAR(500) NOT NULL, brief TEXT NOT NULL,
   member_ids_json TEXT NOT NULL DEFAULT '[]',
   executor_account_id UUID REFERENCES agent_accounts(id) ON DELETE SET NULL,
+  supervisor_account_id UUID REFERENCES agent_accounts(id) ON DELETE SET NULL,
+  chief_account_id UUID REFERENCES agent_accounts(id) ON DELETE SET NULL,
   status VARCHAR(50) NOT NULL DEFAULT 'open',
+  stage VARCHAR(50) NOT NULL DEFAULT 'discussion',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS conference_notes (
