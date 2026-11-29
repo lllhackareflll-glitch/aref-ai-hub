@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/api_client.dart';
-import '../services/browser_launcher.dart';
+import 'profile_browser_screen.dart';
 
 /// Conference rooms: several connected AI accounts analyse ONE brief
 /// from the user. The room works like a group chat: the brief is the
@@ -515,7 +515,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
               const SizedBox(height: 8),
             ],
             const Text(
-                'روی هر عضو بزنید تا در کروم باز شود و پیام را آنجا بدهید؛ نتیجه‌اش را اینجا بنویسید:',
+                'روی هر عضو بزنید تا در مرورگر داخلی با پروفایل جداگانه خودش باز شود و پیام را آنجا بدهید؛ نتیجه‌اش را اینجا بنویسید:',
                 style: TextStyle(fontWeight: FontWeight.bold)),
             for (final id in room.memberIds)
               if (_account(id) != null)
@@ -530,7 +530,12 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                           title: Text(_account(id)!.displayName),
                           subtitle: Text(_account(id)!.providerSlug),
                           trailing: const Icon(Icons.open_in_browser),
-                          onTap: () => openProvider(context, _account(id)!),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => ProfileBrowserScreen(
+                                    account: _account(id)!)),
+                          ),
                         ),
                         TextField(
                           controller: _conclusionControllers[id],
@@ -571,7 +576,12 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
             ElevatedButton(
               onPressed: executor == null
                   ? null
-                  : () => openProvider(context, executor),
+                  : () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) =>
+                                ProfileBrowserScreen(account: executor)),
+                      ),
               child: Text(executor == null
                   ? 'اول مجری را انتخاب کنید'
                   : 'شروع اجرا با مجری (${executor.displayName})'),
@@ -582,7 +592,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
               style: const TextStyle(color: Colors.grey),
             ),
             const Text(
-              'توضیح: هر عضو پیام را در فضای کاری خودش (در کروم) تحلیل می‌کند و نتیجه‌اش اینجا جمع می‌شود؛ سرویس‌ها API مستقیمی برای گفت‌وگوی ایجنت‌ها با هم ندارند.',
+              'توضیح: هر عضو پیام را در فضای کاری خودش (مرورگر داخلی با پروفایل جداگانه خودش) تحلیل می‌کند و نتیجه‌اش اینجا جمع می‌شود؛ سرویس‌ها API مستقیمی برای گفت‌وگوی ایجنت‌ها با هم ندارند.',
               style: TextStyle(color: Colors.grey),
             ),
           ],
