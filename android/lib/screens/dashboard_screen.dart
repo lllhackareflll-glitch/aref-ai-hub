@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import '../services/api_client.dart';
-import '../services/browser_launcher.dart';
+import '../services/profile_browser_service.dart';
 import '../services/settings_service.dart';
 import '../models/account.dart';
 import 'conference_screen.dart';
 import 'extensions_screen.dart';
 import 'geo_settings_screen.dart';
 import 'permissions_screen.dart';
+import 'profile_browser_screen.dart';
 import 'settings_screen.dart';
-import 'workspace_screen.dart';
 
 /// Mission Control dashboard — Persian RTL, dark glass + gold.
 /// Accounts start EMPTY: no hardcoded sample accounts are real accounts.
@@ -45,12 +45,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     'generic': 'سایر',
   };
 
+  /// Label of the EXTERNAL browser chosen for this account (used
+  /// only by the explicit "open externally" action). The main browser
+  /// is always the account's own isolated in-app profile.
   static const _browserLabels = {
     'auto': 'خودکار',
-    'chrome': 'کروم',
-    'kiwi': 'کیوی',
-    'firefox': 'فایرفاکس',
-    'webview': 'مرورگر داخلی',
+    'chrome': 'کروم (خارجی)',
+    'kiwi': 'کیوی (خارجی)',
+    'firefox': 'فایرفاکس (خارجی)',
+    'webview': 'قدیمی',
   };
 
   /// Accounts grouped by provider, alphabetical inside each group,
@@ -86,22 +89,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
             onPressed: () => _editAccount(a),
           ),
           IconButton(
-            icon: const Icon(Icons.web),
-            tooltip: 'مرورگر داخلی',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                  builder: (_) => WorkspaceScreen(account: a)),
-            ),
-          ),
-          IconButton(
             icon: const Icon(Icons.delete),
             tooltip: 'حذف حساب',
             onPressed: () => _deleteAccount(a),
           ),
         ],
       ),
-      onTap: () => openProvider(context, a),
+      // Tap opens the account in the app's own browser, in this
+      // account's isolated profile — never in a shared browser.
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => ProfileBrowserScreen(account: a)),
+      ),
     );
   }
 
@@ -186,7 +186,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: Padding(
                   padding: EdgeInsets.all(16),
                   child: Text(
-                    'راهنما: ۱) با دکمه + یک حساب اضافه کنید و برایش مرورگر انتخاب کنید — هر حساب برای اینکه ورود خودش را داشته باشد باید مرورگر خودش را داشته باشد ۲) روی حساب بزنید تا در مرورگرش باز شود و همان‌جا وارد شوید ۳) دکمه خانه شما را مستقیم به میز مدیریت برمی‌گرداند ۴) در فضای کاری، دکمه «خروج و ورود تازه» ورود را پاک می‌کند تا با حساب دیگری وارد شوید. Muse Meta API عمومی ندارد؛ ورود دستی است.',
+                    'راهنما: ۱) با دکمه + یک حساب اضافه کنید ۲) روی حساب بزنید تا در مرورگر داخلی با پروفایل جداگانه خودش باز شود — هر حساب ورود خودش را دارد و با حساب‌های دیگر قاطی نمی‌شود ۳) دکمه خانه شما را مستقیم به میز مدیریت برمی‌گرداند ۴) در مرورگر هر حساب، از منوی «بیشتر» می‌توانید داده‌های فقط همان حساب را پاک کنید. Muse Meta API عمومی ندارد؛ ورود دستی است.',
                   ),
                 ),
               ),
@@ -227,10 +227,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         TextEditingController(text: account.websiteUrl ?? '');
     const browsers = {
       'auto': 'خودکار (تنظیمات)',
-      'chrome': 'کروم',
-      'kiwi': 'کیوی (افزونه‌دار)',
-      'firefox': 'فایرفاکس',
-      'webview': 'مرورگر داخلی',
+      'chrome': 'کروم (خارجی)',
+      'kiwi': 'کیوی (خارجی، افزونه‌دار)',
+      'firefox': 'فایرفاکس (خارجی)',
     };
     String browser = account.browser;
     final result = await showDialog<bool>(
@@ -262,7 +261,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   value: browsers.containsKey(browser) ? browser : 'auto',
-                  decoration: const InputDecoration(labelText: 'مرورگر'),
+                  decoration: const InputDecoration(
+                      labelText: 'مرورگر خارجی (برای دکمه باز کردن خارجی)'),
                   items: browsers.entries
                       .map((e) => DropdownMenuItem(
                             value: e.key,
@@ -271,6 +271,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       .toList(),
                   onChanged: (v) =>
                       setDialogState(() => browser = v ?? 'auto'),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'مرورگر اصلی داخل خود اپ است و هر حساب پروفایل جداگانه خودش را دارد؛ این گزینه فقط برای دکمه «باز کردن خارجی» است.',
+                  style: TextStyle(color: Colors.grey, fontSize: 12),
                 ),
               ],
             ),
@@ -352,7 +357,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
     if (ok == true) {
       await api.deleteAccount(account.id);
+      // Also delete this account's browser profile store, so its
+      // login and website data do not stay on the device. Other
+      // accounts' profiles are untouched. If the profile is still
+      // loaded somewhere, Android reports it as busy and the store
+      // stays — the message says so instead of claiming success.
+      final profile =
+          await ProfileBrowserService.deleteProfile(account.profileName);
       _load();
+      if (mounted && !profile.deleted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(
+                  'حساب حذف شد؛ داده‌های مرورگرش کامل پاک نشد (${profile.status}) و بعد از بستن کامل مرورگر باید دوباره پاک شود.')),
+        );
+      }
     }
   }
 
@@ -365,10 +384,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     };
     const browsers = {
       'auto': 'خودکار (تنظیمات)',
-      'chrome': 'کروم',
-      'kiwi': 'کیوی (افزونه‌دار)',
-      'firefox': 'فایرفاکس',
-      'webview': 'مرورگر داخلی',
+      'chrome': 'کروم (خارجی)',
+      'kiwi': 'کیوی (خارجی، افزونه‌دار)',
+      'firefox': 'فایرفاکس (خارجی)',
     };
     String provider = 'muse';
     String browser = 'auto';
@@ -419,7 +437,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     value: browser,
-                    decoration: const InputDecoration(labelText: 'مرورگر'),
+                    decoration: const InputDecoration(
+                        labelText: 'مرورگر خارجی (برای دکمه باز کردن خارجی)'),
                     items: browsers.entries
                         .map((e) => DropdownMenuItem(
                               value: e.key,
@@ -431,7 +450,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'هر حساب برای جدا بودن باید مرورگر خودش را داشته باشد؛ وگرنه همه حساب‌ها همان ورود قبلی را نشان می‌دهند.',
+                    'هر حساب در مرورگر داخلی پروفایل جداگانه خودش را دارد و ورودش با حساب‌های دیگر قاطی نمی‌شود.',
                     style: TextStyle(color: Colors.grey, fontSize: 12),
                   ),
                 ],
