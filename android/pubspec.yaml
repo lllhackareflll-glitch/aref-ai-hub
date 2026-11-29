@@ -16,7 +16,7 @@ dependencies:
   # owns its own cookies, localStorage, IndexedDB and cache, so two
   # accounts of the same provider finally stay separate logins.
   # Needs Flutter >= 3.35.0 (see .github/workflows/android.yml).
-  webview_all: 1.5.1
+  webview_all: 1.5.2
   flutter_secure_storage: ^9.2.2
   url_launcher: ^6.3.0
   flutter_custom_tabs: ^2.0.0
