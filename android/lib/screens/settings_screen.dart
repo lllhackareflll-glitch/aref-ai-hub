@@ -135,16 +135,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  const Text('مرورگر پیش‌فرض:',
+                  const Text('مرورگر خارجی پیش‌فرض:',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   const Text(
-                    'یک مرورگر فقط یک ورود را نگه می‌دارد؛ برای اینکه هر حساب ورود خودش را داشته باشد (کلون شود)، در ویرایش هر حساب مرورگر خودش را انتخاب کنید — روی کامپیوتر هر حساب پروفایل کروم خودش را می‌گیرد.',
+                    'مرورگر اصلی داخل خود اپ است و هر حساب پروفایل جداگانه خودش را دارد. این گزینه فقط برای دکمه «باز کردن در مرورگر خارجی» استفاده می‌شود؛ مرورگر خارجی ورود خودش را دارد و اپ روی آن کنترلی ندارد.',
                     style: TextStyle(color: Colors.grey, fontSize: 12),
                   ),
                   RadioListTile<String>(
-                    title: const Text('کروم'),
+                    title: const Text('کروم (خارجی)'),
                     subtitle: const Text(
-                        'روی گوشی تب کروم داخل اپ، روی کامپیوتر مرورگر سیستم (معمولاً کروم). راحت‌ترین راه؛ صفحه‌ها بدون دردسر باز می‌شوند.'),
+                        'روی گوشی تب کروم، روی کامپیوتر مرورگر سیستم با پروفایل کروم مخصوص همان حساب.'),
                     value: 'chrome',
                     groupValue: settings.browserChoice,
                     onChanged: (v) async {
@@ -155,10 +155,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     },
                   ),
                   RadioListTile<String>(
-                    title: const Text('مرورگر داخلی'),
+                    title: const Text('فایرفاکس (خارجی)'),
                     subtitle: const Text(
-                        'صفحه داخل خود اپ باز می‌شود؛ بعضی سرویس‌ها آن را مسدود می‌کنند.'),
-                    value: 'webview',
+                        'فایرفاکس ورود خودش را نگه می‌دارد؛ روی گوشی با Intent باز می‌شود.'),
+                    value: 'firefox',
                     groupValue: settings.browserChoice,
                     onChanged: (v) async {
                       if (v == null) return;
@@ -169,7 +169,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   if (defaultTargetPlatform == TargetPlatform.android)
                     RadioListTile<String>(
-                      title: const Text('کیوی (افزونه‌دار)'),
+                      title: const Text('کیوی (افزونه‌دار، خارجی)'),
                       subtitle: const Text(
                           'مرورگر کیوی روی گوشی افزونه‌های واقعی کروم را نصب می‌کند. کروم گوشی خودش افزونه نمی‌گیرد. اگر کیوی نصب نباشد، با کروم باز می‌شود.'),
                       value: 'kiwi',
