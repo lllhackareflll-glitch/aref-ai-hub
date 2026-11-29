@@ -44,18 +44,28 @@ String _browserUserAgent() {
 /// banner — it never pretends the sessions are isolated when they
 /// are not.
 ///
-/// ERR_CACHE_MISS note: Android WebView shows net::ERR_CACHE_MISS
-/// when it tries to replay a POST navigation (login redirects, or a
-/// plain reload() after a failed load) from an empty/stale cache.
-/// The first version of this screen tried to fix that by clearing
-/// the cache before every load — that made it WORSE: clearCache()
-/// is asynchronous, and racing it with loadRequest() leaves the
-/// fresh profile with no cache at all, so EVERY first load fails
-/// with ERR_CACHE_MISS (seen on the user's phone, 2026-11-29, for
-/// every account). So this screen NEVER uses reload() and NEVER
-/// clears the cache before a load: loadRequest() alone is already a
-/// fresh GET. A cache-miss is auto-retried up to 3 times with a
-/// short delay instead of showing the error screen.
+/// ERR_CACHE_MISS — root cause found 2026-11-29 (supersedes the
+/// earlier clearCache theory, which the 6291d08 build proved wrong:
+/// removing clearCache() and retrying 3 times did NOT fix it).
+///
+/// The real cause was the APK missing the INTERNET permission.
+/// Flutter 3.35's Android template manifest has NO permission lines
+/// at all, and the CI step that was supposed to add them anchored
+/// its insert on the INTERNET line itself — a line that never
+/// exists — so it silently added nothing, build after build. Without
+/// INTERNET, Android forces the WebView into cache-only mode
+/// (setBlockNetworkLoads defaults to true), so EVERY first load
+/// fails with net::ERR_CACHE_MISS: the cache is empty and the
+/// network is never tried. External Chrome worked because Chrome
+/// has its own INTERNET permission. Fixed in CI (the permissions
+/// step now anchors on the <manifest> tag and fails the build if
+/// INTERNET is absent) — see docs/PROFILE_TEST_REPORT.md.
+///
+/// What this screen still guarantees: loadRequest() alone is a
+/// fresh GET — never reload() (which replays the last navigation
+/// and causes ERR_CACHE_MISS on POST pages such as login
+/// redirects), and the cache is never cleared before a load. A
+/// cache-miss is auto-retried up to 3 times with a short delay.
 class ProfileBrowserScreen extends StatefulWidget {
   final AgentAccount account;
   const ProfileBrowserScreen({super.key, required this.account});
@@ -246,6 +256,25 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
           _blocked = true;
           _loading = false;
           _errorText = e.description;
+        });
+      },
+      // HTTP error on the main document (e.g. a login page returning
+      // 403/500): show the blocked view with the status code, so the
+      // user sees the real failure instead of a blank page. A
+      // sub-resource error (different URL than the page itself) is
+      // ignored — a failed font or pixel must not kick the user out.
+      onHttpError: (e) {
+        if (!mounted) return;
+        final status = e.response?.statusCode;
+        if (status == null || status < 400) return;
+        final failedUrl = e.response?.uri?.toString() ??
+            e.request?.uri.toString();
+        final current = _urlFieldController.text.trim();
+        if (failedUrl == null || failedUrl != current) return;
+        setState(() {
+          _blocked = true;
+          _loading = false;
+          _errorText = 'خطای HTTP $status در $failedUrl';
         });
       },
     ));
@@ -616,6 +645,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
                         errorText: _errorText,
                         url: _url,
                         account: widget.account,
+                        profileMode: _profileMode,
                         onRetry: _retry,
                       ),
                   ],
@@ -633,11 +663,13 @@ class _BlockedView extends StatelessWidget {
   final String errorText;
   final String url;
   final AgentAccount account;
+  final bool profileMode;
   final VoidCallback onRetry;
   const _BlockedView({
     required this.errorText,
     required this.url,
     required this.account,
+    required this.profileMode,
     required this.onRetry,
   });
 
@@ -666,6 +698,14 @@ class _BlockedView extends StatelessWidget {
                   style: const TextStyle(color: Colors.grey),
                 ),
               ],
+              const SizedBox(height: 8),
+              Text(
+                profileMode
+                    ? 'پروفایل: جدا (${account.profileName})'
+                    : 'پروفایل: مشترک',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
               const SizedBox(height: 16),
               ElevatedButton(
                 onPressed: onRetry,
