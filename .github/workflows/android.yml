@@ -14,7 +14,7 @@ jobs:
           java-version: "17"
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.24.0"
+          flutter-version: "3.35.0"
       - name: Scaffold Android runner if missing
         working-directory: android
         run: |
@@ -32,19 +32,13 @@ jobs:
           import re
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p).read()
-          perms = ['INTERNET', 'RECORD_AUDIO', 'READ_PHONE_STATE', 'CALL_PHONE', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CAMERA', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES']
+          perms = ['INTERNET', 'RECORD_AUDIO', 'READ_PHONE_STATE', 'CALL_PHONE', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'CAMERA', 'WRITE_EXTERNAL_STORAGE', 'READ_EXTERNAL_STORAGE', 'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED']
           for perm in perms:
-              full = 'android.permission.' + perm
-              if full not in s:
-                  s = re.sub(r'(<manifest[^>]*>)', r'\1\n    <uses-permission android:name="' + full + '" />', s, count=1)
-                  print('PERMISSION ADDED:', perm)
-          queries = '<queries>\n        <package android:name="com.kiwibrowser.browser" />\n        <package android:name="org.mozilla.firefox" />\n    </queries>'
-          if 'com.kiwibrowser.browser' not in s:
-              s = re.sub(r'(<manifest[^>]*>)', r'\1\n    ' + queries, s, count=1)
-              print('QUERIES ADDED')
+              if perm not in s:
+                  s = s.replace('<uses-permission android:name="android.permission.INTERNET" />', f'<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.{perm}" />')
           open(p, 'w').write(s)
           EOF
-      - name: Use Kotlin 2.1.0 and AGP 7.3.1 for Android build
+      - name: Use Kotlin 2.1.0 and AGP 8.7.3 for Android build
         working-directory: android
         run: |
           if [ -f android/settings.gradle ]; then
@@ -56,12 +50,29 @@ jobs:
             exit 1
           fi
           sed -i '/org.jetbrains.kotlin.android/s/version "[0-9.]*"/version "2.1.0"/' "$SETTINGS"
-          sed -i '/com.android.application/s/version "[0-9.]*"/version "7.3.1"/' "$SETTINGS"
+          sed -i '/com.android.application/s/version "[0-9.]*"/version "8.7.3"/' "$SETTINGS"
           grep -nE "org.jetbrains.kotlin.android|com.android.application" "$SETTINGS"
-          grep -q 'com.android.application.*version "7.3.1"' "$SETTINGS" || { echo "AGP version was not set to 7.3.1 in $SETTINGS" >&2; exit 1; }
+          grep -q 'com.android.application.*version "8.7.3"' "$SETTINGS" || { echo "AGP version was not set to 8.7.3 in $SETTINGS" >&2; exit 1; }
       - name: Install dependencies
         working-directory: android
         run: flutter pub get
+      - name: Set minSdk 24 for webview profiles
+        working-directory: android
+        run: |
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/' android/app/build.gradle.kts || true
+          sed -i 's/minSdkVersion 21/minSdkVersion 24/' android/app/build.gradle || true
+          if grep -q 'minSdk = 24' android/app/build.gradle.kts 2>/dev/null || grep -q 'minSdkVersion 24' android/app/build.gradle 2>/dev/null; then
+            echo "minSdk 24 is set"
+          else
+            echo "minSdk 24 was not set in android/app/build.gradle.kts or android/app/build.gradle" >&2
+            exit 1
+          fi
+      - name: Analyze Dart code
+        working-directory: android
+        run: flutter analyze
+      - name: Run unit tests
+        working-directory: android
+        run: flutter test
       - name: Build release APK
         working-directory: android
         run: flutter build apk --release
