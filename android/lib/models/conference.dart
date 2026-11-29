@@ -1,5 +1,43 @@
 import 'dart:convert';
 
+/// One discussion turn: a single message in a conference room.
+///
+/// Turns are ONLY created from text the user pastes or types —
+/// never generated, simulated or faked by the app. A turn whose
+/// [accountId] is 'user' is the user's own message to all members.
+class DiscussionTurn {
+  final String id;
+  final String accountId; // member id, or 'user' for the user's message
+  final int round;
+  final String text;
+  final DateTime createdAt;
+
+  const DiscussionTurn({
+    required this.id,
+    required this.accountId,
+    required this.round,
+    required this.text,
+    required this.createdAt,
+  });
+
+  factory DiscussionTurn.fromJson(Map<String, dynamic> j) => DiscussionTurn(
+        id: j['id'] as String,
+        accountId: j['account_id'] as String,
+        round: (j['round'] as num?)?.toInt() ?? 1,
+        text: j['text'] as String,
+        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ??
+            DateTime.now(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'account_id': accountId,
+        'round': round,
+        'text': text,
+        'created_at': createdAt.toIso8601String(),
+      };
+}
+
 /// One conference room: several connected AI accounts analyse ONE brief
 /// from the user, each writes down its conclusion, and one member is
 /// picked as the executor that actually runs the work.
@@ -10,7 +48,9 @@ import 'dart:convert';
 /// collected in the room; the chosen executor's workspace is opened
 /// to do the job.
 ///
-/// Roles are picked by vote after the discussion: one executor
+/// The discussion runs in rounds: the user sends a message (a turn),
+/// every member replies in the new round (their pasted replies become
+/// turns), then the members vote on whose result wins; one executor
 /// (مجری) runs the work, one supervisor (ناظر) watches it, one chief
 /// (ریس) has the final say.
 class ConferenceRoom {
@@ -24,6 +64,10 @@ class ConferenceRoom {
   final String? chiefId; // ریس: final say
   final String status; // open | decided | done
   final String stage; // discussion | voting | running | done
+  final List<DiscussionTurn> turns; // discussion, grouped by round
+  final Map<String, String> votes; // voter accountId -> candidate accountId
+  final String? finalConclusion; // the chief's final result
+  final int currentRound; // round members reply in
 
   const ConferenceRoom({
     required this.id,
@@ -36,6 +80,10 @@ class ConferenceRoom {
     this.chiefId,
     this.status = 'open',
     this.stage = 'discussion',
+    this.turns = const [],
+    this.votes = const {},
+    this.finalConclusion,
+    this.currentRound = 1,
   });
 
   ConferenceRoom copyWith({
@@ -48,9 +96,14 @@ class ConferenceRoom {
     String? chiefId,
     String? status,
     String? stage,
+    List<DiscussionTurn>? turns,
+    Map<String, String>? votes,
+    String? finalConclusion,
+    int? currentRound,
     bool clearExecutor = false,
     bool clearSupervisor = false,
     bool clearChief = false,
+    bool clearFinalConclusion = false,
   }) =>
       ConferenceRoom(
         id: id,
@@ -64,6 +117,12 @@ class ConferenceRoom {
         chiefId: clearChief ? null : (chiefId ?? this.chiefId),
         status: status ?? this.status,
         stage: stage ?? this.stage,
+        turns: turns ?? this.turns,
+        votes: votes ?? this.votes,
+        finalConclusion: clearFinalConclusion
+            ? null
+            : (finalConclusion ?? this.finalConclusion),
+        currentRound: currentRound ?? this.currentRound,
       );
 
   factory ConferenceRoom.fromJson(Map<String, dynamic> j) => ConferenceRoom(
@@ -78,6 +137,13 @@ class ConferenceRoom {
         chiefId: j['chief_id'] as String?,
         status: j['status'] as String? ?? 'open',
         stage: j['stage'] as String? ?? 'discussion',
+        turns: (j['turns'] as List? ?? [])
+            .map((e) => DiscussionTurn.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        votes: (j['votes'] as Map<String, dynamic>? ?? {})
+            .map((k, v) => MapEntry(k, v as String)),
+        finalConclusion: j['final_conclusion'] as String?,
+        currentRound: (j['current_round'] as num?)?.toInt() ?? 1,
       );
 
   Map<String, dynamic> toJson() => {
@@ -91,6 +157,10 @@ class ConferenceRoom {
         'chief_id': chiefId,
         'status': status,
         'stage': stage,
+        'turns': turns.map((t) => t.toJson()).toList(),
+        'votes': votes,
+        'final_conclusion': finalConclusion,
+        'current_round': currentRound,
       };
 
   static String encodeList(List<ConferenceRoom> rooms) =>
