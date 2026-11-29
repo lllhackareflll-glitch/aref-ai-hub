@@ -2,7 +2,7 @@
 // localStorage on this device. No passwords, no fake history, no real login:
 // the workspace iframe loads the REAL provider website for manual login.
 const PROVIDER_URLS = {
-  muse: 'https://www.meta.ai/',
+  muse: 'https://muse.ai/',
   grok: 'https://grok.com/',
   chatgpt: 'https://chatgpt.com/',
   generic: ''
