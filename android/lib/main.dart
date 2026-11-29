@@ -1,8 +1,24 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'screens/dashboard_screen.dart';
 
-void main() => runApp(const ArefAiHubApp());
+/// Startup is wrapped so a failure never leaves the user with a
+/// silent black window: widget errors render a readable error view,
+/// and uncaught async errors fall back to a startup error screen
+/// with the error text and a retry button.
+void main() {
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    return _StartupErrorView(details: details);
+  };
+  runZonedGuarded(
+    () => runApp(const ArefAiHubApp()),
+    (Object error, StackTrace stack) {
+      runApp(_StartupErrorApp(error: error, stack: stack));
+    },
+  );
+}
 
 class ArefAiHubApp extends StatelessWidget {
   const ArefAiHubApp({super.key});
@@ -27,6 +43,119 @@ class ArefAiHubApp extends StatelessWidget {
         ),
       ),
       home: const DashboardScreen(),
+    );
+  }
+}
+
+/// Shown in place of a widget that threw during build, instead of a
+/// blank or red screen.
+class _StartupErrorView extends StatelessWidget {
+  final FlutterErrorDetails details;
+  const _StartupErrorView({required this.details});
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Material(
+        color: const Color(0xFF05070F),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.error_outline,
+                  color: Color(0xFFD4AF37), size: 48),
+              const SizedBox(height: 16),
+              const Text(
+                'برنامه با خطا مواجه شد',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                details.exceptionAsString(),
+                style: const TextStyle(color: Colors.grey),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () => runApp(const ArefAiHubApp()),
+                child: const Text('تلاش دوباره'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fallback app shown when an uncaught error escapes startup.
+class _StartupErrorApp extends StatelessWidget {
+  final Object error;
+  final StackTrace stack;
+  const _StartupErrorApp({required this.error, required this.stack});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'TurkBot',
+      debugShowCheckedModeBanner: false,
+      locale: const Locale('fa'),
+      supportedLocales: const [Locale('fa'), Locale('en')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      theme: ThemeData.dark().copyWith(
+        scaffoldBackgroundColor: const Color(0xFF05070F),
+        colorScheme: const ColorScheme.dark(
+          primary: Color(0xFFD4AF37),
+          surface: Color(0xFF0E1526),
+        ),
+      ),
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(Icons.error_outline,
+                    color: Color(0xFFD4AF37), size: 48),
+                const SizedBox(height: 16),
+                const Text(
+                  'TurkBot باز نشد',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  error.toString(),
+                  style: const TextStyle(color: Colors.grey),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'اگر این خطا درباره WebView2 است، Microsoft Edge WebView2 Runtime را نصب کنید و دوباره تلاش کنید.',
+                  style: TextStyle(color: Colors.grey),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: () => runApp(const ArefAiHubApp()),
+                  child: const Text('تلاش دوباره'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
