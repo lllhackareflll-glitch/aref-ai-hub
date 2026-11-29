@@ -25,19 +25,24 @@ jobs:
         working-directory: android
         run: |
           sed -i 's/android:label="[^"]*"/android:label="TurkBot"/' android/app/src/main/AndroidManifest.xml
-      - name: Ensure INTERNET permission in Android manifest
+      - name: Ensure permissions in Android manifest
         working-directory: android
         run: |
           python3 << 'EOF'
           import re
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p).read()
-          if 'android.permission.INTERNET' not in s:
-              s = re.sub(r'(<manifest[^>]*>)', r'\1\n    <uses-permission android:name="android.permission.INTERNET" />', s, count=1)
-              open(p, 'w').write(s)
-              print('INTERNET permission added')
-          else:
-              print('INTERNET permission already present')
+          perms = ['INTERNET', 'RECORD_AUDIO', 'READ_PHONE_STATE', 'CALL_PHONE', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CAMERA', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES']
+          for perm in perms:
+              full = 'android.permission.' + perm
+              if full not in s:
+                  s = re.sub(r'(<manifest[^>]*>)', r'\1\n    <uses-permission android:name="' + full + '" />', s, count=1)
+                  print('PERMISSION ADDED:', perm)
+          queries = '<queries>\n        <package android:name="com.kiwibrowser.browser" />\n        <package android:name="org.mozilla.firefox" />\n    </queries>'
+          if 'com.kiwibrowser.browser' not in s:
+              s = re.sub(r'(<manifest[^>]*>)', r'\1\n    ' + queries, s, count=1)
+              print('QUERIES ADDED')
+          open(p, 'w').write(s)
           EOF
       - name: Use Kotlin 2.1.0 and AGP 7.3.1 for Android build
         working-directory: android
