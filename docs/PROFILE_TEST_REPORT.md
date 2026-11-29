@@ -79,6 +79,20 @@ Wildfire IM, GodotHub, PiliPlus). It is API-compatible with
 - `webview_flutter` was removed; the whole app now runs on the one
   `webview_all` engine.
 
+### ERR_CACHE_MISS regression (found on the user's phone, 2026-11-29)
+
+The first profile build failed EVERY first load of muse.ai with
+`net::ERR_CACHE_MISS`. Cause: `_freshLoad()` called `clearCache()`
+before every `loadRequest()`. `clearCache()` is asynchronous, and
+racing it with the load leaves a fresh named profile — whose cache
+store is still cold — with no cache at all, so the navigation fails.
+The auto-retry called the same `clearCache()` again, so it could
+never succeed. Fix: never clear the cache before a load
+(`loadRequest()` alone is already a fresh GET; cache clearing
+belongs only to the logout / clear-data flows), and auto-retry a
+cache-miss up to 3 times with a 500 ms delay. This applies to
+Android and Windows alike (same Dart code).
+
 ## 3. Compatibility limits (honest)
 
 - Android named profiles need a System WebView that supports
@@ -90,8 +104,9 @@ Wildfire IM, GodotHub, PiliPlus). It is API-compatible with
   fixes that.
 - Android minSdk is now 24 (webview_all requirement); the CI sets
   it on the scaffolded runner.
-- Flutter 3.35.0 is now required in CI (webview_all 1.5.x needs
-  Dart ^3.9.0 / Flutter >= 3.35.0). AGP pinned to 8.7.3 to match.
+- Flutter 3.35.1 is now required in CI (webview_all 1.5.x needs
+  Dart ^3.9.0 / Flutter >= 3.35.0). AGP pinned to 8.9.1 (the newer
+  AndroidX libraries pulled in by webview_all require AGP >= 8.9.1).
 - Windows: the same profile code runs on WebView2; the old
   "Null check operator" first-load bug is still guarded by the
   post-frame first load.
