@@ -47,9 +47,15 @@ String _browserUserAgent() {
 /// ERR_CACHE_MISS note: Android WebView shows net::ERR_CACHE_MISS
 /// when it tries to replay a POST navigation (login redirects, or a
 /// plain reload() after a failed load) from an empty/stale cache.
-/// So this screen NEVER uses reload(): every (re)load is a fresh GET
-/// after clearing the cache, and a cache-miss is auto-retried once
-/// instead of showing the error screen.
+/// The first version of this screen tried to fix that by clearing
+/// the cache before every load — that made it WORSE: clearCache()
+/// is asynchronous, and racing it with loadRequest() leaves the
+/// fresh profile with no cache at all, so EVERY first load fails
+/// with ERR_CACHE_MISS (seen on the user's phone, 2026-11-29, for
+/// every account). So this screen NEVER uses reload() and NEVER
+/// clears the cache before a load: loadRequest() alone is already a
+/// fresh GET. A cache-miss is auto-retried up to 3 times with a
+/// short delay instead of showing the error screen.
 class ProfileBrowserScreen extends StatefulWidget {
   final AgentAccount account;
   const ProfileBrowserScreen({super.key, required this.account});
@@ -69,7 +75,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   int _progress = 0;
   bool _canGoBack = false;
   bool _canGoForward = false;
-  bool _cacheMissRetried = false;
+  int _cacheMissRetries = 0;
+  String _retryUrl = '';
   String _injectJs = '';
   final _urlFieldController = TextEditingController();
   final _urlFieldFocus = FocusNode();
@@ -153,7 +160,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       });
       // First load waits until the WebViewWidget is mounted. On Windows
       // the WebView2 platform controller does not exist before that, and
-      // calling loadRequest/clearCache earlier throws
+      // calling loadRequest earlier throws
       // "Null check operator used on a null value".
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _freshLoad();
@@ -182,7 +189,6 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
         _injectCustomJs();
       },
       onPageFinished: (_) async {
-        _cacheMissRetried = false;
         _injectCustomJs();
         if (!mounted) return;
         final url = await controller.currentUrl();
@@ -224,11 +230,16 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       onWebResourceError: (e) {
         if (e.isForMainFrame != true || !mounted) return;
         if (e.description.contains('ERR_CACHE_MISS') &&
-            !_cacheMissRetried) {
-          // Stale/empty cache after a POST navigation: retry once
-          // with a fresh GET instead of showing the error screen.
-          _cacheMissRetried = true;
-          _freshLoad();
+            _cacheMissRetries < 3) {
+          // The profile's cache store may not be ready on the very
+          // first load yet: retry the same fresh GET a moment later,
+          // WITHOUT clearing the cache (clearing it is what empties
+          // the store the navigation needs). At most 3 retries for
+          // one URL, then the error screen shows.
+          _cacheMissRetries++;
+          Future.delayed(const Duration(milliseconds: 500), () {
+            if (mounted) _freshLoad();
+          });
           return;
         }
         setState(() {
@@ -299,19 +310,27 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     }
   }
 
-  /// A clean GET after clearing the cache — never reload(), which
-  /// replays the last navigation and causes ERR_CACHE_MISS on POST
-  /// pages such as login redirects.
+  /// A fresh GET — never reload(), which replays the last navigation
+  /// and causes ERR_CACHE_MISS on POST pages such as login redirects.
+  /// Deliberately does NOT clear the cache first: clearCache() is
+  /// asynchronous, and racing it with loadRequest() empties the
+  /// fresh profile's cache store, so the navigation has nothing to
+  /// read or write and fails with ERR_CACHE_MISS on every first load.
+  /// Cache clearing belongs only to the logout / clear-data flows.
   Future<void> _freshLoad() async {
     final controller = _controller;
     if (controller == null) return;
+    // A new URL gets a fresh retry budget.
+    if (_url != _retryUrl) {
+      _retryUrl = _url;
+      _cacheMissRetries = 0;
+    }
     setState(() {
       _blocked = false;
       _errorText = '';
       _loading = true;
     });
     try {
-      await controller.clearCache();
       await controller.loadRequest(Uri.parse(_url));
     } catch (e) {
       if (mounted) {
@@ -332,6 +351,9 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     }
     final controller = _controller;
     if (controller == null) return;
+    // A new URL gets a fresh retry budget.
+    _retryUrl = raw;
+    _cacheMissRetries = 0;
     setState(() {
       _blocked = false;
       _errorText = '';
@@ -371,7 +393,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   }
 
   void _retry() {
-    _cacheMissRetried = false;
+    _cacheMissRetries = 0;
+    _retryUrl = '';
     _freshLoad();
   }
 
@@ -631,7 +654,7 @@ class _BlockedView extends StatelessWidget {
             children: [
               Text(
                 isCacheMiss
-                    ? 'صفحه از حافظه موقت باز نشد. اینترنت و VPN را بررسی کنید و دوباره تلاش کنید.'
+                    ? 'صفحه باز نشد. «تلاش دوباره» را بزنید یا در مرورگر خارجی باز کنید.'
                     : 'این سرویس نمایش درون‌برنامه‌ای را مسدود کرده است.',
                 textAlign: TextAlign.center,
               ),
