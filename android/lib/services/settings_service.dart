@@ -2,15 +2,15 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// App-wide settings the user controls from the menu.
 ///
-/// browserChoice: 'chrome' (default) opens providers in real Chrome —
-/// a Chrome Custom Tab on Android, the system browser on Windows —
-/// because the in-app WebView kept getting blocked or showing
-/// ERR_CACHE_MISS. 'webview' uses the in-app browser instead.
-/// 'kiwi' (Android only) opens providers in Kiwi Browser, the mobile
-/// browser that installs real Chrome extensions — phone Chrome itself
-/// does not support extensions.
+/// browserChoice is the EXTERNAL browser used only for the explicit
+/// "open externally" action: 'chrome' (default), 'kiwi' (Android
+/// only — installs real Chrome extensions) or 'firefox'. The main
+/// browsing experience is always inside the app, in each account's
+/// own isolated profile (ProfileBrowserScreen) — this setting never
+/// chooses the in-app browser anymore. A legacy stored 'webview'
+/// value resolves to 'chrome'.
 class AppSettings {
-  final String browserChoice; // 'chrome' | 'webview' | 'kiwi'
+  final String browserChoice; // 'chrome' | 'kiwi' | 'firefox'
   final String defaultRegion; // e.g. US-TX
 
   const AppSettings({
@@ -34,9 +34,8 @@ class AppSettingsStore {
     final browser = await _storage.read(key: _browserKey) ?? 'chrome';
     final region = await _storage.read(key: _regionKey) ?? 'US-TX';
     return AppSettings(
-      browserChoice: (browser == 'webview' || browser == 'kiwi')
-          ? browser
-          : 'chrome',
+      browserChoice:
+          (browser == 'kiwi' || browser == 'firefox') ? browser : 'chrome',
       defaultRegion: region,
     );
   }
