@@ -6,9 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_custom_tabs/flutter_custom_tabs.dart' as custom_tabs;
 import 'package:url_launcher/url_launcher.dart';
 import '../models/account.dart';
+import 'browser_choice.dart';
 import 'provider_urls.dart';
 import 'settings_service.dart';
-import '../screens/workspace_screen.dart';
 
 /// Opens the URL in Kiwi Browser (Android), the mobile browser that
 /// installs real Chrome extensions — phone Chrome itself does not.
@@ -74,70 +74,6 @@ Future<bool> openInChromeProfile(String url, String profileName) async {
   return false;
 }
 
-/// Opens a provider the way the user asked for: real Chrome by default.
-///
-/// Why one browser per account matters: a single browser keeps ONE
-/// login session (one cookie jar). Opening every Muse account in the
-/// same browser always shows the same logged-in account — the accounts
-/// are not clones. So each account can pick its own browser
-/// (Chrome / Kiwi / Firefox / in-app WebView on Android; a dedicated
-/// Chrome profile per account on Windows), and each keeps its own
-/// login. 'auto' follows the global setting.
-Future<void> openProvider(
-  BuildContext context,
-  AgentAccount account, {
-  bool forceWebView = false,
-}) async {
-  final url = providerUrlFor(account);
-  if (url.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('برای این حساب آدرسی ثبت نشده است.')),
-    );
-    return;
-  }
-  final settings = await AppSettingsStore().load();
-  final choice =
-      forceWebView ? 'webview' : (account.browser == 'auto' ? settings.browserChoice : account.browser);
-  switch (choice) {
-    case 'webview':
-      break;
-    case 'kiwi':
-      if (await openInKiwi(url)) return;
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('مرورگر کیوی نصب نیست؛ با کروم باز می‌شود.')),
-        );
-      }
-      break;
-    case 'firefox':
-      if (await openInFirefox(url)) return;
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('فایرفاکس نصب نیست؛ با کروم باز می‌شود.')),
-        );
-      }
-      break;
-    default: // 'chrome'
-      break;
-  }
-  if (choice != 'webview') {
-    try {
-      await openInChrome(url, profileName: chromeProfileName(account.id));
-      return;
-    } catch (_) {
-      // Chrome unavailable: fall through to the WebView.
-    }
-  }
-  if (context.mounted) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => WorkspaceScreen(account: account)),
-    );
-  }
-}
-
 /// Opens the same URL in Chrome: Custom Tab on Android, a dedicated
 /// per-account Chrome profile on Windows, the system default browser
 /// everywhere else.
@@ -156,4 +92,57 @@ Future<void> openInChrome(String url, {String? profileName}) async {
     if (await openInChromeProfile(url, profileName)) return;
   }
   await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+}
+
+/// Explicit EXTERNAL launch for an account — clearly labeled as
+/// external wherever it is called from.
+///
+/// The main browsing experience stays inside the app (the account's
+/// own isolated profile in ProfileBrowserScreen). This function is
+/// only for the deliberate "open externally" action, and it never
+/// pretends the app controls the external browser: Chrome, Kiwi and
+/// Firefox keep their own private cookies and logins, and Android
+/// does not let the app read or write them.
+Future<bool> openExternalForAccount(
+    BuildContext context, AgentAccount account) async {
+  final url = providerUrlFor(account);
+  if (url.isEmpty) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('برای این حساب آدرسی ثبت نشده است.')),
+      );
+    }
+    return false;
+  }
+  final settings = await AppSettingsStore().load();
+  final choice = resolveExternalBrowser(
+      accountBrowser: account.browser, globalChoice: settings.browserChoice);
+  switch (choice) {
+    case 'kiwi':
+      if (await openInKiwi(url)) return true;
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('مرورگر کیوی نصب نیست؛ با کروم باز می‌شود.')),
+        );
+      }
+      break;
+    case 'firefox':
+      if (await openInFirefox(url)) return true;
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('فایرفاکس نصب نیست؛ با کروم باز می‌شود.')),
+        );
+      }
+      break;
+    default:
+      break;
+  }
+  try {
+    await openInChrome(url, profileName: chromeProfileName(account.id));
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
