@@ -29,6 +29,9 @@ jobs:
         run: |
           sed -i 's/android:label="[^"]*"/android:label="TurkBot"/' android/app/src/main/AndroidManifest.xml
       - name: Ensure permissions in Android manifest
+        working-directory: android
+        run: |
+          python3 << 'EOF'
           import re
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p).read()
