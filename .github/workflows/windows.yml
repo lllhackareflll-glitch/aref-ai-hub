@@ -2,6 +2,11 @@ name: Windows EXE
 on:
   push:
     tags: ["v*"]
+    branches: ["main"]
+    paths:
+      - "android/**"
+      - "windows/**"
+      - ".github/workflows/windows.yml"
   workflow_dispatch:
 jobs:
   exe:
@@ -25,9 +30,37 @@ jobs:
       - name: Install dependencies
         working-directory: android
         run: flutter pub get
+      # Static analysis catches Dart errors before the build — a
+      # broken Dart file must fail here, not at link time.
+      - name: Analyse Dart code
+        working-directory: android
+        run: flutter analyze --no-fatal-infos
       - name: Build Windows release
         working-directory: android
         run: flutter build windows --release
+      # The release folder must contain the app exe, the Flutter
+      # engine DLL and the asset bundle. If any is missing the
+      # installer would ship a black screen — fail here instead.
+      - name: Verify release files
+        shell: pwsh
+        run: |
+          $release = "android\build\windows\x64\runner\Release"
+          foreach ($f in @("aref_ai_hub.exe", "flutter_windows.dll")) {
+            if (-not (Test-Path (Join-Path $release $f))) { throw "Missing required file: $f" }
+          }
+          if (-not (Test-Path (Join-Path $release "data\flutter_assets"))) { throw "Missing data\flutter_assets" }
+          Get-ChildItem $release -File | ForEach-Object { "$($_.Name) $($_.Length)" }
+      # windows/installer.iss bundles the WebView2 Evergreen
+      # bootstrapper and installs the runtime when the PC lacks it
+      # (without WebView2 the in-app browser cannot open). The
+      # bootstrapper is Microsoft's official evergreen installer.
+      - name: Download WebView2 bootstrapper
+        shell: pwsh
+        run: |
+          $out = "windows\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $out
+          if (-not (Test-Path $out)) { throw "WebView2 bootstrapper download failed" }
+          "WebView2 bootstrapper: $((Get-Item $out).Length) bytes"
       # windows/installer.iss reads ..\android\build\windows\x64\runner\Release\*
       # and writes the installer to windows/Output/ by default.
       - name: Build installer
