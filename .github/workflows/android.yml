@@ -32,14 +32,35 @@ jobs:
         working-directory: android
         run: |
           python3 << 'EOF'
-          import re
+          import re, sys
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p).read()
-          perms = ['INTERNET', 'RECORD_AUDIO', 'READ_PHONE_STATE', 'CALL_PHONE', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'CAMERA', 'WRITE_EXTERNAL_STORAGE', 'READ_EXTERNAL_STORAGE', 'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED']
-          for perm in perms:
-              if perm not in s:
-                  s = s.replace('<uses-permission android:name="android.permission.INTERNET" />', f'<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.{perm}" />')
+          perms = ['INTERNET', 'RECORD_AUDIO', 'READ_PHONE_STATE', 'CALL_PHONE', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CAMERA', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'WRITE_EXTERNAL_STORAGE']
+          # Anchor on the <manifest> opening tag, which always exists.
+          # The Flutter template puts INTERNET only in the debug/profile
+          # manifests, so the old step anchored its insert on the
+          # INTERNET line itself -- a line that never exists in the
+          # scaffolded main manifest -- and silently added nothing.
+          # Without INTERNET the WebView is forced cache-only and every
+          # first load fails with net::ERR_CACHE_MISS.
+          m = re.search(r'<manifest[^>]*>', s)
+          if not m:
+              print('No <manifest> tag found', file=sys.stderr)
+              sys.exit(1)
+          missing = [perm for perm in perms if f'android.permission.{perm}' not in s]
+          if missing:
+              insert = ''.join(f'\n    <uses-permission android:name="android.permission.{perm}" />' for perm in missing)
+              s = s[:m.end()] + insert + s[m.end():]
+          if 'com.kiwibrowser.browser' not in s:
+              queries = '\n    <queries>\n        <package android:name="com.kiwibrowser.browser" />\n        <package android:name="org.mozilla.firefox" />\n    </queries>'
+              s = s[:m.end()] + queries + s[m.end():]
           open(p, 'w').write(s)
+          s = open(p).read()
+          absent = [perm for perm in perms if f'android.permission.{perm}' not in s]
+          if absent:
+              print(f'Missing permissions after insert: {absent}', file=sys.stderr)
+              sys.exit(1)
+          print('Permissions present: ' + ', '.join(perms))
           EOF
       - name: Use Kotlin 2.1.0 and AGP 8.9.1 for Android build
         working-directory: android
