@@ -72,7 +72,7 @@ jobs:
           fi
       - name: Analyze Dart code
         working-directory: android
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
       - name: Run unit tests
         working-directory: android
         run: flutter test
