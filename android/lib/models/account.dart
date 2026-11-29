@@ -10,11 +10,26 @@ class AgentAccount {
   /// Custom website for a user-added agent (providerSlug 'generic').
   /// When set, it wins over the built-in provider URL table.
   final String? websiteUrl;
-  /// Which browser opens this account: 'auto' (global setting),
-  /// 'chrome', 'kiwi', 'firefox' or 'webview'. Each account needs its
-  /// own browser/profile to stay a separate login — one shared browser
-  /// shows the same logged-in session for every account.
+  /// Which EXTERNAL browser opens this account when the user taps
+  /// "open externally": 'auto' (global setting), 'chrome', 'kiwi' or
+  /// 'firefox'. The main in-app browser is ALWAYS this account's own
+  /// isolated profile (see profileName) — this field never chooses
+  /// the in-app browser anymore. Legacy 'webview' values stored by
+  /// older versions resolve to Chrome (see resolveExternalBrowser).
   final String browser;
+
+  /// Stable, isolated browser-profile name for this account.
+  ///
+  /// webview_all named profiles must be 1–64 ASCII letters, digits,
+  /// underscores or hyphens, and a stable name reopens the same
+  /// persistent store after an app restart. The profile is what makes
+  /// two accounts of the same provider truly separate logins: each
+  /// profile owns its own cookies, localStorage, IndexedDB and cache.
+  String get profileName {
+    final safe = id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final name = 'acc_$safe';
+    return name.length <= 64 ? name : name.substring(0, 64);
+  }
 
   const AgentAccount({
     required this.id,
