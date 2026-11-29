@@ -285,6 +285,16 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
   }
 }
 
+/// Mission Control room: the agents sit in a row on the LEFT, the
+/// selected one is shown LARGE on the RIGHT, and the conference thread
+/// runs below it. Every message the user sends is discussed by ALL
+/// members together; one member's result wins the vote and one member
+/// (the executor) runs it.
+///
+/// HONESTY: turns, votes and the final conclusion come ONLY from text
+/// the user pastes or types. Nothing here generates, simulates or
+/// fakes an agent reply. A member with no turn yet shows
+/// "هنوز پاسخی ثبت نشده" — never an invented reply.
 class ConferenceDetailScreen extends StatefulWidget {
   final ConferenceRoom room;
   final List<AgentAccount> accounts;
@@ -299,26 +309,39 @@ class ConferenceDetailScreen extends StatefulWidget {
 }
 
 class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
+  static const _bg = Color(0xFF05070F);
+  static const _surface = Color(0xFF0E1526);
+  static const _gold = Color(0xFFD4AF37);
+  static const _userTurnId = 'user';
+
   final api = ApiClient();
   late ConferenceRoom room;
-  final _conclusionControllers = <String, TextEditingController>{};
+  String? _selectedId;
+  String? _turnMemberId;
+  final _messageController = TextEditingController();
+  final _turnTextController = TextEditingController();
+  late final TextEditingController _finalController;
+  final _votesDraft = <String, String?>{};
 
   @override
   void initState() {
     super.initState();
     room = widget.room;
-    for (final id in room.memberIds) {
-      _conclusionControllers[id] = TextEditingController(
-        text: room.conclusions[id] ?? '',
-      );
+    _finalController =
+        TextEditingController(text: room.finalConclusion ?? '');
+    final members = _members();
+    if (members.isNotEmpty) {
+      _selectedId = members.first.id;
+      _turnMemberId = members.first.id;
     }
+    _votesDraft.addAll(room.votes);
   }
 
   @override
   void dispose() {
-    for (final c in _conclusionControllers.values) {
-      c.dispose();
-    }
+    _messageController.dispose();
+    _turnTextController.dispose();
+    _finalController.dispose();
     super.dispose();
   }
 
@@ -329,38 +352,86 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     return null;
   }
 
-  int get _concludedCount =>
-      room.conclusions.values.where((c) => c.trim().isNotEmpty).length;
+  List<AgentAccount> _members() =>
+      room.memberIds.map(_account).whereType<AgentAccount>().toList();
 
-  Future<void> _saveConclusions() async {
-    final conclusions = <String, String>{};
-    for (final e in _conclusionControllers.entries) {
-      final text = e.value.text.trim();
-      if (text.isNotEmpty) conclusions[e.key] = text;
+  List<String> _rolesOf(String id) {
+    final roles = <String>[];
+    if (room.executorId == id) roles.add('مجری');
+    if (room.supervisorId == id) roles.add('ناظر');
+    if (room.chiefId == id) roles.add('ریس');
+    return roles;
+  }
+
+  List<DiscussionTurn> _turnsOf(String id) =>
+      room.turns.where((t) => t.accountId == id).toList();
+
+  int _votesFor(String id) =>
+      room.votes.values.where((v) => v == id).length;
+
+  String? _voteWinner() {
+    if (room.votes.isEmpty) return null;
+    final tally = <String, int>{};
+    for (final v in room.votes.values) {
+      tally[v] = (tally[v] ?? 0) + 1;
     }
-    try {
-      room = room.copyWith(conclusions: conclusions);
-      await api.saveConference(room);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('ذخیره نشد: $e')),
-        );
+    String? winner;
+    var best = 0;
+    for (final m in _members()) {
+      final c = tally[m.id] ?? 0;
+      if (c > best) {
+        best = c;
+        winner = m.id;
       }
-      return;
     }
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('نتیجه‌ها ذخیره شد.')),
-      );
-      setState(() {});
+    return winner;
+  }
+
+  String get _stageLabel {
+    switch (room.stage) {
+      case 'voting':
+        return 'رای‌گیری';
+      case 'running':
+        return 'در حال اجرا';
+      case 'done':
+        return 'انجام شد';
+      default:
+        return 'در حال گفت‌وگو';
     }
   }
 
-  Future<void> _saveRoles() async {
-    final stage = room.executorId != null ? 'running' : 'voting';
+  String _statusLabel(String status) {
+    switch (status) {
+      case 'connected':
+        return 'متصل';
+      case 'paused':
+        return 'متوقف';
+      case 'expired':
+        return 'منقضی';
+      default:
+        return 'نیاز به ورود';
+    }
+  }
+
+  String _senderName(String accountId) {
+    if (accountId == _userTurnId) return 'شما';
+    return _account(accountId)?.displayName ?? 'عضو حذف‌شده';
+  }
+
+  Map<int, List<DiscussionTurn>> _groupedTurns() {
+    final map = <int, List<DiscussionTurn>>{};
+    for (final t in room.turns) {
+      map.putIfAbsent(t.round, () => []).add(t);
+    }
+    final sorted = <int, List<DiscussionTurn>>{};
+    for (final k in map.keys.toList()..sort()) {
+      sorted[k] = map[k]!;
+    }
+    return sorted;
+  }
+
+  Future<bool> _saveRoom() async {
     try {
-      room = room.copyWith(stage: stage, status: stage == 'running' ? 'decided' : room.status);
       await api.saveConference(room);
     } catch (e) {
       if (mounted) {
@@ -368,9 +439,22 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           SnackBar(content: Text('ذخیره نشد: $e')),
         );
       }
-      return;
+      return false;
     }
-    setState(() {});
+    if (mounted) setState(() {});
+    return true;
+  }
+
+  Future<void> _saveRoles() async {
+    // Roles are saved immediately when picked (_pickRole); this just
+    // persists the room again. Stage changes only via the explicit
+    // buttons (start voting / start execution / mark done), so saving
+    // roles never jumps the room straight to "running".
+    if (await _saveRoom() && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('نقش‌ها ذخیره شد.')),
+      );
+    }
   }
 
   Future<void> _pickRole(String role, String? memberId) async {
@@ -392,7 +476,8 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
               : room.copyWith(chiefId: memberId);
           break;
       }
-      if (room.executorId != null &&
+      if (room.stage == 'discussion' &&
+          room.executorId != null &&
           room.supervisorId != null &&
           room.chiefId != null) {
         room = room.copyWith(stage: 'voting');
@@ -433,6 +518,156 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     }
   }
 
+  /// A new message for everyone: it becomes a user turn in the current
+  /// round, and the round number goes up so members can react in the
+  /// new round.
+  Future<void> _sendMessage() async {
+    final text = _messageController.text.trim();
+    if (text.isEmpty) return;
+    final turn = DiscussionTurn(
+      id: 'turn-${DateTime.now().millisecondsSinceEpoch}',
+      accountId: _userTurnId,
+      round: room.currentRound,
+      text: text,
+      createdAt: DateTime.now(),
+    );
+    room = room.copyWith(
+      turns: [...room.turns, turn],
+      currentRound: room.currentRound + 1,
+    );
+    _messageController.clear();
+    await _saveRoom();
+  }
+
+  /// The ONLY way a member turn enters the room: the user pastes the
+  /// member's reply (copied from that member's own workspace) here.
+  Future<void> _registerTurn() async {
+    final member =
+        _turnMemberId == null ? null : _account(_turnMemberId!);
+    final text = _turnTextController.text.trim();
+    if (member == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اول یک عضو انتخاب کنید.')),
+      );
+      return;
+    }
+    if (text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('پاسخ عضو را بنویسید یا بچسبانید.')),
+      );
+      return;
+    }
+    final turn = DiscussionTurn(
+      id: 'turn-${DateTime.now().millisecondsSinceEpoch}',
+      accountId: member.id,
+      round: room.currentRound,
+      text: text,
+      createdAt: DateTime.now(),
+    );
+    room = room.copyWith(turns: [...room.turns, turn]);
+    _turnTextController.clear();
+    if (await _saveRoom() && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('پاسخ ${member.displayName} ثبت شد.')),
+      );
+    }
+  }
+
+  void _copyConversation() {
+    final b = StringBuffer();
+    b.writeln('کنفرانس: ${room.title}');
+    b.writeln('پیام: ${room.brief}');
+    final rounds = _groupedTurns();
+    for (final round in rounds.keys) {
+      b.writeln();
+      b.writeln('دور $round:');
+      for (final t in rounds[round]!) {
+        b.writeln('- ${_senderName(t.accountId)}: ${t.text}');
+      }
+    }
+    if (room.votes.isNotEmpty) {
+      b.writeln();
+      b.writeln('رای‌ها:');
+      for (final e in room.votes.entries) {
+        b.writeln('- ${_senderName(e.key)} → ${_senderName(e.value)}');
+      }
+    }
+    if (room.finalConclusion != null &&
+        room.finalConclusion!.trim().isNotEmpty) {
+      b.writeln();
+      b.writeln('نتیجه نهایی: ${room.finalConclusion}');
+    }
+    Clipboard.setData(ClipboardData(text: b.toString()));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('گفت‌وگو کپی شد.')),
+    );
+  }
+
+  Future<void> _startVoting() async {
+    room = room.copyWith(stage: 'voting');
+    await _saveRoom();
+  }
+
+  Future<void> _saveVotes() async {
+    final candidates =
+        _members().where((m) => _turnsOf(m.id).isNotEmpty).toList();
+    final votes = <String, String>{};
+    for (final e in _votesDraft.entries) {
+      final voter = _account(e.key);
+      final candidate = e.value == null ? null : _account(e.value!);
+      if (voter != null &&
+          candidate != null &&
+          candidates.any((c) => c.id == candidate.id)) {
+        votes[e.key] = e.value!;
+      }
+    }
+    room = room.copyWith(votes: votes);
+    if (await _saveRoom() && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('رای‌ها ثبت شد.')),
+      );
+    }
+  }
+
+  Future<void> _saveFinalConclusion() async {
+    final text = _finalController.text.trim();
+    room = text.isEmpty
+        ? room.copyWith(clearFinalConclusion: true)
+        : room.copyWith(finalConclusion: text);
+    if (await _saveRoom() && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('نتیجه نهایی ثبت شد.')),
+      );
+    }
+  }
+
+  Future<void> _startExecution() async {
+    final executor =
+        room.executorId == null ? null : _account(room.executorId!);
+    if (executor == null) return;
+    final text = (room.finalConclusion?.trim().isNotEmpty ?? false)
+        ? room.finalConclusion!.trim()
+        : room.brief;
+    await Clipboard.setData(ClipboardData(text: text));
+    room = room.copyWith(stage: 'running', status: 'decided');
+    if (!await _saveRoom()) return;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+          content: Text('متن اجرا کپی شد؛ فضای کاری مجری باز می‌شود.')),
+    );
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+          builder: (_) => ProfileBrowserScreen(account: executor)),
+    );
+  }
+
+  Future<void> _markDone() async {
+    room = room.copyWith(stage: 'done', status: 'done');
+    await _saveRoom();
+  }
+
   Widget _memberDropdown(String label, String? value, String role) {
     final members =
         room.memberIds.map(_account).whereType<AgentAccount>().toList();
@@ -454,11 +689,12 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final executor =
-        room.executorId == null ? null : _account(room.executorId!);
+    final members = _members();
+    final selected = _selectedId == null ? null : _account(_selectedId!);
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
+        backgroundColor: _bg,
         appBar: AppBar(
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
@@ -472,132 +708,761 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
               tooltip: 'حذف کنفرانس',
               onPressed: _deleteRoom,
             ),
-            IconButton(
-              icon: const Icon(Icons.save),
-              tooltip: 'ذخیره نتیجه‌ها',
-              onPressed: _saveConclusions,
-            ),
           ],
         ),
-        body: ListView(
-          padding: const EdgeInsets.all(16),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // The brief, as the first chat message.
-            _ChatBubble(
-              sender: 'شما',
-              text: room.brief,
-              isUser: true,
-            ),
-            const SizedBox(height: 8),
-            TextButton.icon(
-              icon: const Icon(Icons.copy),
-              label: const Text('کپی پیام برای همه اعضا'),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: room.brief));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('پیام کپی شد.')),
-                );
-              },
-            ),
-            const SizedBox(height: 8),
-            // Discussion: each member's conclusion as its own message.
-            if (room.conclusions.isNotEmpty) ...[
-              const Text('گفت‌وگو — نتیجه هر عضو:',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              for (final e in room.conclusions.entries)
-                if (_account(e.key) != null)
-                  _ChatBubble(
-                    sender: _account(e.key)!.displayName,
-                    text: e.value,
-                    isUser: false,
-                  ),
-              const SizedBox(height: 8),
-            ],
-            const Text(
-                'روی هر عضو بزنید تا در مرورگر داخلی با پروفایل جداگانه خودش باز شود و پیام را آنجا بدهید؛ نتیجه‌اش را اینجا بنویسید:',
-                style: TextStyle(fontWeight: FontWeight.bold)),
-            for (final id in room.memberIds)
-              if (_account(id) != null)
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(_account(id)!.displayName),
-                          subtitle: Text(_account(id)!.providerSlug),
-                          trailing: const Icon(Icons.open_in_browser),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) => ProfileBrowserScreen(
-                                    account: _account(id)!)),
-                          ),
-                        ),
-                        TextField(
-                          controller: _conclusionControllers[id],
-                          decoration: const InputDecoration(
-                            labelText: 'نتیجه تحلیل این عضو',
-                            hintText: 'خلاصه نتیجه را اینجا بنویسید…',
-                          ),
-                          maxLines: 3,
-                        ),
-                      ],
-                    ),
-                  ),
+            _buildHeader(members.length),
+            _buildStatusCards(members),
+            Expanded(
+              // LTR Row: the agents list sits physically on the LEFT,
+              // the selected agent's large card on the RIGHT. Persian
+              // text inside each panel stays RTL (see _buildLeftPanel
+              // and _buildRightPanel).
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildLeftPanel(members),
+                    Expanded(child: _buildRightPanel(selected)),
+                  ],
                 ),
-            const SizedBox(height: 8),
-            ElevatedButton(
-              onPressed: _saveConclusions,
-              child: const Text('ذخیره نتیجه‌ها'),
-            ),
-            const SizedBox(height: 16),
-            // Voting: roles after the discussion.
-            const Text('رای‌گیری نقش‌ها:',
-                style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            _memberDropdown('مجری — کار را عملی می‌کند',
-                room.executorId, 'executor'),
-            const SizedBox(height: 8),
-            _memberDropdown(
-                'ناظر — بر اجرا نظارت می‌کند', room.supervisorId, 'supervisor'),
-            const SizedBox(height: 8),
-            _memberDropdown(
-                'ریس — حرف آخر را می‌زند', room.chiefId, 'chief'),
-            const SizedBox(height: 8),
-            ElevatedButton(
-              onPressed: _saveRoles,
-              child: const Text('ثبت رای‌ها'),
-            ),
-            const SizedBox(height: 8),
-            ElevatedButton(
-              onPressed: executor == null
-                  ? null
-                  : () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) =>
-                                ProfileBrowserScreen(account: executor)),
-                      ),
-              child: Text(executor == null
-                  ? 'اول مجری را انتخاب کنید'
-                  : 'شروع اجرا با مجری (${executor.displayName})'),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'وضعیت: $_concludedCount از ${room.memberIds.length} عضو نتیجه داده‌اند.',
-              style: const TextStyle(color: Colors.grey),
-            ),
-            const Text(
-              'توضیح: هر عضو پیام را در فضای کاری خودش (مرورگر داخلی با پروفایل جداگانه خودش) تحلیل می‌کند و نتیجه‌اش اینجا جمع می‌شود؛ سرویس‌ها API مستقیمی برای گفت‌وگوی ایجنت‌ها با هم ندارند.',
-              style: TextStyle(color: Colors.grey),
+              ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildHeader(int memberCount) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(room.title,
+              style:
+                  const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          const Text('وضعیت همه اعضا، همه پیام‌ها، همه رای‌ها',
+              style: TextStyle(color: Colors.grey)),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  border: Border.all(color: _gold),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(_stageLabel,
+                    style: const TextStyle(color: _gold, fontSize: 12)),
+              ),
+              const SizedBox(width: 8),
+              Text('$memberCount عضو',
+                  style: const TextStyle(color: Colors.grey)),
+              const SizedBox(width: 8),
+              Text('دور ${room.currentRound}',
+                  style: const TextStyle(color: Colors.grey)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusCards(List<AgentAccount> members) {
+    return SizedBox(
+      height: 78,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        children: [
+          for (final m in members) _statusCard(m),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusCard(AgentAccount m) {
+    final roles = _rolesOf(m.id);
+    final selected = _selectedId == m.id;
+    return GestureDetector(
+      onTap: () => setState(() => _selectedId = m.id),
+      child: Container(
+        width: 150,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: _surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+              color: selected ? _gold : _gold.withOpacity(0.25)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _statusDot(m.status),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(m.displayName,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            if (roles.isNotEmpty)
+              Text(roles.join(' • '),
+                  style: const TextStyle(color: _gold, fontSize: 11))
+            else
+              Text(m.providerSlug,
+                  style: const TextStyle(color: Colors.grey, fontSize: 11)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _statusDot(String status) {
+    final color = status == 'connected'
+        ? Colors.green
+        : (status == 'paused' || status == 'expired')
+            ? Colors.orange
+            : Colors.grey;
+    return Container(
+      width: 9,
+      height: 9,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
+  }
+
+  Widget _roleChip(String label) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: _gold.withOpacity(0.2),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child:
+            Text(label, style: const TextStyle(color: _gold, fontSize: 11)),
+      );
+
+  Widget _countChip(String label) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(label,
+            style: const TextStyle(color: Colors.grey, fontSize: 11)),
+      );
+
+  Widget _buildLeftPanel(List<AgentAccount> members) {
+    return Container(
+      width: 300,
+      decoration: BoxDecoration(
+        color: _surface.withOpacity(0.5),
+        border: Border(right: BorderSide(color: _gold.withOpacity(0.25))),
+      ),
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Text('AGENTS — برای باز کردن بزنید',
+                  style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                      color: Colors.grey)),
+            ),
+            Expanded(
+              child: members.isEmpty
+                  ? const Center(child: Text('عضوی نیست.'))
+                  : ListView(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      children: [
+                        for (final m in members) _agentRow(m),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _agentRow(AgentAccount m) {
+    final roles = _rolesOf(m.id);
+    final turns = _turnsOf(m.id).length;
+    final selected = _selectedId == m.id;
+    final initial = m.displayName.isNotEmpty ? m.displayName[0] : '?';
+    return GestureDetector(
+      onTap: () => setState(() => _selectedId = m.id),
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: selected ? _gold.withOpacity(0.15) : _surface,
+          borderRadius: BorderRadius.circular(12),
+          border:
+              Border.all(color: selected ? _gold : _gold.withOpacity(0.2)),
+        ),
+        child: Row(
+          children: [
+            CircleAvatar(
+              backgroundColor: _gold.withOpacity(0.25),
+              foregroundColor: _gold,
+              child: Text(initial,
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(m.displayName,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                      _statusDot(m.status),
+                    ],
+                  ),
+                  Text(m.providerSlug,
+                      style:
+                          const TextStyle(color: Colors.grey, fontSize: 12)),
+                  if (roles.isNotEmpty || turns > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: [
+                          for (final r in roles) _roleChip(r),
+                          if (turns > 0) _countChip('$turns پیام'),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRightPanel(AgentAccount? selected) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (selected == null)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('عضوی انتخاب نشده است.'),
+              ),
+            )
+          else
+            _selectedAgentCard(selected),
+          const SizedBox(height: 16),
+          const Text('گفت‌وگو',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          const SizedBox(height: 8),
+          _threadCard(),
+          const SizedBox(height: 16),
+          _composerSection(),
+          const SizedBox(height: 16),
+          _registerTurnSection(),
+          const SizedBox(height: 16),
+          _votingSection(),
+          const SizedBox(height: 16),
+          _rolesSection(),
+          const SizedBox(height: 16),
+          _conclusionSection(),
+          const SizedBox(height: 16),
+          _executionSection(),
+          const SizedBox(height: 16),
+          const Text(
+            'توضیح: هر عضو پیام را در فضای کاری خودش (مرورگر داخلی با پروفایل جداگانه خودش) تحلیل می‌کند و نتیجه‌اش اینجا جمع می‌شود؛ سرویس‌ها API مستقیمی برای گفت‌وگوی ایجنت‌ها با هم ندارند. پاسخ‌ها فقط از متنی که شما از فضای کاری عضو کپی می‌کنید ثبت می‌شوند؛ هیچ پاسخی به‌صورت خودکار ساخته نمی‌شود.',
+            style: TextStyle(color: Colors.grey),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _selectedAgentCard(AgentAccount m) {
+    final roles = _rolesOf(m.id);
+    final turns = _turnsOf(m.id).length;
+    final votes = _votesFor(m.id);
+    final initial = m.displayName.isNotEmpty ? m.displayName[0] : '?';
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _gold.withOpacity(0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CircleAvatar(
+                radius: 32,
+                backgroundColor: _gold.withOpacity(0.25),
+                foregroundColor: _gold,
+                child: Text(initial,
+                    style: const TextStyle(
+                        fontSize: 28, fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(m.displayName,
+                        style: const TextStyle(
+                            fontSize: 20, fontWeight: FontWeight.bold)),
+                    Text(m.providerSlug,
+                        style: const TextStyle(color: Colors.grey)),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        _statusDot(m.status),
+                        const SizedBox(width: 6),
+                        Text(_statusLabel(m.status),
+                            style: const TextStyle(
+                                color: Colors.grey, fontSize: 12)),
+                      ],
+                    ),
+                    if (roles.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 6,
+                          children: [for (final r in roles) _roleChip(r)],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _statBox('پیام‌ها', '$turns'),
+              const SizedBox(width: 8),
+              _statBox('رای‌های گرفته', '$votes'),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => ProfileBrowserScreen(account: m)),
+              ),
+              child: const Text('OPEN CONTROL ROOM →'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statBox(String label, String value) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.05),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          children: [
+            Text(value,
+                style: const TextStyle(
+                    fontSize: 18, fontWeight: FontWeight.bold)),
+            Text(label,
+                style: const TextStyle(color: Colors.grey, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _threadCard() {
+    final rounds = _groupedTurns();
+    final hasLegacy =
+        room.conclusions.values.any((v) => v.trim().isNotEmpty);
+    return Container(
+      height: 420,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _gold.withOpacity(0.25)),
+      ),
+      child: ListView(
+        children: [
+          _ChatBubble(sender: 'شما', text: room.brief, isUser: true),
+          if (hasLegacy) ...[
+            const SizedBox(height: 8),
+            const Text('نتیجه‌های ثبت‌شده قبلی:',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            for (final e in room.conclusions.entries)
+              if (e.value.trim().isNotEmpty)
+                _ChatBubble(
+                  sender: _senderName(e.key),
+                  text: e.value,
+                  isUser: false,
+                ),
+          ],
+          if (room.turns.isEmpty && !hasLegacy) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'هنوز پاسخی ثبت نشده است. پاسخ هر عضو را از فضای کاری خودش کپی کنید و با «ثبت پاسخ عضو» پایین ثبت کنید.',
+              style: TextStyle(color: Colors.grey),
+            ),
+          ],
+          for (final round in rounds.keys) ...[
+            const SizedBox(height: 8),
+            Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _gold.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text('دور $round',
+                    style: const TextStyle(color: _gold, fontSize: 12)),
+              ),
+            ),
+            for (final t in rounds[round]!)
+              _ChatBubble(
+                sender: _senderName(t.accountId),
+                text: t.text,
+                isUser: t.accountId == _userTurnId,
+              ),
+          ],
+          if (room.votes.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _votesSummaryCard(),
+          ],
+          if (room.finalConclusion != null &&
+              room.finalConclusion!.trim().isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                border: Border.all(color: _gold, width: 1.5),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('نتیجه نهایی',
+                      style: TextStyle(
+                          color: _gold, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text(room.finalConclusion!),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _votesSummaryCard() {
+    final winner = _voteWinner();
+    final tally = <String, int>{};
+    for (final v in room.votes.values) {
+      tally[v] = (tally[v] ?? 0) + 1;
+    }
+    final candidates = _members()
+        .where((m) => (tally[m.id] ?? 0) > 0)
+        .toList()
+      ..sort((a, b) => (tally[b.id] ?? 0).compareTo(tally[a.id] ?? 0));
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _gold.withOpacity(0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('رای‌ها', style: TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          for (final e in room.votes.entries)
+            Text('${_senderName(e.key)} → ${_senderName(e.value)}',
+                style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 6),
+          for (final c in candidates)
+            Row(
+              children: [
+                Expanded(child: Text(c.displayName)),
+                Text('${tally[c.id]} رای',
+                    style: TextStyle(
+                        fontWeight: winner == c.id
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                        color: winner == c.id ? _gold : Colors.grey)),
+                if (winner == c.id)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 6),
+                    child: Text('★ برنده',
+                        style: TextStyle(color: _gold, fontSize: 12)),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _composerSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _messageController,
+          decoration: const InputDecoration(
+            labelText: 'پیام جدید برای همه اعضا…',
+            hintText: 'پیام را بنویسید؛ با ارسال، دور جدید شروع می‌شود.',
+          ),
+          maxLines: 3,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton(
+                onPressed: _sendMessage,
+                child: const Text('پیام جدید برای همه'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.copy),
+                label: const Text('کپی گفت‌وگو برای اعضا'),
+                onPressed: _copyConversation,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _registerTurnSection() {
+    final members = _members();
+    final safeMember = (_turnMemberId != null &&
+            members.any((m) => m.id == _turnMemberId))
+        ? _turnMemberId
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('ثبت پاسخ عضو:',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          value: safeMember,
+          decoration: const InputDecoration(labelText: 'کدام عضو پاسخ داده؟'),
+          items: [
+            for (final m in members)
+              DropdownMenuItem(value: m.id, child: Text(m.displayName)),
+          ],
+          onChanged: (v) => setState(() => _turnMemberId = v),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _turnTextController,
+          decoration: const InputDecoration(
+            labelText: 'پاسخ عضو را اینجا بچسبانید…',
+            hintText: 'متن پاسخ را از فضای کاری عضو کپی کنید.',
+          ),
+          maxLines: 4,
+        ),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: _registerTurn,
+          child: const Text('ثبت پاسخ'),
+        ),
+        const Text(
+          'پاسخ‌ها فقط از متنی که شما می‌چسبانید ثبت می‌شوند؛ هیچ پاسخی به‌صورت خودکار ساخته نمی‌شود.',
+          style: TextStyle(color: Colors.grey, fontSize: 12),
+        ),
+      ],
+    );
+  }
+
+  Widget _votingSection() {
+    final members = _members();
+    final candidates =
+        members.where((m) => _turnsOf(m.id).isNotEmpty).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('رای‌گیری:', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        if (room.stage == 'discussion')
+          ElevatedButton(
+            onPressed: _startVoting,
+            child: const Text('شروع رای‌گیری'),
+          ),
+        if (room.stage == 'voting' || room.votes.isNotEmpty) ...[
+          if (candidates.isEmpty)
+            const Text(
+              'هنوز هیچ عضوی پاسخی ثبت نکرده است؛ رای فقط به نتیجه عضوهایی داده می‌شود که پاسخ داده‌اند.',
+              style: TextStyle(color: Colors.grey),
+            ),
+          for (final voter in members) ...[
+            const SizedBox(height: 8),
+            _voteDropdown(voter, candidates),
+          ],
+          const SizedBox(height: 8),
+          ElevatedButton(
+            onPressed: _saveVotes,
+            child: const Text('ثبت رای‌ها'),
+          ),
+          if (room.votes.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'نتیجه رای‌ها در گفت‌وگو بالا نمایش داده می‌شود.',
+                style: TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _voteDropdown(AgentAccount voter, List<AgentAccount> candidates) {
+    final draft = _votesDraft[voter.id];
+    final safeValue =
+        (draft != null && candidates.any((c) => c.id == draft)) ? draft : null;
+    return DropdownButtonFormField<String>(
+      value: safeValue,
+      decoration: InputDecoration(
+          labelText: 'رای «${voter.displayName}» به نتیجه کدام عضو؟'),
+      items: [
+        const DropdownMenuItem(value: null, child: Text('— انتخاب —')),
+        for (final c in candidates)
+          DropdownMenuItem(value: c.id, child: Text(c.displayName)),
+      ],
+      onChanged: (v) => setState(() => _votesDraft[voter.id] = v),
+    );
+  }
+
+  Widget _rolesSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('نقش‌ها:', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        _memberDropdown(
+            'مجری — کار را عملی می‌کند', room.executorId, 'executor'),
+        const SizedBox(height: 8),
+        _memberDropdown(
+            'ناظر — بر اجرا نظارت می‌کند', room.supervisorId, 'supervisor'),
+        const SizedBox(height: 8),
+        _memberDropdown(
+            'ریس — حرف آخر را می‌زند', room.chiefId, 'chief'),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: _saveRoles,
+          child: const Text('ثبت نقش‌ها'),
+        ),
+      ],
+    );
+  }
+
+  Widget _conclusionSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('نتیجه نهایی ریس:',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _finalController,
+          decoration: const InputDecoration(
+            labelText: 'نتیجه نهایی ریس',
+            hintText: 'نتیجه‌ای که همه روی آن توافق کردند…',
+          ),
+          maxLines: 4,
+        ),
+        if (room.chiefId == null)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'هنوز ریس انتخاب نشده است؛ نتیجه نهایی را ریس ثبت می‌کند.',
+              style: TextStyle(color: Colors.grey, fontSize: 12),
+            ),
+          ),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: _saveFinalConclusion,
+          child: const Text('ثبت نتیجه نهایی'),
+        ),
+      ],
+    );
+  }
+
+  Widget _executionSection() {
+    final executor =
+        room.executorId == null ? null : _account(room.executorId!);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('اجرا:', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: executor == null ? null : _startExecution,
+          child: Text(executor == null
+              ? 'اول مجری را انتخاب کنید'
+              : 'شروع اجرا با مجری (${executor.displayName})'),
+        ),
+        if (room.stage == 'running') ...[
+          const SizedBox(height: 8),
+          ElevatedButton(
+            onPressed: _markDone,
+            child: const Text('علامت انجام شد'),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Text(
+          'وضعیت: ${room.memberIds.length} عضو • ${room.turns.length} پیام ثبت‌شده • $_stageLabel',
+          style: const TextStyle(color: Colors.grey),
+        ),
+      ],
     );
   }
 }

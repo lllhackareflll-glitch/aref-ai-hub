@@ -141,13 +141,22 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     }
     WebViewController? controller;
     try {
-      // Try the isolated profile first.
+      // Try the isolated profile first. Every step has a timeout: a
+      // hung profile or session must fall back to the shared WebView
+      // instead of spinning forever (that is how email login got
+      // stuck — the screen never left the loading spinner).
       if (await ProfileBrowserService.namedProfilesSupported) {
         final profile =
             await ProfileBrowserService.openProfile(widget.account.profileName);
         if (profile != null) {
-          final session = await profile.createSession(
-              onPermissionRequest: _onPermissionRequest);
+          WebViewSession? session;
+          try {
+            session = await profile
+                .createSession(onPermissionRequest: _onPermissionRequest)
+                .timeout(const Duration(seconds: 20));
+          } catch (_) {
+            session = null;
+          }
           if (session != null) {
             _profile = profile;
             _session = session;
@@ -223,10 +232,20 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       },
       onNavigationRequest: (request) {
         final uri = Uri.tryParse(request.url);
-        // http(s) stays in-app; anything else (tel:, mailto:,
-        // intent:) opens outside and is not a page navigation.
-        if (uri != null &&
-            (uri.scheme == 'http' || uri.scheme == 'https')) {
+        if (uri == null) return NavigationDecision.prevent;
+        final scheme = uri.scheme;
+        // http(s) stays in-app. So do the pseudo-schemes a login
+        // flow uses internally (about:blank popups, blob:/data:
+        // redirects, javascript: links): launching those externally
+        // breaks the login and leaves the user stuck on the same
+        // page. Only real external targets (tel:, mailto:, sms:,
+        // intent:) open outside and are not a page navigation.
+        if (scheme == 'http' ||
+            scheme == 'https' ||
+            scheme == 'about' ||
+            scheme == 'blob' ||
+            scheme == 'data' ||
+            scheme == 'javascript') {
           return NavigationDecision.navigate;
         }
         launchUrl(Uri.parse(request.url),
@@ -638,8 +657,15 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
                     // this widget is in the tree, and retry needs it.
                     if (_controller != null)
                       WebViewWidget(controller: _controller!),
+                    // The spinner must never eat taps: while a page
+                    // is loading the user still has to be able to
+                    // type in the login form. IgnorePointer lets
+                    // touches reach the WebView underneath.
                     if ((_loading || _initializing) && !_blocked)
-                      const Center(child: CircularProgressIndicator()),
+                      const IgnorePointer(
+                        child:
+                            Center(child: CircularProgressIndicator()),
+                      ),
                     if (_blocked)
                       _BlockedView(
                         errorText: _errorText,
