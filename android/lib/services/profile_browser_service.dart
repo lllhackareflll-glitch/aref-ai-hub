@@ -24,11 +24,18 @@ class ProfileBrowserService {
   static bool? _namedProfilesSupported;
 
   /// True when this device can run isolated named profiles.
+  ///
+  /// The capability probe has a timeout: if it hangs (a broken
+  /// WebView2 on Windows, a wedged System WebView), the caller must
+  /// fall back to the shared WebView instead of spinning forever —
+  /// a hung probe is how the browser screen got stuck on a loading
+  /// spinner before the login page ever appeared.
   static Future<bool> get namedProfilesSupported async {
     final cached = _namedProfilesSupported;
     if (cached != null) return cached;
     try {
-      final caps = await WebViewSession.getCapabilities();
+      final caps = await WebViewSession.getCapabilities()
+          .timeout(const Duration(seconds: 15));
       final ok = caps.canClose &&
           caps.relatedControllers &&
           caps.namedProfiles &&
@@ -42,10 +49,13 @@ class ProfileBrowserService {
   }
 
   /// Opens (or reopens) the persistent profile with this name.
-  /// Returns null when profiles are unsupported on this device.
+  /// Returns null when profiles are unsupported on this device, or
+  /// when creating the profile hangs (timeout) — the caller then
+  /// falls back to the shared WebView instead of hanging.
   static Future<WebViewProfile?> openProfile(String profileName) async {
     try {
-      return await WebViewProfile.create(name: profileName);
+      return await WebViewProfile.create(name: profileName)
+          .timeout(const Duration(seconds: 20));
     } catch (_) {
       return null;
     }
