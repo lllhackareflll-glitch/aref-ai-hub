@@ -29,7 +29,7 @@ no amount of UI work could have fixed it.
 
 ## 2. The fix — one named browser profile per account
 
-Library: `webview_all 1.5.1` (pub.dev, actively maintained, used by
+Library: `webview_all 1.5.2` (pub.dev, actively maintained, used by
 Wildfire IM, GodotHub, PiliPlus). It is API-compatible with
 `webview_flutter` and adds named profiles. Verified from the
 `webview_all_android 1.5.1` source (not from marketing copy):
@@ -79,19 +79,55 @@ Wildfire IM, GodotHub, PiliPlus). It is API-compatible with
 - `webview_flutter` was removed; the whole app now runs on the one
   `webview_all` engine.
 
-### ERR_CACHE_MISS regression (found on the user's phone, 2026-11-29)
+### ERR_CACHE_MISS — the real root cause (found 2026-11-29)
 
-The first profile build failed EVERY first load of muse.ai with
-`net::ERR_CACHE_MISS`. Cause: `_freshLoad()` called `clearCache()`
-before every `loadRequest()`. `clearCache()` is asynchronous, and
-racing it with the load leaves a fresh named profile — whose cache
-store is still cold — with no cache at all, so the navigation fails.
-The auto-retry called the same `clearCache()` again, so it could
-never succeed. Fix: never clear the cache before a load
-(`loadRequest()` alone is already a fresh GET; cache clearing
-belongs only to the logout / clear-data flows), and auto-retry a
-cache-miss up to 3 times with a 500 ms delay. This applies to
-Android and Windows alike (same Dart code).
+The first profile builds failed EVERY load of muse.ai with
+`net::ERR_CACHE_MISS`, and the fix shipped in 6291d08 (never clear
+the cache before a load + retry 3 times) did NOT fix it — the user
+still got the error on the new build. The real cause was found by
+reading the actual template and CI step, not by guessing:
+
+- Flutter 3.35's Android template manifest
+  (`AndroidManifest.xml.tmpl`) contains **no `<uses-permission>`
+  lines at all** — no INTERNET.
+- The CI step "Ensure permissions in Android manifest" inserted
+  new permissions by anchoring on the INTERNET line itself
+  (`s.replace('<uses-permission ...INTERNET" />', ...)`). That line
+  never exists in the scaffolded manifest, so the replace was a
+  silent no-op: **the APK shipped with NO permissions at all,
+  including INTERNET** — and the step had no verification, so no
+  build ever failed on it. (The older step, used in build 612d968,
+  inserted INTERNET directly and its log printed "INTERNET
+  permission added" — that build worked on the user's phone. The
+  anchor-based rewrite in the fix7–14 round is what broke it.)
+- Without INTERNET, Android forces the WebView into cache-only
+  mode (`setBlockNetworkLoads` defaults to true), so every
+  navigation fails with `net::ERR_CACHE_MISS`: the cache is empty
+  and the network is never tried. Retries cannot help — no request
+  ever leaves the device. External Chrome worked because Chrome
+  has its own INTERNET permission. This also explains why the error
+  hit "everything", not just muse.ai.
+- The earlier clearCache theory is superseded: removing
+  `clearCache()` before loads is still correct hygiene (a fresh
+  GET needs no cache clearing, and clearing belongs only to the
+  logout / clear-data flows), but it was not the fix.
+
+Fix (CI + app):
+
+- `.github/workflows/android.yml`: the permissions step now
+  inserts every required permission right after the `<manifest>`
+  opening tag (which always exists), adds the `<queries>` block
+  for Kiwi/Firefox, and **fails the build if any required
+  permission — INTERNET first — is absent from the final
+  manifest**. A missing permission can never again ship silently.
+- `ProfileBrowserScreen`: added an `onHttpError` callback (an HTTP
+  error on the main document now shows the blocked view with the
+  status code instead of a blank page; sub-resource errors are
+  ignored), and the blocked view now prints the profile mode
+  ("پروفایل: جدا/مشترک") so one screenshot tells us which path is
+  active. No cookies, localStorage, IndexedDB or profile data is
+  cleared as a workaround; the error screen is never hidden
+  without fixing the cause.
 
 ## 3. Compatibility limits (honest)
 
@@ -107,6 +143,7 @@ Android and Windows alike (same Dart code).
 - Flutter 3.35.1 is now required in CI (webview_all 1.5.x needs
   Dart ^3.9.0 / Flutter >= 3.35.0). AGP pinned to 8.9.1 (the newer
   AndroidX libraries pulled in by webview_all require AGP >= 8.9.1).
+  webview_all is pinned at 1.5.2 (renderer-exit crash fix).
 - Windows: the same profile code runs on WebView2; the old
   "Null check operator" first-load bug is still guarded by the
   post-frame first load.
