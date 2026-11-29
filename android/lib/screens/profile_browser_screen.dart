@@ -1,0 +1,668 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_all/webview_all.dart';
+import '../models/account.dart';
+import '../services/browser_launcher.dart';
+import '../services/extension_service.dart';
+import '../services/geo_spoof_service.dart';
+import '../services/profile_browser_service.dart';
+import '../services/provider_urls.dart';
+
+/// A normal Chrome user-agent WITHOUT the WebView ("wv") marker.
+///
+/// Many services refuse embedded browsers and show an "unsupported
+/// browser" error when they detect one. Pretending to be a regular
+/// browser tab is what lets the login page load inside the app at all
+/// (same trick as community WebView shells for muse.ai).
+String _browserUserAgent() {
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  }
+  return 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+}
+
+/// The real in-app browser — one isolated profile per account.
+///
+/// Every account opens in its own named, persistent browser profile
+/// (webview_all `WebViewProfile`, AndroidX WebKit MULTI_PROFILE):
+/// its own cookies, localStorage, IndexedDB and cache. Account X
+/// and account N of the same provider stay separate logins, and the
+/// login survives an app restart because the profile is reopened by
+/// its stable name.
+///
+/// This replaces the old WorkspaceScreen + Chrome Custom Tab flow,
+/// whose single shared cookie jar showed the same logged-in account
+/// for every account. Multiple WebView widgets were never the fix —
+/// they shared the same store. Profiles are.
+///
+/// When the device's System WebView does not support named profiles,
+/// the screen falls back to the shared WebView and says so in a
+/// banner — it never pretends the sessions are isolated when they
+/// are not.
+///
+/// ERR_CACHE_MISS note: Android WebView shows net::ERR_CACHE_MISS
+/// when it tries to replay a POST navigation (login redirects, or a
+/// plain reload() after a failed load) from an empty/stale cache.
+/// So this screen NEVER uses reload(): every (re)load is a fresh GET
+/// after clearing the cache, and a cache-miss is auto-retried once
+/// instead of showing the error screen.
+class ProfileBrowserScreen extends StatefulWidget {
+  final AgentAccount account;
+  const ProfileBrowserScreen({super.key, required this.account});
+  @override
+  State<ProfileBrowserScreen> createState() => _ProfileBrowserScreenState();
+}
+
+class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
+  WebViewProfile? _profile;
+  WebViewSession? _session;
+  WebViewController? _controller;
+  bool _initializing = true;
+  bool _profileMode = false;
+  bool _blocked = false;
+  String _errorText = '';
+  bool _loading = true;
+  int _progress = 0;
+  bool _canGoBack = false;
+  bool _canGoForward = false;
+  bool _cacheMissRetried = false;
+  String _injectJs = '';
+  final _urlFieldController = TextEditingController();
+  final _urlFieldFocus = FocusNode();
+
+  String get _url => providerUrlFor(widget.account);
+
+  @override
+  void initState() {
+    super.initState();
+    _urlFieldController.text = _url;
+    _init();
+  }
+
+  @override
+  void dispose() {
+    _urlFieldController.dispose();
+    _urlFieldFocus.dispose();
+    // Remove the widget first, then close the session, then the
+    // profile — in that order (see webview_all docs). The profile's
+    // store stays on disk; only this screen's live session closes.
+    final session = _session;
+    final profile = _profile;
+    _session = null;
+    _profile = null;
+    _controller = null;
+    session?.close().then((_) => profile?.close());
+    super.dispose();
+  }
+
+  Future<void> _init() async {
+    setState(() {
+      _initializing = true;
+      _blocked = false;
+      _errorText = '';
+      _loading = true;
+      _controller = null;
+      _session = null;
+      _profile = null;
+      _profileMode = false;
+    });
+    // Load the user's geo spoof + extensions once, so every page load
+    // injects them (WebView only — external browsers cannot be scripted).
+    try {
+      final geo = await GeoSpoofStore().load();
+      final extJs = await ExtensionStore().enabledScriptsJs();
+      _injectJs = [
+        if (geo.enabled) geo.toJs(),
+        if (extJs.trim().isNotEmpty) extJs,
+      ].join('\n');
+    } catch (_) {
+      _injectJs = '';
+    }
+    WebViewController? controller;
+    try {
+      // Try the isolated profile first.
+      if (await ProfileBrowserService.namedProfilesSupported) {
+        final profile =
+            await ProfileBrowserService.openProfile(widget.account.profileName);
+        if (profile != null) {
+          final session = await profile.createSession(
+              onPermissionRequest: _onPermissionRequest);
+          if (session != null) {
+            _profile = profile;
+            _session = session;
+            controller = session.controller;
+            _profileMode = true;
+          } else {
+            await profile.close();
+          }
+        }
+      }
+      // Fallback: the shared WebView (one store for the whole app).
+      // The banner in build() says so plainly.
+      controller ??= WebViewController(
+          onPermissionRequest: _onPermissionRequest);
+      await _configure(controller);
+      if (!mounted) return;
+      setState(() {
+        _controller = controller;
+        _initializing = false;
+      });
+      // First load waits until the WebViewWidget is mounted. On Windows
+      // the WebView2 platform controller does not exist before that, and
+      // calling loadRequest/clearCache earlier throws
+      // "Null check operator used on a null value".
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _freshLoad();
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _initializing = false;
+          _blocked = true;
+          _loading = false;
+          _errorText = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _configure(WebViewController controller) async {
+    await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await controller.setUserAgent(_browserUserAgent());
+    await controller.setNavigationDelegate(NavigationDelegate(
+      onProgress: (p) {
+        if (mounted) setState(() => _progress = p);
+      },
+      onPageStarted: (_) {
+        if (mounted) setState(() => _loading = true);
+        _injectCustomJs();
+      },
+      onPageFinished: (_) async {
+        _cacheMissRetried = false;
+        _injectCustomJs();
+        if (!mounted) return;
+        final url = await controller.currentUrl();
+        if (url != null && !_urlFieldFocus.hasFocus) {
+          _urlFieldController.text = url;
+        }
+        final back = await controller.canGoBack();
+        final forward = await controller.canGoForward();
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _canGoBack = back;
+            _canGoForward = forward;
+          });
+        }
+      },
+      onUrlChange: (change) {
+        final url = change.url;
+        if (url != null && url.isNotEmpty && !_urlFieldFocus.hasFocus) {
+          _urlFieldController.text = url;
+        }
+      },
+      onNavigationRequest: (request) {
+        final uri = Uri.tryParse(request.url);
+        // http(s) stays in-app; anything else (tel:, mailto:,
+        // intent:) opens outside and is not a page navigation.
+        if (uri != null &&
+            (uri.scheme == 'http' || uri.scheme == 'https')) {
+          return NavigationDecision.navigate;
+        }
+        launchUrl(Uri.parse(request.url),
+            mode: LaunchMode.externalApplication);
+        return NavigationDecision.prevent;
+      },
+      // Only a MAIN-FRAME error means the site itself failed to load.
+      // Sub-resource errors (a tracking pixel, a font) must NOT kick
+      // the user out of the in-app browser: login happens here,
+      // inside the app, not in the system browser.
+      onWebResourceError: (e) {
+        if (e.isForMainFrame != true || !mounted) return;
+        if (e.description.contains('ERR_CACHE_MISS') &&
+            !_cacheMissRetried) {
+          // Stale/empty cache after a POST navigation: retry once
+          // with a fresh GET instead of showing the error screen.
+          _cacheMissRetried = true;
+          _freshLoad();
+          return;
+        }
+        setState(() {
+          _blocked = true;
+          _loading = false;
+          _errorText = e.description;
+        });
+      },
+    ));
+    await controller.setDownloadDelegate(WebViewDownloadDelegate(
+      onDownloadRequest: (request) async {
+        if (!request.supportedActions
+            .contains(WebViewDownloadAction.platformDefault)) {
+          return const WebViewDownloadDecision.cancel();
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(
+                    'در حال دانلود: ${request.suggestedFilename ?? request.url}')),
+          );
+        }
+        return const WebViewDownloadDecision.platformDefault();
+      },
+      onDownloadResult: (result) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(
+                  'دانلود: ${result.status.name} — ${result.path ?? ''}')),
+        );
+      },
+    ));
+  }
+
+  /// Web content (camera / microphone) may only use a device resource
+  /// when the OS permission for it is granted. Otherwise the request
+  /// is denied and the user is told where to enable it.
+  Future<void> _onPermissionRequest(WebViewPermissionRequest request) async {
+    bool ok = true;
+    if (request.types.contains(WebViewPermissionResourceType.camera)) {
+      ok = (await Permission.camera.status).isGranted;
+    }
+    if (ok && request.types.contains(WebViewPermissionResourceType.microphone)) {
+      ok = (await Permission.microphone.status).isGranted;
+    }
+    if (ok) {
+      await request.grant();
+    } else {
+      await request.deny();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text(
+                  'برای دوربین یا میکروفون، اول مجوز دستگاه را در «مجوزهای دستگاه» فعال کنید.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _injectCustomJs() async {
+    final controller = _controller;
+    if (controller == null || _injectJs.isEmpty) return;
+    try {
+      await controller.runJavaScript(_injectJs);
+    } catch (_) {
+      // Page not ready yet: the onPageFinished injection retries it.
+    }
+  }
+
+  /// A clean GET after clearing the cache — never reload(), which
+  /// replays the last navigation and causes ERR_CACHE_MISS on POST
+  /// pages such as login redirects.
+  Future<void> _freshLoad() async {
+    final controller = _controller;
+    if (controller == null) return;
+    setState(() {
+      _blocked = false;
+      _errorText = '';
+      _loading = true;
+    });
+    try {
+      await controller.clearCache();
+      await controller.loadRequest(Uri.parse(_url));
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _blocked = true;
+          _loading = false;
+          _errorText = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _loadUrl(String text) async {
+    var raw = text.trim();
+    if (raw.isEmpty) return;
+    if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
+      raw = 'https://$raw';
+    }
+    final controller = _controller;
+    if (controller == null) return;
+    setState(() {
+      _blocked = false;
+      _errorText = '';
+      _loading = true;
+    });
+    try {
+      await controller.loadRequest(Uri.parse(raw));
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _blocked = true;
+          _loading = false;
+          _errorText = e.toString();
+        });
+      }
+    }
+  }
+
+  /// Back means: straight to the dashboard (میز مدیریت) — it must
+  /// never rewind the whole app or the page history step by step.
+  void _goHome() {
+    if (mounted) Navigator.popUntil(context, (route) => route.isFirst);
+  }
+
+  Future<void> _goBackInPage() async {
+    final controller = _controller;
+    if (controller != null && await controller.canGoBack()) {
+      await controller.goBack();
+    }
+  }
+
+  Future<void> _goForwardInPage() async {
+    final controller = _controller;
+    if (controller != null && await controller.canGoForward()) {
+      await controller.goForward();
+    }
+  }
+
+  void _retry() {
+    _cacheMissRetried = false;
+    _freshLoad();
+  }
+
+  /// Log out of THIS account only: clears this profile's cookies and
+  /// website data, then loads a fresh login page. Other accounts'
+  /// profiles are untouched. In the shared fallback mode there is no
+  /// per-account store, so this logs out of every account in the
+  /// shared browser — the button label says so.
+  Future<void> _freshLogin() async {
+    try {
+      if (_session != null) {
+        await _session!.cookieManager.clearCookies();
+        await _session!.dataManager.clearAllWebsiteData();
+      } else {
+        await WebViewCookieManager().clearCookies();
+      }
+    } catch (_) {
+      // Cookies already clear or unavailable.
+    }
+    _retry();
+  }
+
+  /// Deletes THIS account's whole profile store (cookies, storage,
+  /// cache) and reopens a fresh profile for it. Other accounts are
+  /// untouched. The profile must be closed before Android lets it be
+  /// deleted, so the session is closed first and the screen is
+  /// rebuilt from a fresh profile afterwards.
+  Future<void> _clearThisProfile() async {
+    final session = _session;
+    final profile = _profile;
+    setState(() {
+      _controller = null;
+      _session = null;
+      _profile = null;
+      _initializing = true;
+    });
+    String message;
+    try {
+      await session?.close();
+      await profile?.close();
+      if (profile != null) {
+        try {
+          await profile.whenReleased
+              .timeout(const Duration(seconds: 5));
+        } catch (_) {
+          // Timed out waiting for the native store to release.
+        }
+      }
+      final result = await ProfileBrowserService.deleteProfile(
+          widget.account.profileName);
+      message = result.deleted
+          ? 'داده‌های مرورگر این حساب پاک شد.'
+          : 'حذف کامل نشد (${result.status})؛ بعد از بستن کامل مرورگر دوباره تلاش کنید.';
+    } catch (_) {
+      message = 'پاک کردن داده‌های این حساب ناموفق بود.';
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+    await _init();
+  }
+
+  Future<void> _openExternal() async {
+    final ok = await openExternalForAccount(context, widget.account);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('مرورگر خارجی در دسترس نیست.')),
+      );
+    }
+  }
+
+  void _showProfileInfo() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('پروفایل مرورگر این حساب'),
+          content: Text(
+            _profileMode
+                ? 'پروفایل جدا و ماندگار: ${widget.account.profileName}\n\nکوکی‌ها، localStorage، IndexedDB و کش این حساب فقط مال خودش است و با حساب‌های دیگر قاطی نمی‌شود. ورود بعد از بستن و باز کردن اپ باقی می‌ماند.'
+                : 'مرورگر مشترک: این دستگاه پروفایل جدا را پشتیبانی نمی‌کند و ورود در مرورگر مشترک همه حساب‌ها انجام می‌شود. برای جدا بودن، مرورگر سیستم (WebView) دستگاه را به‌روز کنید یا از دکمه «باز کردن خارجی» استفاده کنید.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('باشه'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvoked: (didPop) {
+        if (!didPop) _goHome();
+      },
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          appBar: AppBar(
+            leading: IconButton(
+              icon: const Icon(Icons.home),
+              tooltip: 'میز مدیریت',
+              onPressed: _goHome,
+            ),
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(widget.account.displayName),
+                Text(
+                  _profileMode ? 'پروفایل جدا • ورود مخصوص این حساب' : 'مرورگر مشترک',
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ],
+            ),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.arrow_back),
+                tooltip: 'برگشت در صفحه',
+                onPressed: _canGoBack ? _goBackInPage : null,
+              ),
+              IconButton(
+                icon: const Icon(Icons.arrow_forward),
+                tooltip: 'جلو در صفحه',
+                onPressed: _canGoForward ? _goForwardInPage : null,
+              ),
+              IconButton(
+                icon: const Icon(Icons.logout),
+                tooltip: _profileMode
+                    ? 'خروج از این حساب'
+                    : 'خروج از همه حساب‌ها (مرورگر مشترک)',
+                onPressed: _freshLogin,
+              ),
+              IconButton(
+                icon: const Icon(Icons.open_in_browser),
+                tooltip: 'باز کردن در مرورگر خارجی',
+                onPressed: _openExternal,
+              ),
+              IconButton(
+                icon: const Icon(Icons.refresh),
+                tooltip: 'بارگذاری دوباره',
+                onPressed: _retry,
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'بیشتر',
+                onSelected: (value) {
+                  if (value == 'clear') {
+                    _clearThisProfile();
+                  } else if (value == 'info') {
+                    _showProfileInfo();
+                  }
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: 'clear',
+                    child: Text('پاک کردن داده‌های این حساب'),
+                  ),
+                  PopupMenuItem(
+                    value: 'info',
+                    child: Text('درباره پروفایل این حساب'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          body: Column(
+            children: [
+              // Address bar.
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: TextField(
+                  controller: _urlFieldController,
+                  focusNode: _urlFieldFocus,
+                  textDirection: TextDirection.ltr,
+                  textAlign: TextAlign.left,
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.lock_outline, size: 18),
+                    hintText: 'https://…',
+                    border: OutlineInputBorder(),
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  onSubmitted: _loadUrl,
+                ),
+              ),
+              if (_loading && !_blocked)
+                LinearProgressIndicator(
+                  value: _progress > 0 ? _progress / 100 : null,
+                ),
+              if (!_profileMode && !_initializing)
+                Container(
+                  width: double.infinity,
+                  color: const Color(0xFF4A3600),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: const Text(
+                    'پروفایل جدا در این دستگاه پشتیبانی نمی‌شود؛ ورود در مرورگر مشترک انجام می‌شود و ممکن است با حساب‌های دیگر قاطی شود.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              Expanded(
+                child: Stack(
+                  children: [
+                    // The WebView stays mounted even when the page is blocked:
+                    // on Windows its platform controller is created only when
+                    // this widget is in the tree, and retry needs it.
+                    if (_controller != null)
+                      WebViewWidget(controller: _controller!),
+                    if ((_loading || _initializing) && !_blocked)
+                      const Center(child: CircularProgressIndicator()),
+                    if (_blocked)
+                      _BlockedView(
+                        errorText: _errorText,
+                        url: _url,
+                        account: widget.account,
+                        onRetry: _retry,
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BlockedView extends StatelessWidget {
+  final String errorText;
+  final String url;
+  final AgentAccount account;
+  final VoidCallback onRetry;
+  const _BlockedView({
+    required this.errorText,
+    required this.url,
+    required this.account,
+    required this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isCacheMiss = errorText.contains('ERR_CACHE_MISS');
+    return Container(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                isCacheMiss
+                    ? 'صفحه از حافظه موقت باز نشد. اینترنت و VPN را بررسی کنید و دوباره تلاش کنید.'
+                    : 'این سرویس نمایش درون‌برنامه‌ای را مسدود کرده است.',
+                textAlign: TextAlign.center,
+              ),
+              if (errorText.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  errorText,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.grey),
+                ),
+              ],
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: onRetry,
+                child: const Text('تلاش دوباره'),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: () => openExternalForAccount(context, account),
+                child: const Text('باز کردن در مرورگر خارجی'),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: () => launchUrl(Uri.parse(url),
+                    mode: LaunchMode.externalApplication),
+                child: const Text('باز کردن در مرورگر سیستم'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
