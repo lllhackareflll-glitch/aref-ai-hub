@@ -41,7 +41,7 @@ jobs:
                   s = s.replace('<uses-permission android:name="android.permission.INTERNET" />', f'<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.{perm}" />')
           open(p, 'w').write(s)
           EOF
-      - name: Use Kotlin 2.1.0 and AGP 8.7.3 for Android build
+      - name: Use Kotlin 2.1.0 and AGP 8.9.1 for Android build
         working-directory: android
         run: |
           if [ -f android/settings.gradle ]; then
@@ -53,9 +53,9 @@ jobs:
             exit 1
           fi
           sed -i '/org.jetbrains.kotlin.android/s/version "[0-9.]*"/version "2.1.0"/' "$SETTINGS"
-          sed -i '/com.android.application/s/version "[0-9.]*"/version "8.7.3"/' "$SETTINGS"
+          sed -i '/com.android.application/s/version "[0-9.]*"/version "8.9.1"/' "$SETTINGS"
           grep -nE "org.jetbrains.kotlin.android|com.android.application" "$SETTINGS"
-          grep -q 'com.android.application.*version "8.7.3"' "$SETTINGS" || { echo "AGP version was not set to 8.7.3 in $SETTINGS" >&2; exit 1; }
+          grep -q 'com.android.application.*version "8.9.1"' "$SETTINGS" || { echo "AGP version was not set to 8.9.1 in $SETTINGS" >&2; exit 1; }
       - name: Install dependencies
         working-directory: android
         run: flutter pub get
