@@ -11,7 +11,7 @@ void main() {
         providerSlug: 'muse',
         displayName: 'Muse شخصی',
       );
-      expect(a.profileName, 'acc_local_1764380000000');
+      expect(a.profileName, 'acc_local-1764380000000');
     });
 
     test('two accounts get different profile names', () {
