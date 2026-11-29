@@ -31,9 +31,21 @@ no amount of UI work could have fixed it.
 
 Library: `webview_all 1.5.1` (pub.dev, actively maintained, used by
 Wildfire IM, GodotHub, PiliPlus). It is API-compatible with
-`webview_flutter` and adds named profiles, backed on Android by
-AndroidX WebKit's `MULTI_PROFILE` feature (`WebViewBuilder.setProfile`)
-and on Windows by WebView2 profile options.
+`webview_flutter` and adds named profiles. Verified from the
+`webview_all_android 1.5.1` source (not from marketing copy):
+
+- Creation: `WebViewProxyApi.pigeon_defaultConstructor(profileName)`
+  checks the name rule `[A-Za-z0-9_-]{1,64}` and
+  `WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)`,
+  then calls **`WebViewCompat.setProfile(webView, "webview_all_" +
+  profileName)`** on the fresh WebView (androidx.webkit:webkit:1.17.1).
+- Management: `BrowserProfiles.java` uses
+  **`ProfileStore.getInstance()`** — `getAllProfileNames()` and
+  `deleteProfile("webview_all_" + name)` — with explicit
+  busy / notFound / requiresRestart outcomes.
+- So: yes, real AndroidX Multi-Profile via `ProfileStore` +
+  `WebViewCompat.setProfile`, gated at runtime on `MULTI_PROFILE`.
+  On Windows the same Dart API uses WebView2 profile options.
 
 - `AgentAccount.profileName` — stable name `acc_<sanitized account id>`
   (1–64 ASCII letters/digits/`_`/`-`, the exact rule webview_all
