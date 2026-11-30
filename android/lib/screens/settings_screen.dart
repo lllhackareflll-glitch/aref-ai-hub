@@ -1836,6 +1836,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       children: [
         _card([
           _switchRow(
+            title: 'پیش از باز کردن فضای کاری بپرس',
+            subtitle:
+                'روشن: بعد از ارسال پیام، اول می‌پرسم فضای کاری باز شود. خاموش (پیش‌فرض): فضای کاری خودش باز می‌شود.',
+            value: settings.askBeforeOpeningWorkspace,
+            onChanged: (v) async {
+              await _updateSettings(
+                  settings.copyWith(askBeforeOpeningWorkspace: v));
+              refresh();
+            },
+          ),
+          _switchRow(
             title: 'قفل فیلترشکن پیش‌فرض برای حساب‌های جدید',
             subtitle:
                 'حساب‌های جدید فقط وقتی فیلترشکن وصل است باز می‌شوند.',
