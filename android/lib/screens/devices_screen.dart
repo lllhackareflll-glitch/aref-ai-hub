@@ -83,6 +83,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
     return 'دوره رایگان تمام شده است؛ لایسنس لازم است';
   }
 
+  Future<void> _reloadDeviceId() async {
+    final id =
+        await LicenseService.deviceId(forceRefresh: true);
+    if (mounted) setState(() => _deviceId = id);
+  }
+
   Future<void> _copyDeviceId() async {
     if (_deviceId.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: _deviceId));
@@ -252,13 +258,21 @@ class _DevicesScreenState extends State<DevicesScreen> {
                               Expanded(
                                 child: SelectableText(
                                   _deviceId.isEmpty
-                                      ? 'خوانده نشد'
+                                      ? 'شناسه خوانده نشد'
                                       : _deviceId,
                                   textDirection: TextDirection.ltr,
                                   style: const TextStyle(
                                       color: PurpleStyle.titleText),
                                 ),
                               ),
+                              // Finding 45: retry reading the id;
+                              // Copy stays disabled until it is
+                              // non-empty.
+                              if (_deviceId.isEmpty)
+                                TextButton(
+                                  onPressed: _reloadDeviceId,
+                                  child: const Text('تلاش دوباره'),
+                                ),
                               IconButton(
                                 icon: const Icon(Icons.copy,
                                     size: 18,
@@ -292,9 +306,15 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: PurpleStyle.glass(),
-                      child: const Text(
-                        'دستگاه‌های دیگر بعد از جفت‌شدن اینجا نشان داده می‌شوند. فعلاً فقط همین دستگاه به حساب وصل است.',
-                        style: TextStyle(color: PurpleStyle.labelText),
+                      // Finding 48 (wording only): pairing is NOT
+                      // implemented — say so honestly instead of
+                      // implying other devices will appear here.
+                      child: Text(
+                        _deviceId.isEmpty
+                            ? 'جفت‌کردن دستگاه هنوز پیاده نشده — شناسه این دستگاه خوانده نشد (دکمه «تلاش دوباره» را بزنید).'
+                            : 'جفت‌کردن دستگاه هنوز پیاده نشده — شناسه این دستگاه: $_deviceId (کپی)',
+                        style: const TextStyle(
+                            color: PurpleStyle.labelText),
                         textAlign: TextAlign.center,
                       ),
                     ),

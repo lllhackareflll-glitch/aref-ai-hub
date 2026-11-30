@@ -305,9 +305,18 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
     );
     if (confirm != true) return;
     try {
-      // Ungroup its agents first, then delete the department.
-      for (final a in members) {
-        await _api.updateAccount(a.copyWith(clearDepartment: true));
+      // Finding 34: ungroup its agents FIRST via
+      // ApiClient.ungroupDepartment (SHARED A per member), and
+      // abort the delete when any member cannot be saved.
+      final ungrouped = await _api.ungroupDepartment(dep.id);
+      if (!ungrouped) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+                content: Text('جدا کردن ایجنت‌ها انجام نشد — دپارتمان حذف نشد.')),
+          );
+        }
+        return;
       }
       await _departments.delete(dep.id);
       await _load();
@@ -327,7 +336,18 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
 
   Future<void> _removeAgentFromDepartment(AgentAccount account) async {
     try {
-      await _api.updateAccount(account.copyWith(clearDepartment: true));
+      // SHARED A: verified save; on failure say so and do not
+      // claim the agent was removed.
+      final ok = await _api.saveAccount(
+          account.copyWith(clearDepartment: true));
+      if (!ok) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('ذخیره نشد — دوباره تلاش کنید')),
+          );
+        }
+        return;
+      }
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

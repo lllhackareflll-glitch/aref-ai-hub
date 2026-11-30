@@ -27,6 +27,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   AppSettings _settings = const AppSettings();
   String _deviceId = '';
   bool _hasLicense = false;
+
+  /// True on Android/iOS — the device label is «این گوشی» there,
+  /// «این کامپیوتر» on Windows (same rule as Settings).
+  bool get _isMobile =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
   DateTime? _expiry;
   String? _plan;
   int _trialRemaining = 0;
@@ -91,7 +97,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     setState(() => _saving = true);
     try {
-      await _settingsStore.save(_settings.copyWith(userName: name));
+      final ok = await _settingsStore.save(_settings.copyWith(userName: name));
+      if (!ok) throw Exception('ذخیره نام انجام نشد');
       if (mounted) {
         setState(() => _settings = _settings.copyWith(userName: name));
         ScaffoldMessenger.of(context).showSnackBar(
@@ -344,7 +351,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       icon: Icons.computer_outlined,
                       title: 'دستیار کامپیوتر',
                       subtitle:
-                          'دستور بدهید تا تنظیمات این کامپیوتر انجام شود',
+                          'دستور بدهید تا تنظیمات ${_isMobile ? 'این گوشی' : 'این کامپیوتر'} انجام شود',
                       onTap: () {
                         Navigator.push(
                           context,

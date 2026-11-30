@@ -87,7 +87,16 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
       latitude: 40.7128,
       longitude: -74.0060,
     );
-    await store.save(settings);
+    final savedUsa = await store.save(settings);
+    if (!savedUsa) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('ذخیره موقعیت انجام نشد — دوباره تلاش کنید.')),
+        );
+      }
+      return;
+    }
     _latController.text = '40.7128';
     _lngController.text = '-74.0060';
     if (mounted) {
@@ -114,7 +123,16 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
       latitude: lat,
       longitude: lng,
     );
-    await store.save(settings);
+    final savedLoc = await store.save(settings);
+    if (!savedLoc) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('ذخیره موقعیت انجام نشد — دوباره تلاش کنید.')),
+        );
+      }
+      return;
+    }
     await _saveProxy(showMessage: false);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -324,12 +342,29 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
                         'وقتی روشن است، مرورگر داخلی به‌جای موقعیت واقعی، مختصات زیر را نشان می‌دهد.'),
                     value: settings.enabled,
                     onChanged: (v) async {
+                      final previousEnabled = settings.enabled;
                       settings = GeoSpoofSettings(
                         enabled: v,
                         latitude: settings.latitude,
                         longitude: settings.longitude,
                       );
-                      await store.save(settings);
+                      final savedToggle = await store.save(settings);
+                      if (!savedToggle) {
+                        // Revert the toggle — the UI must never show
+                        // a value that did not persist (#46).
+                        settings = GeoSpoofSettings(
+                          enabled: previousEnabled,
+                          latitude: settings.latitude,
+                          longitude: settings.longitude,
+                        );
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'ذخیره موقعیت انجام نشد — دوباره تلاش کنید.')),
+                          );
+                        }
+                      }
                       setState(() {});
                     },
                   ),

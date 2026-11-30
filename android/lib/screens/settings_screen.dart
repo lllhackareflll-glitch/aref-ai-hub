@@ -313,7 +313,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final previous = settings;
     settings = next;
     try {
-      await _settingsStore.save(settings);
+      // #46: save() now returns false instead of throwing on a
+      // storage failure — check it so a failed save never shows
+      // as a success.
+      final ok = await _settingsStore.save(settings);
+      if (!ok) throw Exception('ذخیره انجام نشد');
     } catch (e) {
       settings = previous;
       if (mounted) {
@@ -414,8 +418,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (ok != true) return;
     settings = const AppSettings();
-    await _settingsStore.save(settings);
-    await GeoSpoofStore().save(const GeoSpoofSettings());
+    final saved = await _settingsStore.save(settings);
+    if (!saved && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('بازنشانی تنظیمات ذخیره نشد — دوباره تلاش کنید.')),
+      );
+    }
+    final geoSavedReset = await GeoSpoofStore().save(const GeoSpoofSettings());
+    if (!geoSavedReset && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text(
+                'بازنشانی موقعیت جغرافیایی ذخیره نشد — دوباره تلاش کنید.')),
+      );
+    }
     await _load();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1887,17 +1904,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
           _switchRow(
+            title: 'ارسال خودکار به اعضا',
+            subtitle:
+                'روشن (پیش‌فرض): در کنفرانس، با زدن ارسال، پیام شما به‌صورت خودکار در سایت هر عضو ارسال می‌شود. هشدار: سایت ممکن است ارسال خودکار را تشخیص دهد و حساب را پرچم کند؛ خاموش کنید تا ارسال در هر فضای کاری دستی بماند. در چت تک‌ایجنت هرگز ارسال خودکار انجام نمی‌شود.',
+            value: settings.autoSendToMembers,
+            onChanged: (v) async {
+              await _updateSettings(
+                  settings.copyWith(autoSendToMembers: v));
+              refresh();
+            },
+          ),
+          _switchRow(
             title: 'جعل موقعیت جغرافیایی',
             subtitle:
                 'موقعیت انتخاب‌شده در مرورگر داخلی اعمال می‌شود. مختصات را در صفحه موقعیت جغرافیایی تنظیم کنید.',
             value: _geo.enabled,
             onChanged: (v) async {
+              final previousGeoEnabled = _geo.enabled;
               _geo = GeoSpoofSettings(
                 enabled: v,
                 latitude: _geo.latitude,
                 longitude: _geo.longitude,
               );
-              await GeoSpoofStore().save(_geo);
+              final geoSavedToggle = await GeoSpoofStore().save(_geo);
+              if (!geoSavedToggle) {
+                // Revert — the UI must never show a value that did
+                // not persist (#46).
+                _geo = GeoSpoofSettings(
+                  enabled: previousGeoEnabled,
+                  latitude: _geo.latitude,
+                  longitude: _geo.longitude,
+                );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text(
+                            'ذخیره موقعیت انجام نشد — دوباره تلاش کنید.')),
+                  );
+                }
+              }
               refresh();
             },
           ),

@@ -80,10 +80,21 @@ class _LicenseScreenState extends State<LicenseScreen> {
     }
   }
 
-  Future<void> _loadDeviceId() async {
-    final id = await LicenseService.deviceId();
-    if (mounted) setState(() => _deviceId = id);
+  Future<void> _loadDeviceId({bool forceRefresh = false}) async {
+    final id =
+        await LicenseService.deviceId(forceRefresh: forceRefresh);
+    if (mounted) {
+      setState(() {
+        _deviceId = id;
+        _deviceIdFailed = id.isEmpty;
+      });
+    }
   }
+
+  /// Finding 32/45: the device id could not be read — show the
+  /// error inline with a retry; the bot link stays disabled and
+  /// Copy stays off until the id is non-empty.
+  bool _deviceIdFailed = false;
 
   @override
   void dispose() {
@@ -133,15 +144,26 @@ class _LicenseScreenState extends State<LicenseScreen> {
   /// device is asking and can issue a device-bound license for
   /// it. (The free plan is 30 minutes per day, enforced locally
   /// in the app — the bot no longer enforces a one-time trial.)
-  /// Falls back to the plain bot link when the device ID is
-  /// unavailable.
   ///
-  /// Before opening the bot, a confirmation states WHICH device
-  /// the key is for: a license is device-bound (single-use), so
-  /// the key the bot issues works only on THIS device. The phone
-  /// and the computer each need their own key — buying from the
-  /// phone does not license the computer, and vice versa.
+  /// Finding 32: the device id is awaited BEFORE building the
+  /// deep link; the link is never opened with an empty start
+  /// parameter. When the id cannot be read, an inline error
+  /// shows with a "تلاش دوباره" button instead.
   Future<void> _openBot() async {
+    final id = await LicenseService.deviceId(
+        forceRefresh: _deviceId.isEmpty);
+    if (!mounted) return;
+    setState(() {
+      _deviceId = id;
+      _deviceIdFailed = id.isEmpty;
+    });
+    if (id.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('شناسه دستگاه خوانده نشد — دوباره تلاش کنید')),
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => Directionality(
@@ -201,9 +223,10 @@ class _LicenseScreenState extends State<LicenseScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final url = _deviceId.isEmpty
-        ? 'https://t.me/VPN5G_IRBOT'
-        : 'https://t.me/VPN5G_IRBOT?start=${Uri.encodeComponent(_deviceId)}';
+    // Finding 32: never open t.me/VPN5G_IRBOT?start= with an
+    // empty start — the id was verified non-empty above.
+    final url =
+        'https://t.me/VPN5G_IRBOT?start=${Uri.encodeComponent(id)}';
     await launchUrl(
       Uri.parse(url),
       mode: LaunchMode.externalApplication,
@@ -407,7 +430,9 @@ class _LicenseScreenState extends State<LicenseScreen> {
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
-                  onPressed: _openBot,
+                  // Finding 32: disabled while the device id is
+                  // empty — the bot link needs the id.
+                  onPressed: _deviceId.isEmpty ? null : _openBot,
                   icon: const Icon(Icons.telegram, size: 20),
                   label: const Text('دریافت لایسنس از ربات تلگرام'),
                   style: OutlinedButton.styleFrom(
@@ -421,6 +446,19 @@ class _LicenseScreenState extends State<LicenseScreen> {
                     ),
                   ),
                 ),
+                if (_deviceIdFailed) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'شناسه دستگاه خوانده نشد',
+                    style: TextStyle(color: Colors.redAccent),
+                    textAlign: TextAlign.center,
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        _loadDeviceId(forceRefresh: true),
+                    child: const Text('تلاش دوباره'),
+                  ),
+                ],
               ],
             ),
           ),
@@ -484,6 +522,18 @@ class _LicenseScreenState extends State<LicenseScreen> {
                         _deviceIdRow(),
                         const SizedBox(height: 12),
                         _deviceNote(),
+                      ] else if (_deviceIdFailed) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'شناسه خوانده نشد',
+                          style: TextStyle(color: Colors.redAccent),
+                          textAlign: TextAlign.center,
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              _loadDeviceId(forceRefresh: true),
+                          child: const Text('تلاش دوباره'),
+                        ),
                       ],
                       const SizedBox(height: 20),
                       Directionality(

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/account.dart';
@@ -5,6 +8,8 @@ import '../models/conference.dart';
 import '../services/api_client.dart';
 import '../services/provider_urls.dart';
 import '../services/safe_decode.dart';
+import '../services/settings_service.dart';
+import '../services/thread_service.dart';
 import 'profile_browser_screen.dart';
 
 /// Top-level create-conference dialog, extracted from the old
@@ -37,7 +42,15 @@ Future<bool> showCreateConferenceDialog(
       TextEditingController(text: initialTitle ?? '');
   final briefController =
       TextEditingController(text: initialBrief ?? '');
-  final selected = <String>{...?initialMemberIds};
+  // Finding 13/14: every member checkbox defaults to CHECKED —
+  // the user unchecks the ones they do not want, instead of
+  // having to check each one.
+  final selected = <String>{
+    ...?initialMemberIds ?? accounts.map((a) => a.id),
+  };
+  // Scroll controller: on a validation failure the dialog scrolls
+  // to the top, where the inline error sits (finding 13/14).
+  final scrollController = ScrollController();
   // Inline validation error, shown in red inside the dialog (not
   // a SnackBar after it closed).
   String? errorText;
@@ -178,6 +191,7 @@ Future<bool> showCreateConferenceDialog(
         builder: (context, setDialogState) => AlertDialog(
           title: const Text('کنفرانس جدید'),
           content: SingleChildScrollView(
+            controller: scrollController,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -185,11 +199,26 @@ Future<bool> showCreateConferenceDialog(
                   controller: titleController,
                   decoration: const InputDecoration(labelText: 'موضوع'),
                 ),
+                // Finding 13/14: the validation error sits directly
+                // under the title field (never below the fold), and
+                // a SnackBar fires too.
+                if (errorText != null) ...[
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      errorText!,
+                      style: const TextStyle(color: Colors.red),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextField(
                   controller: briefController,
                   decoration: const InputDecoration(
-                    labelText: 'پیام شما (یک پیام برای همه)',
+                    // Finding 13/14: the brief is optional — only
+                    // the title is required.
+                    labelText: 'پیام شما (اختیاری)',
                     hintText: 'کاری که باید تحلیل و اجرا شود…',
                   ),
                   maxLines: 4,
@@ -250,13 +279,6 @@ Future<bool> showCreateConferenceDialog(
                     ),
                   ),
                 ],
-                if (errorText != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    errorText!,
-                    style: const TextStyle(color: Colors.red),
-                  ),
-                ],
               ],
             ),
           ),
@@ -268,17 +290,27 @@ Future<bool> showCreateConferenceDialog(
             ElevatedButton(
               // Validate inline and keep the dialog open on error,
               // so the user sees the message instead of a SnackBar
-              // after the dialog closed.
+              // after the dialog closed. Finding 13/14: only the
+              // title is required (the brief is optional); on
+              // failure a SnackBar fires AND the inline error shows
+              // under the title, with the dialog scrolled to top.
               onPressed: () {
-                if (titleController.text.trim().isEmpty ||
-                    briefController.text.trim().isEmpty) {
-                  setDialogState(
-                      () => errorText = 'موضوع و پیام را وارد کنید.');
-                  return;
+                String? error;
+                if (titleController.text.trim().isEmpty) {
+                  error = 'موضوع را وارد کنید.';
+                } else if (selected.isEmpty) {
+                  error = 'حداقل ۱ حساب انتخاب کنید.';
                 }
-                if (selected.isEmpty) {
-                  setDialogState(
-                      () => errorText = 'حداقل ۱ حساب انتخاب کنید.');
+                if (error != null) {
+                  setDialogState(() => errorText = error);
+                  scrollController.animateTo(
+                    0,
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOut,
+                  );
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(error)),
+                  );
                   return;
                 }
                 Navigator.pop(context, true);
@@ -291,11 +323,13 @@ Future<bool> showCreateConferenceDialog(
     ),
   );
   if (created != true) return false;
-  // Title, brief and at least 1 member were already validated
-  // inline in the dialog (which stays open on error), so the data
-  // is good by the time we get here.
+  // Title and at least 1 member were already validated inline in
+  // the dialog (which stays open on error), so the data is good by
+  // the time we get here. The brief is optional (finding 13/14).
+  // Finding 15: timestamp-only ids could collide within one
+  // millisecond — add a random 32-bit suffix.
   final room = ConferenceRoom(
-    id: 'conf-${DateTime.now().millisecondsSinceEpoch}',
+    id: 'conf_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(1 << 32)}',
     title: titleController.text.trim(),
     brief: briefController.text.trim(),
     memberIds: selected.toList(),
@@ -326,10 +360,20 @@ Future<bool> showCreateConferenceDialog(
 class ConferenceDetailScreen extends StatefulWidget {
   final ConferenceRoom room;
   final List<AgentAccount> accounts;
+
+  /// §5: same as AgentChatScreen.onBack — when the room is
+  /// embedded in the messenger's main pane (wide layout), the
+  /// AppBar back button must clear the selection and show Home
+  /// (the messenger's _goHome); Navigator.pop has nothing to pop
+  /// there and the button did nothing. Null when pushed as its
+  /// own route, where pop works.
+  final VoidCallback? onBack;
+
   const ConferenceDetailScreen({
     super.key,
     required this.room,
     required this.accounts,
+    this.onBack,
   });
   @override
   State<ConferenceDetailScreen> createState() =>
@@ -344,6 +388,11 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
 
   final api = ApiClient();
   late ConferenceRoom room;
+  /// Finding 21: the live account list, re-read from storage on
+  /// open — [widget.accounts] is only the snapshot from the
+  /// opener. Display names come from here; deleted ids are
+  /// dropped from the room.
+  late List<AgentAccount> _accounts;
   String? _selectedId;
   String? _turnMemberId;
   final _messageController = TextEditingController();
@@ -355,18 +404,67 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   String? _pendingConferenceMessage;
   DateTime? _collectSince;
 
+  /// §2: auto-send progress — the member currently being sent to
+  /// ("در حال ارسال به X..."), shown as a banner above the
+  /// composer while the sequential send runs. Null = idle.
+  String? _autoSendProgress;
+
+  /// §2: last auto-send results (memberId -> sent?). Shown in the
+  /// summary dialog after the run; failed members can be opened
+  /// from there to send manually.
+  Map<String, bool>? _autoSendResults;
+
   @override
   void initState() {
     super.initState();
     room = widget.room;
+    _accounts = widget.accounts;
     _finalController =
         TextEditingController(text: room.finalConclusion ?? '');
+    // Finding 17: restore the persisted broadcast state.
+    _pendingConferenceMessage = room.pendingMessage;
+    _collectSince = room.collectSinceIso == null
+        ? null
+        : DateTime.tryParse(room.collectSinceIso!);
     final members = _members();
     if (members.isNotEmpty) {
       _selectedId = members.first.id;
       _turnMemberId = members.first.id;
     }
     _votesDraft.addAll(room.votes);
+    // Finding 21: re-read accounts fresh and drop deleted ids.
+    _reloadMembers();
+  }
+
+  /// Finding 21: on open, re-read accounts from ApiClient,
+  /// rebuild the member list from [room.memberIds] (fresh display
+  /// names), drop deleted ids, and store only memberIds in the
+  /// room.
+  Future<void> _reloadMembers() async {
+    List<AgentAccount> fresh;
+    try {
+      fresh = await api.listAccounts();
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    final freshIds = fresh.map((a) => a.id).toSet();
+    final kept =
+        room.memberIds.where((id) => freshIds.contains(id)).toList();
+    setState(() => _accounts = fresh);
+    if (kept.length != room.memberIds.length) {
+      room = room.copyWith(memberIds: kept);
+      await api.saveConference(room);
+      if (!mounted) return;
+      setState(() {
+        if (_selectedId != null && !kept.contains(_selectedId)) {
+          _selectedId = kept.isEmpty ? null : kept.first;
+        }
+        if (_turnMemberId != null && !kept.contains(_turnMemberId)) {
+          _turnMemberId = kept.isEmpty ? null : kept.first;
+        }
+      });
+    }
   }
 
   @override
@@ -378,7 +476,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   }
 
   AgentAccount? _account(String id) {
-    for (final a in widget.accounts) {
+    for (final a in _accounts) {
       if (a.id == id) return a;
     }
     return null;
@@ -463,6 +561,17 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   }
 
   Future<bool> _saveRoom() async {
+    // Finding 17: persist the in-memory broadcast state whenever
+    // it is set, so a reopened room keeps collecting replies to
+    // the same message.
+    if (_pendingConferenceMessage != null || _collectSince != null) {
+      room = room.copyWith(
+        pendingMessage:
+            _pendingConferenceMessage ?? room.pendingMessage,
+        collectSinceIso:
+            _collectSince?.toIso8601String() ?? room.collectSinceIso,
+      );
+    }
     try {
       await api.saveConference(room);
     } catch (e) {
@@ -489,7 +598,61 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     }
   }
 
+  /// Finding 20: one member may not silently hold two roles.
+  /// When the chosen member already holds another role, ask
+  /// whether to move them ("جابه‌جا کردن") or cancel. Picking
+  /// roles never jumps to voting — the user taps the explicit
+  /// "رفتن به رای‌گیری" button (see _rolesSection) when ready.
   Future<void> _pickRole(String role, String? memberId) async {
+    if (memberId != null) {
+      final member = _account(memberId);
+      final held = <String>[];
+      if (room.executorId == memberId && role != 'executor') {
+        held.add('مجری');
+      }
+      if (room.supervisorId == memberId && role != 'supervisor') {
+        held.add('ناظر');
+      }
+      if (room.chiefId == memberId && role != 'chief') {
+        held.add('ریس');
+      }
+      if (held.isNotEmpty) {
+        final name = member?.displayName ?? 'این عضو';
+        final move = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              title: Text(
+                  '$name قبلاً «${held.join(' و ')}» است — نقش قبلی برداشته شود؟'),
+              content: const Text(
+                  'یک عضو نمی‌تواند هم‌زمان دو نقش داشته باشد. با «جابه‌جا کردن»، نقش قبلی برداشته و نقش جدید داده می‌شود.'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('لغو'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('جابه‌جا کردن'),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (move != true) return;
+        // Moving clears the other role(s) first.
+        if (room.executorId == memberId && role != 'executor') {
+          room = room.copyWith(clearExecutor: true);
+        }
+        if (room.supervisorId == memberId && role != 'supervisor') {
+          room = room.copyWith(clearSupervisor: true);
+        }
+        if (room.chiefId == memberId && role != 'chief') {
+          room = room.copyWith(clearChief: true);
+        }
+      }
+    }
     try {
       switch (role) {
         case 'executor':
@@ -507,12 +670,6 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
               ? room.copyWith(clearChief: true)
               : room.copyWith(chiefId: memberId);
           break;
-      }
-      if (room.stage == 'discussion' &&
-          room.executorId != null &&
-          room.supervisorId != null &&
-          room.chiefId != null) {
-        room = room.copyWith(stage: 'voting');
       }
       await api.saveConference(room);
     } catch (e) {
@@ -588,6 +745,186 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     _pendingConferenceMessage = text;
     _collectSince = DateTime.now();
     if (mounted) setState(() {});
+    // §2: when the toggle is ON, send the message to every
+    // member's site automatically (sequential, visible, one at a
+    // time). When OFF, only the manual per-member workspace flow
+    // (the "فضای کاری" buttons in the replies card) runs.
+    var autoSend = true;
+    try {
+      autoSend = (await AppSettingsStore().load()).autoSendToMembers;
+    } catch (_) {
+      autoSend = true;
+    }
+    if (autoSend && mounted) {
+      unawaited(_autoSendToAllMembers(text));
+    }
+  }
+
+  /// §2 — auto-send to all members (user override 2026-11-30
+  /// 19:11). User-initiated ONLY: this runs because the user
+  /// tapped send in this conference room. Sequential and visible:
+  /// one member at a time, its workspace opens, the message is
+  /// pre-filled, and after a short human-like delay the site's
+  /// own Send button is clicked. After all members, a summary
+  /// shows per-member sent/failed — a failed member's workspace
+  /// can be opened from the summary to send manually. NO
+  /// background auto-send, NO CAPTCHA/MFA bypass, NO auto-send in
+  /// the single-agent chat (this method lives only in the
+  /// conference room).
+  Future<void> _autoSendToAllMembers(String text) async {
+    final members = _members();
+    if (members.isEmpty) return;
+    final results = <String, bool>{};
+    for (final m in members) {
+      if (!mounted) break;
+      setState(() => _autoSendProgress = 'در حال ارسال به ${m.displayName}...');
+      final ok = await _autoSendToMember(m, text);
+      results[m.id] = ok;
+      if (mounted) setState(() => _autoSendResults = Map.of(results));
+    }
+    if (!mounted) return;
+    setState(() => _autoSendProgress = null);
+    final failed =
+        members.where((m) => results[m.id] != true).toList();
+    final sentCount = members.length - failed.length;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('ارسال خودکار به اعضا'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('به $sentCount از ${members.length} عضو ارسال شد.'
+                    '${failed.isEmpty ? '' : ' برای بقیه ارسال انجام نشد — فضای کاریشان را باز کنید و دستی بفرستید.'}'),
+                const SizedBox(height: 12),
+                for (final m in members)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          results[m.id] == true
+                              ? Icons.check_circle
+                              : Icons.error,
+                          color: results[m.id] == true
+                              ? Colors.green
+                              : Colors.red,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(m.displayName)),
+                        Text(
+                          results[m.id] == true
+                              ? 'ارسال شد'
+                              : 'ارسال نشد',
+                          style: TextStyle(
+                            color: results[m.id] == true
+                                ? Colors.green
+                                : Colors.red,
+                          ),
+                        ),
+                        if (results[m.id] != true) ...[
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () async {
+                              Navigator.pop(ctx);
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => ProfileBrowserScreen(
+                                    account: m,
+                                    initialMessage: text,
+                                  ),
+                                ),
+                              );
+                              if (mounted) {
+                                await _autoRegisterFromThread(m.id);
+                                setState(() {});
+                              }
+                            },
+                            child: const Text('فضای کاری'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('باشه'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// §2: send [text] to one member's site. Opens the member's
+  /// workspace with autoSend: the browser pre-fills, waits, clicks
+  /// the site's Send button, and pops with 'auto-sent' /
+  /// 'auto-failed'. Returns true only on 'auto-sent'. Any
+  /// exception, login wall, or missing send button = false (the
+  /// member is reported as failed, never retried forever).
+  Future<bool> _autoSendToMember(AgentAccount m, String text) async {
+    try {
+      final result = await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ProfileBrowserScreen(
+            account: m,
+            initialMessage: text,
+            autoSend: true,
+          ),
+        ),
+      );
+      return result == 'auto-sent';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// §1: after returning from a member's workspace, turn the
+  /// reply the browser auto-saved into the member's thread (§1
+  /// capture) into a conference turn — so it appears in the room
+  /// and can be discussed. Returns true when a turn was added.
+  /// Silent when there is no new agent reply (e.g. the member has
+  /// not answered yet, or the reply was already registered).
+  /// The manual "ثبت پاسخ عضو" paste flow stays as backup.
+  Future<bool> _autoRegisterFromThread(String memberId) async {
+    try {
+      final last = await ThreadStore().lastMessage(memberId);
+      if (last == null || last.role != 'agent') return false;
+      final text = last.text.trim();
+      if (text.isEmpty) return false;
+      // Never register the same reply twice.
+      if (room.turns.any((t) =>
+          t.accountId == memberId && t.text.trim() == text)) {
+        return false;
+      }
+      // Only replies captured after the last broadcast count.
+      if (_collectSince != null &&
+          last.createdAt.isBefore(_collectSince!)) {
+        return false;
+      }
+      final turn = DiscussionTurn(
+        id: newId('turn'),
+        accountId: memberId,
+        round: room.currentRound,
+        text: text,
+        createdAt: DateTime.now(),
+      );
+      room = room.copyWith(turns: [...room.turns, turn]);
+      return await _saveRoom();
+    } catch (_) {
+      return false;
+    }
   }
 
   /// The ONLY way a member turn enters the room: the user pastes the
@@ -662,6 +999,44 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   Future<void> _saveVotes() async {
     final candidates =
         _members().where((m) => _turnsOf(m.id).isNotEmpty).toList();
+    // Finding 19: validate BEFORE saving — a vote for a candidate
+    // with no turn must not be silently dropped, and success must
+    // not be claimed for a vote that was never saved.
+    final noTurn = <String>[];
+    for (final e in _votesDraft.entries) {
+      final candidate = e.value == null ? null : _account(e.value!);
+      if (candidate != null && _turnsOf(candidate.id).isEmpty) {
+        noTurn.add(candidate.displayName);
+      }
+    }
+    if (noTurn.isNotEmpty) {
+      final firstMissing = _votesDraft.entries
+          .firstWhere((e) =>
+              e.value != null && _turnsOf(e.value!).isEmpty)
+          .value!;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'برای ${noTurn.join('، ')} نوبت ثبت نشده — رای ذخیره نشد'),
+            action: SnackBarAction(
+              label: 'ثبت نوبت',
+              onPressed: () {
+                // Pre-select the candidate in the register-turn
+                // section so the user can paste their reply.
+                setState(() => _turnMemberId = firstMissing);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                      content: Text(
+                          'عضو انتخاب شد — پاسخ را پایین با «ثبت پاسخ» ثبت کنید.')),
+                );
+              },
+            ),
+          ),
+        );
+      }
+      return;
+    }
     final votes = <String, String>{};
     for (final e in _votesDraft.entries) {
       final voter = _account(e.key);
@@ -715,6 +1090,23 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                 initialMessage: text,
               )),
     );
+    // SHARED C: the browser pops once with a result, so this
+    // caller survives — refresh the room from storage on return
+    // (the stage may have changed while the workspace was open).
+    if (!mounted) return;
+    // §1: the executor's reply (if any) was auto-saved into its
+    // thread on return — register it as a turn.
+    await _autoRegisterFromThread(executor.id);
+    if (!mounted) return;
+    try {
+      final rooms = await api.listConferences();
+      for (final r in rooms) {
+        if (r.id == room.id) {
+          setState(() => room = r);
+          break;
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _markDone() async {
@@ -753,7 +1145,15 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
             tooltip: 'بازگشت',
-            onPressed: () => Navigator.pop(context),
+            // §5: embedded in the messenger pane, pop has nothing
+            // to pop — go Home via the callback instead.
+            onPressed: () {
+              if (widget.onBack != null) {
+                widget.onBack!();
+              } else {
+                Navigator.pop(context);
+              }
+            },
           ),
           title: Text(room.title),
           actions: [
@@ -770,19 +1170,77 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
             _buildHeader(members.length),
             _buildStatusCards(members),
             Expanded(
-              // LTR Row: the agents list sits physically on the LEFT,
-              // the selected agent's large card on the RIGHT. Persian
-              // text inside each panel stays RTL (see _buildLeftPanel
-              // and _buildRightPanel).
-              child: Directionality(
-                textDirection: TextDirection.ltr,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildLeftPanel(members),
-                    Expanded(child: _buildRightPanel(selected)),
-                  ],
-                ),
+              // §4 + finding 16: the old 600px breakpoint with a
+              // fixed 300px panel squeezed the messages column
+              // into (pane − 300)px — on a phone/tablet pane that
+              // left only a thin clipped strip of text at the far
+              // right edge, while the AGENTS list took the rest.
+              // Below 900px the panels stack with a TabBar and
+              // the messages (گفت‌وگو) tab opens FIRST, full
+              // width, so the thread is visible immediately.
+              // Wide (desktop) keeps the side-by-side Row, but
+              // in the app's RTL direction — the old forced-LTR
+              // Row put the fixed panel first on the LEFT and
+              // pushed the messages column to the far RIGHT,
+              // against the RTL reading order; now the agents
+              // panel sits on the RIGHT (start side, like the
+              // messenger sidebar) and the messages take the
+              // remaining width on the LEFT.
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth < 900) {
+                    return DefaultTabController(
+                      initialIndex: 1,
+                      length: 3,
+                      child: Column(
+                        children: [
+                          const TabBar(
+                            tabs: [
+                              Tab(text: 'اعضا'),
+                              Tab(text: 'گفت‌وگو'),
+                              Tab(text: 'اجرا'),
+                            ],
+                          ),
+                          Expanded(
+                            child: TabBarView(
+                              children: [
+                                _buildLeftPanel(members,
+                                    width: double.infinity),
+                                Directionality(
+                                  textDirection: TextDirection.rtl,
+                                  child: ListView(
+                                    padding: const EdgeInsets.all(16),
+                                    children:
+                                        _discussionChildren(selected),
+                                  ),
+                                ),
+                                Directionality(
+                                  textDirection: TextDirection.rtl,
+                                  child: ListView(
+                                    padding: const EdgeInsets.all(16),
+                                    children: _executionChildren(),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                  // RTL Row (ambient direction): the agents list
+                  // sits on the RIGHT, the messages panel takes
+                  // the remaining width on the LEFT. Persian text
+                  // inside each panel stays RTL (see
+                  // _buildLeftPanel and _buildRightPanel).
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildLeftPanel(members, dividerOnLeft: true),
+                      Expanded(child: _buildRightPanel(selected)),
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -917,12 +1375,18 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
             style: const TextStyle(color: Colors.grey, fontSize: 11)),
       );
 
-  Widget _buildLeftPanel(List<AgentAccount> members) {
+  Widget _buildLeftPanel(List<AgentAccount> members,
+      {double width = 300, bool dividerOnLeft = false}) {
     return Container(
-      width: 300,
+      width: width,
       decoration: BoxDecoration(
         color: _surface.withOpacity(0.5),
-        border: Border(right: BorderSide(color: _gold.withOpacity(0.25))),
+        // §4: in the wide RTL Row the panel sits on the RIGHT,
+        // so its divider faces the messages on its LEFT; in the
+        // narrow full-width tab the divider stays on the right.
+        border: dividerOnLeft
+            ? Border(left: BorderSide(color: _gold.withOpacity(0.25)))
+            : Border(right: BorderSide(color: _gold.withOpacity(0.25))),
       ),
       child: Directionality(
         textDirection: TextDirection.rtl,
@@ -1022,43 +1486,63 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
       textDirection: TextDirection.rtl,
       child: ListView(
         padding: const EdgeInsets.all(16),
-        children: [
-          if (selected == null)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('عضوی انتخاب نشده است.'),
-              ),
-            )
-          else
-            _selectedAgentCard(selected),
-          const SizedBox(height: 16),
-          const Text('گفت‌وگو',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-          const SizedBox(height: 8),
-          _threadCard(),
-          const SizedBox(height: 16),
-          _composerSection(),
-          const SizedBox(height: 16),
-          _repliesCard(),
-          const SizedBox(height: 16),
-          _registerTurnSection(),
-          const SizedBox(height: 16),
-          _votingSection(),
-          const SizedBox(height: 16),
-          _rolesSection(),
-          const SizedBox(height: 16),
-          _conclusionSection(),
-          const SizedBox(height: 16),
-          _executionSection(),
-          const SizedBox(height: 16),
-          const Text(
-            'توضیح: هر عضو پیام را در فضای کاری خودش (مرورگر داخلی با پروفایل جداگانه خودش) تحلیل می‌کند و نتیجه‌اش اینجا جمع می‌شود؛ سرویس‌ها API مستقیمی برای گفت‌وگوی ایجنت‌ها با هم ندارند. پاسخ‌ها فقط از متنی که شما از فضای کاری عضو کپی می‌کنید ثبت می‌شوند؛ هیچ پاسخی به‌صورت خودکار ساخته نمی‌شود.',
-            style: TextStyle(color: Colors.grey),
-          ),
-        ],
+        children: _rightPanelChildren(selected),
       ),
     );
+  }
+
+  /// All right-panel sections in order (finding 16): the narrow
+  /// TabBar layout reuses the same two halves.
+  List<Widget> _rightPanelChildren(AgentAccount? selected) {
+    return [
+      ..._discussionChildren(selected),
+      ..._executionChildren(),
+    ];
+  }
+
+  /// Selected agent + thread + voting half of the right panel.
+  List<Widget> _discussionChildren(AgentAccount? selected) {
+    return [
+      if (selected == null)
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('عضوی انتخاب نشده است.'),
+          ),
+        )
+      else
+        _selectedAgentCard(selected),
+      const SizedBox(height: 16),
+      const Text('گفت‌وگو',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+      const SizedBox(height: 8),
+      _threadCard(),
+      const SizedBox(height: 16),
+      _composerSection(),
+      const SizedBox(height: 16),
+      _repliesCard(),
+      const SizedBox(height: 16),
+      _registerTurnSection(),
+      const SizedBox(height: 16),
+      _votingSection(),
+    ];
+  }
+
+  /// Roles + conclusion + execution half of the right panel.
+  List<Widget> _executionChildren() {
+    return [
+      const SizedBox(height: 16),
+      _rolesSection(),
+      const SizedBox(height: 16),
+      _conclusionSection(),
+      const SizedBox(height: 16),
+      _executionSection(),
+      const SizedBox(height: 16),
+      const Text(
+        'توضیح: هر عضو پیام را در فضای کاری خودش (مرورگر داخلی با پروفایل جداگانه خودش) تحلیل می‌کند و نتیجه‌اش اینجا جمع می‌شود؛ سرویس‌ها API مستقیمی برای گفت‌وگوی ایجنت‌ها با هم ندارند. وقتی وارد فضای کاری عضوی می‌شوید یا از آن برمی‌گردید، پاسخش به‌صورت خودکار ذخیره می‌شود؛ «ثبت پاسخ عضو» پایین فقط برای وقتی است که بخواهید دستی بچسبانید. در کنفرانس، پیام شما (با روشن بودن «ارسال خودکار به اعضا» در تنظیمات) به‌صورت خودکار در سایت هر عضو ارسال می‌شود؛ هیچ پاسخی به‌صورت خودکار ساخته نمی‌شود.',
+        style: TextStyle(color: Colors.grey),
+      ),
+    ];
   }
 
   Widget _selectedAgentCard(AgentAccount m) {
@@ -1199,7 +1683,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           if (room.turns.isEmpty && !hasLegacy) ...[
             const SizedBox(height: 12),
             const Text(
-              'هنوز پاسخی ثبت نشده است. پاسخ هر عضو را از فضای کاری خودش کپی کنید و با «ثبت پاسخ عضو» پایین ثبت کنید.',
+              'هنوز پاسخی ثبت نشده است. وقتی وارد فضای کاری عضوی می‌شوید یا از آن برمی‌گردید، پاسخش به‌صورت خودکار ثبت می‌شود؛ اگر نشد، با «ثبت پاسخ عضو» پایین دستی بچسبانید.',
               style: TextStyle(color: Colors.grey),
             ),
           ],
@@ -1387,6 +1871,17 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                           ),
                         );
                         if (!mounted) return;
+                        // §1: the browser already auto-saved the
+                        // member's reply into its thread on return
+                        // — register it as a turn so it appears in
+                        // the room. When that worked, the clipboard
+                        // fallback below is skipped (the reply is
+                        // already in); otherwise the user still
+                        // pastes it by hand.
+                        if (await _autoRegisterFromThread(m.id)) {
+                          if (mounted) setState(() {});
+                          return;
+                        }
                         // The user copied the member's reply from
                         // its workspace: pre-fill it for one-tap
                         // registering below.
@@ -1395,7 +1890,43 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                         final pasted = clip?.text?.trim() ?? '';
                         _turnMemberId = m.id;
                         if (pasted.isNotEmpty) {
-                          _turnTextController.text = pasted;
+                          // Finding 18: never overwrite text the
+                          // user already typed — ask first.
+                          final current =
+                              _turnTextController.text.trim();
+                          if (current.isEmpty) {
+                            _turnTextController.text = pasted;
+                          } else if (current != pasted) {
+                            final replace = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => Directionality(
+                                textDirection: TextDirection.rtl,
+                                child: AlertDialog(
+                                  title: const Text(
+                                      'متن تایپ‌شده جایگزین شود؟'),
+                                  content: const Text(
+                                      'در کادر ثبت پاسخ متنی نوشته‌اید. متن کپی‌شده از فضای کاری جایگزین آن شود؟'),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(ctx, false),
+                                      child: const Text(
+                                          'نگه داشتن متن من'),
+                                    ),
+                                    ElevatedButton(
+                                      onPressed: () =>
+                                          Navigator.pop(ctx, true),
+                                      child:
+                                          const Text('جایگزین کردن'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                            if (replace == true) {
+                              _turnTextController.text = pasted;
+                            }
+                          }
                         }
                         setState(() {});
                       },
@@ -1416,6 +1947,28 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // §2: progress while the sequential auto-send runs.
+        if (_autoSendProgress != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: _gold.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: _gold.withOpacity(0.4)),
+            ),
+            child: Row(
+              children: [
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Text(_autoSendProgress!)),
+              ],
+            ),
+          ),
         TextField(
           controller: _messageController,
           decoration: const InputDecoration(
@@ -1483,7 +2036,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           child: const Text('ثبت پاسخ'),
         ),
         const Text(
-          'پاسخ‌ها فقط از متنی که شما می‌چسبانید ثبت می‌شوند؛ هیچ پاسخی به‌صورت خودکار ساخته نمی‌شود.',
+          'پاسخ عضو معمولاً وقتی وارد فضای کاری‌اش می‌شوید یا از آن برمی‌گردید به‌صورت خودکار ثبت می‌شود؛ اگر نشد، متن را اینجا بچسبانید.',
           style: TextStyle(color: Colors.grey, fontSize: 12),
         ),
       ],
@@ -1550,6 +2103,9 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   }
 
   Widget _rolesSection() {
+    final allRolesSet = room.executorId != null &&
+        room.supervisorId != null &&
+        room.chiefId != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1568,6 +2124,23 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           onPressed: _saveRoles,
           child: const Text('ثبت نقش‌ها'),
         ),
+        // Finding 20: the ONLY way into voting — an explicit tap,
+        // never an automatic jump when the third role is picked.
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: room.stage == 'discussion' && allRolesSet
+              ? _startVoting
+              : null,
+          child: const Text('رفتن به رای‌گیری'),
+        ),
+        if (room.stage == 'discussion' && !allRolesSet)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'برای رای‌گیری، هر سه نقش (مجری، ناظر، ریس) را انتخاب کنید.',
+              style: TextStyle(color: Colors.grey, fontSize: 12),
+            ),
+          ),
       ],
     );
   }

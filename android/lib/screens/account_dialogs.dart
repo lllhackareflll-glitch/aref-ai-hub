@@ -46,6 +46,31 @@ class AccountDialogs {
       providerLabels.entries.where(
           (e) => providerInfoFor(e.key)?.kind != 'api');
 
+  /// Finding 55: a custom URL must start with https:// and
+  /// have a real host. For a named provider the host must match
+  /// that provider's own site; 'generic' accepts any https host.
+  /// Returns the error string, or null when the URL is valid.
+  static String? _validateAccountUrl(String providerSlug, String url) {
+    final u = url.trim();
+    if (!u.startsWith('https://')) {
+      return 'آدرس باید با https:// شروع شود و متعلق به ارائه‌دهنده باشد';
+    }
+    final host = Uri.tryParse(u)?.host ?? '';
+    if (host.isEmpty) {
+      return 'آدرس باید با https:// شروع شود و متعلق به ارائه‌دهنده باشد';
+    }
+    if (providerSlug != 'generic') {
+      final expected =
+          Uri.tryParse(providerUrls[providerSlug] ?? '')?.host ?? '';
+      if (expected.isNotEmpty &&
+          host != expected &&
+          !host.endsWith('.$expected')) {
+        return 'آدرس باید با https:// شروع شود و متعلق به ارائه‌دهنده باشد';
+      }
+    }
+    return null;
+  }
+
   /// Add-account dialog. [initialProvider] pre-selects a service
   /// ('generic' for the "add website" flow). [departmentId]
   /// pre-selects a department (from a department's ⋯ menu).
@@ -72,6 +97,12 @@ class AccountDialogs {
     bool requireVpn = settings.defaultRequireVpn;
     final nameController = TextEditingController();
     final urlController = TextEditingController();
+    // Finding 55: visible validation state, shown inline under
+    // the fields (never only as a SnackBar after the dialog
+    // closed). The submit button stays disabled while the name
+    // is empty or the URL is invalid.
+    String? nameError;
+    String? urlError;
 
     final result = await showDialog<bool>(
       context: context,
@@ -80,6 +111,16 @@ class AccountDialogs {
         child: StatefulBuilder(
           builder: (context, setDialogState) {
             final models = _modelsOf(provider);
+            // Recompute the inline errors on every rebuild.
+            nameError = nameController.text.trim().isEmpty
+                ? 'نام حساب را وارد کنید.'
+                : null;
+            urlError = provider == 'generic'
+                ? _validateAccountUrl(
+                    provider, urlController.text.trim())
+                : null;
+            final canSubmit =
+                nameError == null && urlError == null;
             return AlertDialog(
               title: const Text('افزودن حساب'),
               content: SingleChildScrollView(
@@ -109,7 +150,18 @@ class AccountDialogs {
                         labelText: 'نام حساب',
                         hintText: 'مثلاً Muse شخصی',
                       ),
+                      onChanged: (_) => setDialogState(() {}),
                     ),
+                    if (nameError != null) ...[
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          nameError!,
+                          style: const TextStyle(color: Colors.red),
+                        ),
+                      ),
+                    ],
                     if (provider == 'generic') ...[
                       const SizedBox(height: 12),
                       TextField(
@@ -119,7 +171,18 @@ class AccountDialogs {
                           hintText: 'https://example.com',
                         ),
                         textDirection: TextDirection.ltr,
+                        onChanged: (_) => setDialogState(() {}),
                       ),
+                      if (urlError != null) ...[
+                        const SizedBox(height: 4),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            urlError!,
+                            style: const TextStyle(color: Colors.red),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       const Text(
                         'هر سایتی را با آدرسش اضافه کنید — مثلاً جیمیل، تلگرام وب یا هر وب‌اپ دیگری. داخل TurkBot با پروفایل جداگانه خودش باز می‌شود.',
@@ -202,7 +265,11 @@ class AccountDialogs {
                   child: const Text('لغو'),
                 ),
                 ElevatedButton(
-                  onPressed: () => Navigator.pop(context, true),
+                  // Finding 55: disabled while the name is empty
+                  // or the URL is invalid.
+                  onPressed: canSubmit
+                      ? () => Navigator.pop(context, true)
+                      : null,
                   child: const Text('افزودن'),
                 ),
               ],
@@ -224,12 +291,13 @@ class AccountDialogs {
     String? websiteUrl;
     if (provider == 'generic') {
       websiteUrl = urlController.text.trim();
-      if (!websiteUrl.startsWith('http://') &&
-          !websiteUrl.startsWith('https://')) {
+      // Finding 55 (backstop — the dialog already enforces it):
+      // https only, with a real host.
+      final urlProblem = _validateAccountUrl(provider, websiteUrl);
+      if (urlProblem != null) {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text(
-                'آدرس وب‌سایت باید با http:// یا https:// شروع شود.')),
+            SnackBar(content: Text(urlProblem)),
           );
         }
         return null;
@@ -247,7 +315,10 @@ class AccountDialogs {
       if (model != null || deptId != null) {
         final updated =
             created.copyWith(model: model, departmentId: deptId);
-        await api.updateAccount(updated);
+        // SHARED A: the details save is verified.
+        if (!await api.saveAccount(updated)) {
+          throw StateError('ذخیره جزئیات حساب انجام نشد');
+        }
         account = updated;
       }
       await ActivityService().record('حساب اضافه شد', name);
@@ -292,6 +363,10 @@ class AccountDialogs {
     int? avatarColor = account.avatarColor;
     String browser = account.browser;
     bool requireVpn = account.requireVpn;
+    // Finding 54: the save error lives inside the dialog, so a
+    // failed save keeps the dialog open instead of popping and
+    // then reporting the failure.
+    String? errorText;
 
     // The stored model may no longer be in the provider's list
     // (e.g. the provider renamed it) — keep it as an item so the
@@ -317,7 +392,19 @@ class AccountDialogs {
                     controller: nameController,
                     decoration:
                         const InputDecoration(labelText: 'نام حساب'),
+                    onChanged: (_) => setDialogState(() {
+                      if (errorText != null) errorText = null;
+                    }),
                   ),
+                  // Finding 55: the name error sits directly under
+                  // the field.
+                  if (errorText != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      errorText!,
+                      style: const TextStyle(color: Colors.red),
+                    ),
+                  ],
                   if (account.providerSlug == 'generic') ...[
                     const SizedBox(height: 12),
                     TextField(
@@ -459,7 +546,58 @@ class AccountDialogs {
                 child: const Text('لغو'),
               ),
               ElevatedButton(
-                onPressed: () => Navigator.pop(context, true),
+                // Finding 54: validate + save INSIDE the dialog.
+                // On failure the error shows inline and the dialog
+                // STAYS OPEN; it only pops on a verified save
+                // (SHARED A).
+                onPressed: () async {
+                  final name = nameController.text.trim();
+                  if (name.isEmpty) {
+                    setDialogState(
+                        () => errorText = 'نام حساب را وارد کنید.');
+                    return;
+                  }
+                  String? websiteUrl = account.websiteUrl;
+                  if (account.providerSlug == 'generic') {
+                    websiteUrl = urlController.text.trim();
+                    final urlProblem = _validateAccountUrl(
+                        account.providerSlug, websiteUrl);
+                    if (urlProblem != null) {
+                      setDialogState(() => errorText = urlProblem);
+                      return;
+                    }
+                  }
+                  final instructions =
+                      instructionsController.text.trim();
+                  final updated = account.copyWith(
+                    displayName: name,
+                    websiteUrl: websiteUrl,
+                    browser: browser,
+                    requireVpn: requireVpn,
+                    model: model,
+                    clearModel: model == null,
+                    departmentId: deptId,
+                    clearDepartment: deptId == null,
+                    avatarColor: avatarColor,
+                    clearAvatarColor: avatarColor == null,
+                    instructions:
+                        instructions.isEmpty ? null : instructions,
+                    clearInstructions: instructions.isEmpty,
+                  );
+                  final ok = await api.saveAccount(updated);
+                  if (!context.mounted) return;
+                  if (!ok) {
+                    setDialogState(() => errorText =
+                        'ذخیره نشد — دوباره تلاش کنید');
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content:
+                              Text('ذخیره نشد — دوباره تلاش کنید')),
+                    );
+                    return;
+                  }
+                  Navigator.pop(context, true);
+                },
                 child: const Text('ذخیره'),
               ),
             ],
@@ -468,45 +606,6 @@ class AccountDialogs {
       ),
     );
     if (result != true) return false;
-    final name = nameController.text.trim();
-    if (name.isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('نام حساب را وارد کنید.')),
-        );
-      }
-      return false;
-    }
-    String? websiteUrl = account.websiteUrl;
-    if (account.providerSlug == 'generic') {
-      websiteUrl = urlController.text.trim();
-      if (!websiteUrl.startsWith('http://') &&
-          !websiteUrl.startsWith('https://')) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text(
-                'آدرس وب‌سایت باید با http:// یا https:// شروع شود.')),
-          );
-        }
-        return false;
-      }
-    }
-    final instructions = instructionsController.text.trim();
-    final updated = account.copyWith(
-      displayName: name,
-      websiteUrl: websiteUrl,
-      browser: browser,
-      requireVpn: requireVpn,
-      model: model,
-      clearModel: model == null,
-      departmentId: deptId,
-      clearDepartment: deptId == null,
-      avatarColor: avatarColor,
-      clearAvatarColor: avatarColor == null,
-      instructions: instructions.isEmpty ? null : instructions,
-      clearInstructions: instructions.isEmpty,
-    );
-    await api.updateAccount(updated);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('نام حساب ویرایش شد.')),

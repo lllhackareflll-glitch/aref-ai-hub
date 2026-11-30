@@ -36,6 +36,16 @@ class AgentChatScreen extends StatefulWidget {
   final AgentAccount account;
   final VoidCallback? onAccountChanged;
 
+  /// §5: what the back button does when the chat is EMBEDDED in
+  /// the messenger's main pane (wide layout). There, the
+  /// messenger route is the only route on the stack, so
+  /// Navigator.maybePop() has nothing to pop and the button did
+  /// nothing — the user could not get back to Home/stats. The
+  /// messenger passes its _goHome (clear the selection, show the
+  /// home view). When the chat is pushed as its own route
+  /// (narrow phone), this stays null and the button pops.
+  final VoidCallback? onBack;
+
   /// Show a back button in the header. True when the chat is
   /// pushed as a full-screen route on the phone (narrow layout);
   /// false when it is shown inline in the messenger's work pane
@@ -47,6 +57,7 @@ class AgentChatScreen extends StatefulWidget {
     super.key,
     required this.account,
     this.onAccountChanged,
+    this.onBack,
     this.showBackButton = false,
   });
 
@@ -77,6 +88,12 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   String? _pendingAttachment;
   bool _canSend = false;
   bool _loading = true;
+  /// Finding 7: while the first load is still running, a
+  /// not-found account must never pop the chat (finding 5).
+  bool _initializing = true;
+  /// Finding 5: set when the account is not found in storage;
+  /// the chat pops only after a second read still misses it.
+  bool _accountMissing = false;
 
   final _api = ApiClient();
   final _threads = ThreadStore();
@@ -105,25 +122,35 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     // (settings, account, messages, model, brief) used to leave
     // the chat on a spinner forever.
     try {
-      // Independent branches in parallel (L5): settings, account
-      // refresh, messages and model do not depend on each other.
-      // Each writes only its own field, then one setState each.
-      // The unread-marking and the brief still run after, because
-      // they depend on the refreshed account / are the slowest.
-      final results = await Future.wait([
-        AppSettingsStore().load(),
-        _refreshAccount().then((_) => null),
-        _reloadMessages().then((_) => null),
-        _reloadModel().then((_) => null),
-      ]);
+      // Finding 7: the account refresh is NOT in the parallel
+      // Future.wait anymore — it runs sequentially after the first
+      // frame, so a racing refresh can never pop the chat before
+      // the messages are even shown (finding 5).
+      final settings = await AppSettingsStore().load();
+      await _reloadMessages();
+      await _reloadModel();
       if (!mounted) return;
-      setState(() => _settings = results[0] as AppSettings);
+      setState(() => _settings = settings);
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await _refreshAccount();
+        if (mounted) setState(() => _initializing = false);
+      });
       // Mark the thread read on open.
       if (_account.unread) {
-        await _api.updateAccount(_account.copyWith(unread: false));
-        if (!mounted) return;
-        setState(() => _account = _account.copyWith(unread: false));
-        widget.onAccountChanged?.call();
+        final ok =
+            await _api.saveAccount(_account.copyWith(unread: false));
+        if (!ok) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                  content: Text('ذخیره نشد — دوباره تلاش کنید')),
+            );
+          }
+        } else {
+          if (!mounted) return;
+          setState(() => _account = _account.copyWith(unread: false));
+          widget.onAccountChanged?.call();
+        }
       }
       await _reloadBrief();
     } finally {
@@ -134,17 +161,45 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
 
   /// Reloads the account fresh from storage (it may have been
   /// edited elsewhere). If it no longer exists, leaves the screen.
+  ///
+  /// Finding 5: a first not-found does NOT pop the chat — the
+  /// account may just not have been written yet. It sets
+  /// [_accountMissing], waits 500ms, re-reads once, and only pops
+  /// when the second read still misses (with a SnackBar first).
+  /// During startup ([_initializing]) it never pops on a miss.
   Future<void> _refreshAccount() async {
     final accounts = await _api.listAccounts();
     for (final a in accounts) {
       if (a.id == _account.id) {
-        if (mounted) setState(() => _account = a);
+        if (mounted) {
+          setState(() {
+            _account = a;
+            _accountMissing = false;
+          });
+        }
+        return;
+      }
+    }
+    if (_initializing) {
+      if (mounted) setState(() => _accountMissing = true);
+      return;
+    }
+    // First miss: wait and re-read once before concluding the
+    // account is gone.
+    if (!_accountMissing) {
+      if (mounted) setState(() => _accountMissing = true);
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (!mounted) return;
+      final again = await _api.listAccounts();
+      if (again.any((a) => a.id == _account.id)) {
+        if (mounted) setState(() => _accountMissing = false);
+        await _refreshAccount();
         return;
       }
     }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('این ایجنت حذف شده است.')),
+        const SnackBar(content: Text('این حساب دیگر وجود ندارد')),
       );
       Navigator.of(context).pop();
     }
@@ -160,14 +215,18 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   /// UI must say this is the user's own mark, not a verified login.
   Future<void> _markLoggedIn() async {
     try {
-      // updateAccount returns false when the id is not in the
-      // stored list; the refresh below would then revert the
-      // status to needs_login and the user sees "ثبت نمیشه".
-      // Fall back to an upsert so the mark is never silently lost.
-      final ok = await _api.updateAccount(
+      // SHARED A: save-or-upsert, verified; the refresh below
+      // would otherwise revert the status to needs_login and the
+      // user sees "ثبت نمیشه".
+      final ok = await _api.saveAccount(
           _account.copyWith(status: 'connected'));
       if (!ok) {
-        await _api.upsertAccount(_account.copyWith(status: 'connected'));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('ثبت نشد — دوباره تلاش کنید')),
+          );
+        }
+        return;
       }
       if (!mounted) return;
       setState(() => _account = _account.copyWith(status: 'connected'));
@@ -219,10 +278,14 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   }
 
   void _scrollToBottom() {
+    // Finding 11: guard first, then animate to the bottom.
+    if (!_scrollController.hasClients) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
-        _scrollController.jumpTo(
+        _scrollController.animateTo(
           _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
         );
       }
     });
@@ -230,32 +293,83 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
 
   // ---------- header actions ----------
 
+  /// Finding 36: the picker already applies the choice, but the
+  /// header updates only when the save verifiably landed —
+  /// otherwise the old model stays and the user is told.
   Future<void> _pickModel() async {
     final picked = await showModelPicker(context, account: _account);
     if (picked == null || !mounted) return;
+    final previousModel = _effectiveModel;
     await _refreshAccount();
     await _reloadModel();
+    if (!mounted) return;
+    if (picked != 'Auto' && _effectiveModel != picked) {
+      setState(() => _effectiveModel = previousModel);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('ذخیره مدل انجام نشد — مدل قبلی باقی ماند.')),
+      );
+    }
   }
 
-  Future<void> _openWorkspace() async {
+  /// Opens the account's workspace (the in-app browser).
+  ///
+  /// Finding 9: the pending message is passed as a parameter and
+  /// is only consumed when the browser is known to have opened
+  /// (the push returned). On failure the message is restored to
+  /// [_pendingWorkspaceMessage] so it is not lost.
+  ///
+  /// SHARED C: the browser now pops once with a result, so this
+  /// caller survives and the post-return dialog/refresh below
+  /// runs on ANY return value.
+  ///
+  /// Returns true when the browser opened and returned normally.
+  Future<bool> _openWorkspace({String? message}) async {
     // The pending message goes with the user into the workspace
     // and is pre-filled into the site's chat box there. It is
-    // consumed here so a later manual open does not re-fill a
-    // stale message (the message itself is safe in the thread).
-    final message = _pendingWorkspaceMessage;
-    _pendingWorkspaceMessage = null;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ProfileBrowserScreen(
-          account: _account,
-          initialMessage: message,
+    // consumed only after the browser is known open, so a failed
+    // open does not lose it (the message itself is safe in the
+    // thread).
+    final text = message ?? _pendingWorkspaceMessage;
+    bool opened = false;
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ProfileBrowserScreen(
+            account: _account,
+            initialMessage: text,
+          ),
         ),
-      ),
-    );
-    if (!mounted) return;
+      );
+      opened = true;
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened) {
+      // The workspace never opened: restore the pending message
+      // and say so.
+      if (text != null) _pendingWorkspaceMessage = text;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content:
+                  Text('پیام ذخیره شد — فضای کاری باز نشد، دوباره تلاش کنید')),
+        );
+      }
+      return false;
+    }
+    _pendingWorkspaceMessage = null;
+    if (!mounted) return true;
     // Last Active (D15): the workspace was just used.
-    await _api.updateAccount(
+    // SHARED A: check the save; a failed save must not silently
+    // revert the last-activity update on the next refresh.
+    final saved = await _api.saveAccount(
         _account.copyWith(lastActivityAt: DateTime.now()));
+    if (!saved && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ذخیره نشد — دوباره تلاش کنید')),
+      );
+    }
     await _refreshAccount();
     await _reloadMessages();
     await _reloadBrief();
@@ -293,6 +407,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         await _markLoggedIn();
       }
     }
+    return true;
   }
 
   Future<void> _openComputerAssistant() async {
@@ -311,7 +426,17 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   }
 
   Future<void> _updateAccount(AgentAccount updated) async {
-    await _api.updateAccount(updated);
+    // SHARED A: check the save; on failure keep the old account
+    // in the header and say so instead of showing an unsaved one.
+    final ok = await _api.saveAccount(updated);
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره نشد — دوباره تلاش کنید')),
+        );
+      }
+      return;
+    }
     if (mounted) setState(() => _account = updated);
     widget.onAccountChanged?.call();
   }
@@ -328,12 +453,22 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         browser: _account.browser,
         requireVpn: _account.requireVpn,
       );
-      await _api.updateAccount(copy.copyWith(
+      final saved = await _api.saveAccount(copy.copyWith(
         model: _account.model,
         instructions: _account.instructions,
         avatarColor: _account.avatarColor,
         departmentId: _account.departmentId,
       ));
+      // Fix #6 (round-2 Tester FAIL): check the save result — a
+      // failed save must not claim the duplicate was created.
+      if (!saved) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('ذخیره نشد — دوباره تلاش کنید')),
+          );
+        }
+        return;
+      }
       widget.onAccountChanged?.call();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -556,7 +691,8 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         role: 'user',
         text: text,
         attachmentName: attachment,
-        attachmentPath: attachmentPath,
+        // Finding 10: only include the path when there is a name.
+        attachmentPath: attachment != null ? attachmentPath : null,
       );
     } catch (_) {
       // The message was never stored: put the text (and the
@@ -580,19 +716,33 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       'پیام به ${_account.displayName}',
       text.length > 60 ? '${text.substring(0, 60)}…' : text,
     );
-    await _api.updateAccount(
+    // SHARED A: the last-activity save is verified; a failure is
+    // reported instead of silently reverting on the next refresh.
+    final savedActivity = await _api.saveAccount(
         _account.copyWith(lastActivityAt: DateTime.now()));
+    if (!savedActivity && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ذخیره نشد — دوباره تلاش کنید')),
+      );
+    }
     await _reloadMessages();
     _scrollToBottom();
+    // Finding 11: scroll again after the frame, once the new
+    // message is laid out.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     // The message goes with the user into the workspace: it is
     // pre-filled into the site's chat box there, so there is no
     // need to keep tapping "Open workspace" and re-typing it.
     // The attachment is named in the pre-fill (D34) — the agent
     // never receives the file itself; the user attaches it in the
     // site's own UI if the site supports it.
-    _pendingWorkspaceMessage = attachment == null
+    final pendingText = attachment == null
         ? text
         : '$text\n[پیوست: $attachment]';
+    // Finding 9: pass the message as a parameter; it is only
+    // consumed when the browser is known open. On failure
+    // _openWorkspace restores it and shows the error.
+    _pendingWorkspaceMessage = pendingText;
     // Ask/Auto: Ask asks before opening the workspace, Auto
     // opens it right away. (Auto is the default: the workspace
     // is where the reply lives, so asking first is just friction.)
@@ -600,7 +750,12 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       if (mounted) setState(() => _askOpen = true);
       _scrollToBottom();
     } else {
-      await _openWorkspace();
+      final opened = await _openWorkspace(message: pendingText);
+      if (!opened && mounted) {
+        // _openWorkspace already restored the pending message
+        // and showed the error.
+        setState(() {});
+      }
     }
   }
 
@@ -701,13 +856,33 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   /// No reply is ever generated or simulated by the app.
   Future<void> _showRecordReply() async {
     final controller = TextEditingController();
-    // If the user copied the agent's reply from the workspace,
-    // it is already on the clipboard: pre-fill it so recording
-    // the reply is one tap (just press "ثبت پاسخ").
+    // Finding 12: if the clipboard holds the very message the
+    // user just sent (not the agent's reply), leave the field
+    // empty and say so — pasting the sent message as a "reply"
+    // would fake a reply.
+    String? pasteHint;
     try {
       final clip = await Clipboard.getData(Clipboard.kTextPlain);
       final clipText = clip?.text?.trim() ?? '';
-      if (clipText.isNotEmpty) controller.text = clipText;
+      if (clipText.isNotEmpty) {
+        String? lastSent;
+        for (var i = _messages.length - 1; i >= 0; i--) {
+          if (_messages[i].role == 'user') {
+            lastSent = _messages[i].text.trim();
+            break;
+          }
+        }
+        if (lastSent != null && clipText == lastSent) {
+          pasteHint =
+              'این همان پیام ارسالی است — پاسخ را از سایت کپی کنید';
+        } else {
+          // If the user copied the agent's reply from the
+          // workspace, it is already on the clipboard: pre-fill
+          // it so recording the reply is one tap (just press
+          // "ثبت پاسخ").
+          controller.text = clipText;
+        }
+      }
     } catch (_) {
       // No clipboard access: the field just starts empty.
     }
@@ -729,6 +904,12 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
               minLines: 3,
             ),
             const SizedBox(height: 8),
+            if (pasteHint != null)
+              Text(
+                pasteHint,
+                style: const TextStyle(
+                    color: Color(0xFFFFB74D), fontSize: 12),
+              ),
             const Text(
               'پاسخ‌ها فقط از متنی که شما می‌چسبانید ثبت می‌شوند؛ هیچ پاسخی به‌صورت خودکار ساخته نمی‌شود.',
               style: TextStyle(color: Colors.grey, fontSize: 12),
@@ -754,8 +935,21 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       role: 'agent',
       text: text,
     );
-    await _api.updateAccount(_account.copyWith(unread: false));
-    if (mounted) setState(() => _account = _account.copyWith(unread: false));
+    // SHARED A: the unread-clear is verified; on failure the
+    // badge stays and the user is told.
+    final ok =
+        await _api.saveAccount(_account.copyWith(unread: false));
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره نشد — دوباره تلاش کنید')),
+        );
+      }
+    } else {
+      if (mounted) {
+        setState(() => _account = _account.copyWith(unread: false));
+      }
+    }
     await _reloadMessages();
     _scrollToBottom();
   }
@@ -773,15 +967,23 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       ),
       child: Row(
         children: [
-          // Back button — only when the chat is a pushed full-screen
-          // route (phone). Without it the user has no way back to
-          // the agent list except the system back button.
-          if (widget.showBackButton)
-            IconButton(
-              icon: const Icon(Icons.arrow_back, color: Colors.white),
-              tooltip: 'بازگشت',
-              onPressed: () => Navigator.of(context).maybePop(),
-            ),
+          // Back button — ALWAYS shown (finding 35), on every
+          // width: the wide-layout header had no way back except
+          // the sidebar, and the narrow-only condition hid it
+          // exactly where it was needed.
+          IconButton(
+            icon: const Icon(Icons.arrow_back, color: Colors.white),
+            tooltip: 'بازگشت',
+            // §5: when embedded in the messenger pane, pop has
+            // nothing to pop — go Home via the callback instead.
+            onPressed: () {
+              if (widget.onBack != null) {
+                widget.onBack!();
+              } else {
+                Navigator.of(context).maybePop();
+              }
+            },
+          ),
           CircleAvatar(
             radius: 18,
             backgroundColor: Color(_account.avatarColorValue),
@@ -1338,17 +1540,32 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
                 child: const Padding(
                   padding:
                       EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  child: Row(
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.open_in_new,
-                          size: 15, color: Color(0xFFA78BFA)),
-                      SizedBox(width: 6),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.open_in_new,
+                              size: 15, color: Color(0xFFA78BFA)),
+                          SizedBox(width: 6),
+                          Text(
+                            'برای گرفتن پاسخ، فضای کاری را باز کنید',
+                            style: TextStyle(
+                              color: Color(0xFFA78BFA),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                      // Finding 12: say where the reply comes from.
+                      SizedBox(height: 2),
                       Text(
-                        'برای گرفتن پاسخ، فضای کاری را باز کنید',
+                        'پاسخ را از سایت کپی کرده و اینجا ثبت کنید',
                         style: TextStyle(
                           color: Color(0xFFA78BFA),
-                          fontSize: 13,
+                          fontSize: 11,
                         ),
                       ),
                     ],
@@ -1409,8 +1626,13 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
                 ),
                 avatar: const Icon(Icons.attach_file, size: 16),
                 deleteIcon: const Icon(Icons.close, size: 16),
-                onDeleted: () =>
-                    setState(() => _pendingAttachment = null),
+                // Finding 10: clear BOTH attachment fields
+                // together — a stale path with no name (or vice
+                // versa) must never survive.
+                onDeleted: () => setState(() {
+                  _pendingAttachment = null;
+                  _pendingAttachmentPath = null;
+                }),
               ),
             ),
           ],
@@ -1471,6 +1693,15 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
                 ),
               ],
             ),
+          ),
+          // Finding 12: persistent affordance UNDER the composer —
+          // the paste dialog is always one tap away, even when the
+          // top "ثبت پاسخ ایجنت" row has scrolled off.
+          const SizedBox(height: 8),
+          TextButton.icon(
+            icon: const Icon(Icons.content_paste, size: 18),
+            label: const Text('ثبت پاسخ ایجنت (چسباندن)'),
+            onPressed: _showRecordReply,
           ),
         ],
       ),

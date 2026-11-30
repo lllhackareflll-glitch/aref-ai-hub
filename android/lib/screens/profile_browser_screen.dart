@@ -9,12 +9,14 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_all/webview_all.dart';
 import '../models/account.dart';
+import '../services/api_client.dart';
 import '../services/browser_launcher.dart';
 import '../services/extension_service.dart';
 import '../services/geo_spoof_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../services/vpn_guard_service.dart';
+import '../services/workspace_capture_service.dart';
 
 /// No user-agent override (D20): the app used to send a hard-coded
 /// `Chrome/131.0.0.0` + `Pixel 8` UA while "pretending to be a
@@ -95,16 +97,29 @@ class ProfileBrowserScreen extends StatefulWidget {
   /// (the user still taps the site's own Send button — the app
   /// never submits for them).
   final String? initialMessage;
+
+  /// §2 — conference auto-send (user override 2026-11-30 19:11):
+  /// when true, this workspace was opened BY the conference flow
+  /// (the user tapped send in the conference room): after the
+  /// message is pre-filled, the app waits a short human-like
+  /// delay and clicks the site's own Send button, then pops with
+  /// 'auto-sent' / 'auto-failed' so the conference can show the
+  /// per-member status. False everywhere else — the single-agent
+  /// chat NEVER auto-sends; there the user taps Send on the site.
+  final bool autoSend;
+
   const ProfileBrowserScreen({
     super.key,
     required this.account,
     this.initialMessage,
+    this.autoSend = false,
   });
   @override
   State<ProfileBrowserScreen> createState() => _ProfileBrowserScreenState();
 }
 
-class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
+class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
+    with WidgetsBindingObserver {
   WebViewProfile? _profile;
   WebViewSession? _session;
   WebViewController? _controller;
@@ -151,18 +166,113 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   Timer? _prefillTimer;
   int _prefillAttempts = 0;
 
-  String get _url => providerUrlFor(widget.account);
+  /// §1: the URL the one-time capture already ran for. The
+  /// enter-capture fires once per page (onPageFinished), not on
+  /// every reload of the same chat.
+  String? _captureDoneForUrl;
+
+  /// §2: the result the auto-send flow reports to the conference
+  /// ('auto-sent' / 'auto-failed'). Null = the user left manually
+  /// (or auto-send is off) — the pop result stays 'home'.
+  String? _autoSendResult;
+
+  /// §2: the auto-send flow must never run twice for one page
+  /// (onPageFinished can fire again after a redirect).
+  bool _autoSendRunning = false;
+
+  String get _url =>
+      _resolvedUrl ?? providerUrlFor(widget.account);
+
+  /// Finding 56: a URL the user typed in the "enter the site
+  /// address" dialog, used when the provider has no known URL.
+  String? _resolvedUrl;
+
+  /// Finding 56: ask the user for the site's address instead of
+  /// dead-ending with NO_URL. Returns the typed URL, or null
+  /// when the user cancels.
+  Future<String?> _askForSiteUrl() async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return null;
+    final controller = TextEditingController();
+    String? error;
+    final url = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('آدرس سایت این ارائه‌دهنده را وارد کنید'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'برای این ارائه‌دهنده آدرسی ثبت نشده است. آدرس وب‌سایتش را وارد کنید تا در همین‌جا باز شود.',
+                  style: TextStyle(color: Colors.grey, fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  textDirection: TextDirection.ltr,
+                  decoration: const InputDecoration(
+                    labelText: 'آدرس وب‌سایت',
+                    hintText: 'https://example.com',
+                  ),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(error!,
+                      style: const TextStyle(color: Colors.red)),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('لغو'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  final u = controller.text.trim();
+                  if (!u.startsWith('https://')) {
+                    setDialogState(() => error =
+                        'آدرس باید با https:// شروع شود و متعلق به ارائه‌دهنده باشد');
+                    return;
+                  }
+                  Navigator.pop(ctx, u);
+                },
+                child: const Text('ذخیره و باز کردن'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return url;
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _urlFieldController.text = _url;
     _pendingPrefill = widget.initialMessage;
     _init();
   }
 
+  /// Finding 39: geo/WebRTC settings changed while the browser is
+  /// open (e.g. in Settings) must apply without reopening the
+  /// browser. Re-reads the settings and re-injects on resume.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _applyRuntimeSettings();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _clearLoadTimer();
     _vpnRecheckTimer?.cancel();
     _prefillTimer?.cancel();
@@ -180,7 +290,29 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     super.dispose();
   }
 
+  /// Finding 39: the geo-spoof / WebRTC-block JS, extracted from
+  /// [_init] so it can be re-applied on the LIVE controller
+  /// whenever settings change (resume, or after navigation —
+  /// [_injectCustomJs] re-injects [_injectJs] on every page
+  /// start/finish). [_init] calls it once at startup as today.
+  Future<void> _applyRuntimeSettings() async {
+    try {
+      final geo = await GeoSpoofStore().load();
+      _injectJs = [
+        if (widget.account.blockWebRtc) _webRtcBlockJs,
+        if (geo.enabled) geo.toJs(),
+      ].join('\n');
+    } catch (_) {
+      _injectJs = widget.account.blockWebRtc ? _webRtcBlockJs : '';
+    }
+    // Re-inject on the live controller when there is one.
+    await _injectCustomJs();
+  }
+
   Future<void> _init() async {
+    // Finding 38: re-initialising (e.g. returning from the login
+    // flow via Retry) restarts the pre-fill budget.
+    _resetPrefillBudget();
     setState(() {
       _initializing = true;
       _blocked = false;
@@ -197,16 +329,27 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     // blank page or an error. The add dialogs no longer offer such
     // providers, but an old or imported account could still lack
     // a URL.
+    //
+    // Finding 56: never dead-end with NO_URL — when the provider
+    // has no known URL and the user never typed one, ASK for the
+    // site's address and store it on the account.
     if (_url.isEmpty) {
-      if (mounted) {
-        setState(() {
-          _initializing = false;
-          _blocked = true;
-          _loading = false;
-          _errorText = 'NO_URL';
-        });
+      final typed = await _askForSiteUrl();
+      if (typed == null || typed.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _initializing = false;
+            _blocked = true;
+            _loading = false;
+            _errorText = 'NO_URL';
+          });
+        }
+        return;
       }
-      return;
+      _resolvedUrl = typed;
+      await ApiClient()
+          .saveAccount(widget.account.copyWith(websiteUrl: typed));
+      if (!mounted) return;
     }
     // Load the user's geo spoof once, so every page load injects
     // it (WebView only — external browsers cannot be scripted).
@@ -215,16 +358,9 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     // Extensions are NOT baked in here anymore (D7): they are
     // injected per page in _injectCustomJs, scoped to the page URL
     // and never on login/credential pages.
-    try {
-      final geo = await GeoSpoofStore().load();
-      _injectJs = [
-        if (widget.account.blockWebRtc) _webRtcBlockJs,
-        if (geo.enabled) geo.toJs(),
-      ].join('\n');
-    } catch (_) {
-      _injectJs =
-          widget.account.blockWebRtc ? _webRtcBlockJs : '';
-    }
+    // Finding 39: _applyRuntimeSettings builds [_injectJs] and
+    // re-injects it on the live controller.
+    await _applyRuntimeSettings();
     // If the platform WebView itself is unusable (WebView2 missing
     // or broken on Windows), do NOT create a controller — creating
     // one crashes the whole app with "Null check operator used on a
@@ -327,38 +463,79 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     }
   }
 
+  /// Mid-session VPN re-check (D6): the kill switch used to be
+  /// checked once at open and never again.
+  Timer? _vpnRecheckTimer;
+  /// Finding 40: grace/debounce — consecutive confirmed failures
+  /// before the page is blocked.
+  int _vpnFailCount = 0;
+  /// Finding 40: non-blocking "checking VPN…" banner state.
+  bool _vpnChecking = false;
+
   /// Re-check the VPN every 60s while a VPN-gated account is open
-  /// (D6). On drop (or on an IP check that now fails closed),
-  /// block the page with the VPN banner instead of continuing on
-  /// the real IP. The timer never fires for non-gated accounts.
+  /// (D6). Finding 40: a failed re-check does NOT block at once —
+  /// the banner "در حال بررسی VPN…" shows and the check repeats
+  /// after 10s; the page blocks only after 2 consecutive confirmed
+  /// failures. An "unknown" result (Android transport fast-fail,
+  /// or every IP lookup failing) retries in 5s and never counts
+  /// as a failure. The VPN lock is not weakened: a confirmed
+  /// failure still blocks.
   void _startVpnRecheck() {
     _vpnRecheckTimer?.cancel();
     if (!widget.account.requireVpn) return;
-    _vpnRecheckTimer = Timer.periodic(const Duration(seconds: 60),
-        (_) async {
-      if (!mounted || _blocked || _vpnOverride) return;
-      bool vpnOk = false;
-      try {
-        vpnOk = await VpnGuardService()
-            .isVpnActive()
-            .timeout(const Duration(seconds: 20));
-      } catch (_) {
-        vpnOk = false;
-      }
-      if (!vpnOk && mounted) {
-        setState(() {
-          _blocked = true;
-          _vpnBlocked = true;
-          _loading = false;
-          _errorText = 'VPN_REQUIRED';
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text(
-                  'فیلترشکن قطع شد — این حساب متوقف شد تا آی‌پی لو نرود.')),
-        );
-      }
+    _scheduleVpnRecheck(const Duration(seconds: 60));
+  }
+
+  void _scheduleVpnRecheck(Duration after) {
+    _vpnRecheckTimer?.cancel();
+    _vpnRecheckTimer = Timer(after, _recheckVpnOnce);
+  }
+
+  Future<void> _recheckVpnOnce() async {
+    if (!mounted || _blocked || _vpnOverride) return;
+    VpnCheck check;
+    try {
+      check = await VpnGuardService()
+          .checkVpn()
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {
+      check = VpnCheck.unknown;
+    }
+    if (!mounted) return;
+    if (check == VpnCheck.ok) {
+      _vpnFailCount = 0;
+      if (_vpnChecking) setState(() => _vpnChecking = false);
+      _scheduleVpnRecheck(const Duration(seconds: 60));
+      return;
+    }
+    if (check == VpnCheck.unknown) {
+      // Not a confirmed failure: keep the page, show the
+      // checking banner, retry in 5s.
+      if (mounted) setState(() => _vpnChecking = true);
+      _scheduleVpnRecheck(const Duration(seconds: 5));
+      return;
+    }
+    // Confirmed failure: one grace re-check after 10s; block
+    // only after 2 consecutive failures.
+    _vpnFailCount++;
+    if (_vpnFailCount < 2) {
+      if (mounted) setState(() => _vpnChecking = true);
+      _scheduleVpnRecheck(const Duration(seconds: 10));
+      return;
+    }
+    _vpnFailCount = 0;
+    setState(() {
+      _vpnChecking = false;
+      _blocked = true;
+      _vpnBlocked = true;
+      _loading = false;
+      _errorText = 'VPN_REQUIRED';
     });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+          content: Text(
+              'فیلترشکن قطع شد — این حساب متوقف شد تا آی‌پی لو نرود.')),
+    );
   }
 
   Future<void> _configure(WebViewController controller) async {
@@ -392,7 +569,23 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
         // progress bar up for up to 30s AFTER the page already
         // loaded. Now they refresh in the background instead.
         _injectCustomJs();
-        _tryPrefill();
+        // Finding 38: a finished page restarts the pre-fill
+        // budget (login redirect chains land on a new page).
+        _resetPrefillBudget();
+        if (widget.autoSend) {
+          // §2: the conference opened this workspace to send —
+          // the auto-send flow drives pre-fill + click itself
+          // (the normal _tryPrefill path must not run: its
+          // success SnackBar tells the user to tap Send, which
+          // the flow is about to do for them).
+          unawaited(_autoSendFlow());
+        } else {
+          _tryPrefill();
+          // §1: one-time read of the chat once the page has
+          // settled — a single attempt per URL, not the 5s
+          // pre-fill retry loop.
+          unawaited(_captureAfterLoad());
+        }
         if (!mounted) return;
         _clearLoadTimer();
         setState(() => _loading = false);
@@ -403,6 +596,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
         if (url != null && url.isNotEmpty && !_urlFieldFocus.hasFocus) {
           _urlFieldController.text = url;
         }
+        // Finding 38: a navigation restarts the pre-fill budget.
+        _resetPrefillBudget();
       },
       onNavigationRequest: (request) {
         final uri = Uri.tryParse(request.url);
@@ -488,10 +683,18 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       },
       onDownloadResult: (result) {
         if (!mounted) return;
+        // Finding 41: say plainly whether the download landed or
+        // failed — never swallow the outcome.
+        final failed = result.status.name.toLowerCase().contains('fail') ||
+            result.status.name.toLowerCase().contains('cancel');
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-              content: Text(
-                  'دانلود: ${result.status.name} — ${result.path ?? ''}')),
+            content: Text(
+              failed
+                  ? 'دانلود انجام نشد.'
+                  : 'دانلود ذخیره شد: ${result.path ?? ''}',
+            ),
+          ),
         );
       },
     ));
@@ -502,7 +705,9 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     // when the engine reports it supports a custom selector.
     try {
       final caps = await controller.getBrowserCapabilities();
-      if (caps.fileSelector) {
+      // Finding 25: null-check before use — a null caps object
+      // means "no custom selector", never a crash.
+      if (caps?.fileSelector == true) {
         await controller.setFileSelector(_onFileSelector);
       }
     } catch (_) {
@@ -516,23 +721,49 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   /// in-app browser. Returns the picked file paths; an empty list
   /// cancels. A "save" request (the page wants a save dialog, not
   /// a file pick) is declined.
+  ///
+  /// Finding 41: no silent failure — when the picker throws, the
+  /// user gets a SnackBar with a Retry action, and the retry
+  /// re-runs the picker inside the same callback (the page's
+  /// input is still waiting for this Future).
   Future<List<String>> _onFileSelector(
       WebViewFileSelectorParams params) async {
     if (params.mode == WebViewFileSelectorMode.save) return <String>[];
-    try {
-      final result = await FilePicker.platform.pickFiles(
-        allowMultiple:
-            params.mode == WebViewFileSelectorMode.openMultiple,
-        type: _fileTypeFor(params.acceptTypes),
-      );
-      if (result == null) return <String>[];
-      return result.files
-          .where((f) => f.path != null)
-          .map((f) => f.path!)
-          .toList();
-    } catch (_) {
-      return <String>[];
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final result = await FilePicker.platform.pickFiles(
+          allowMultiple:
+              params.mode == WebViewFileSelectorMode.openMultiple,
+          type: _fileTypeFor(params.acceptTypes),
+        );
+        if (result == null) return <String>[];
+        return result.files
+            .where((f) => f.path != null)
+            .map((f) => f.path!)
+            .toList();
+      } catch (_) {
+        if (!mounted) return <String>[];
+        final retry = await _showFilePickerError();
+        if (!retry) return <String>[];
+      }
     }
+    return <String>[];
+  }
+
+  /// Finding 41: show the file-picker failure and wait for the
+  /// user's choice. True when the user tapped "تلاش دوباره".
+  Future<bool> _showFilePickerError() async {
+    final controller = ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('انتخاب فایل انجام نشد'),
+        action: SnackBarAction(
+          label: 'تلاش دوباره',
+          onPressed: () {},
+        ),
+      ),
+    );
+    final reason = await controller.closed;
+    return reason == SnackBarClosedReason.action;
   }
 
   /// The page's accepted MIME types are only a hint for the picker;
@@ -614,59 +845,27 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   /// Uses the native value setter + an 'input' event so
   /// React-based sites pick the text up. The user still taps the
   /// site's own Send button — the app never submits for them.
-  /// Retried on every page finish and every 5s for ~30s for
-  /// slow-rendering chat UIs (L12: the old 2s/5s window lost the
-  /// message on login redirect chains). The JS reports whether
-  /// an element was actually found — the "placed" SnackBar fires
-  /// ONLY on found=true. On final failure the message stays on
-  /// the clipboard and the user is told to paste it.
+  /// Retried on every page finish and every 5s for ~3 min for
+  /// slow-rendering chat UIs and login redirect chains (finding
+  /// 38: was ~30s). The JS reports whether an element was
+  /// actually found — the "placed" SnackBar fires ONLY on
+  /// found=true. On final failure the message stays on the
+  /// clipboard and the user is told to paste it.
+  /// Finding 38: a new page (or a return from the login flow)
+  /// restarts the pre-fill retry budget.
+  void _resetPrefillBudget() {
+    _prefillAttempts = 0;
+    _prefillRetryScheduled = false;
+    _prefillTimer?.cancel();
+    _prefillTimer = null;
+  }
+
   Future<void> _tryPrefill() async {
-    final controller = _controller;
     final message = _pendingPrefill;
-    if (controller == null || message == null || message.isEmpty) return;
+    if (_controller == null || message == null || message.isEmpty) return;
     _prefillAttempts++;
-    final encoded = jsonEncode(message);
-    final js = '''
-      (function(){
-        try {
-          var msg = $encoded;
-          var el = null;
-          var tas = document.querySelectorAll('textarea');
-          for (var i = 0; i < tas.length; i++) {
-            var t = tas[i];
-            var r = t.getBoundingClientRect();
-            if (r.width > 0 && r.height > 0 && !t.disabled && !t.readOnly && t.value.trim() === '') { el = t; break; }
-          }
-          if (!el) {
-            var ces = document.querySelectorAll('[contenteditable="true"]');
-            for (var j = 0; j < ces.length; j++) {
-              var c = ces[j];
-              var cr = c.getBoundingClientRect();
-              if (cr.width > 0 && cr.height > 0 && c.textContent.trim() === '') { el = c; break; }
-            }
-          }
-          if (!el) return 'missed';
-          el.focus();
-          if (el.tagName === 'TEXTAREA') {
-            var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-            if (setter) { setter.call(el, msg); } else { el.value = msg; }
-            el.dispatchEvent(new Event('input', {bubbles: true}));
-          } else {
-            el.textContent = msg;
-            el.dispatchEvent(new Event('input', {bubbles: true}));
-          }
-          return 'found';
-        } catch (e) { return 'missed'; }
-      })()
-    ''';
-    var placed = false;
-    try {
-      final result = await controller.runJavaScriptReturningResult(js);
-      placed = result?.toString().contains('found') ?? false;
-    } catch (_) {
-      // Page not ready yet: the retries below try again.
-    }
-    if (placed) {
+    final outcome = await _runPrefillJs(message);
+    if (outcome != 'missed') {
       _prefillTimer?.cancel();
       _prefillTimer = null;
       _pendingPrefill = null;
@@ -681,8 +880,11 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       }
       return;
     }
-    if (_prefillAttempts >= 6) {
-      // ~30s of retries: stop, keep the message on the clipboard
+    // Finding 38: 36 attempts at 5s (~3 min) instead of 6 (~30s):
+    // login redirect chains can take longer than 30s to land on
+    // the chat box, and the budget restarts on every page finish.
+    if (_prefillAttempts >= 36) {
+      // ~3 min of retries: stop, keep the message on the clipboard
       // and say so honestly instead of claiming success (L12).
       _prefillTimer?.cancel();
       _prefillTimer = null;
@@ -708,6 +910,233 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
         if (!mounted) return;
         _tryPrefill();
       });
+    }
+  }
+
+  /// One pre-fill attempt: runs the composer JS once and reports
+  /// 'found' (message placed just now), 'already' (the message
+  /// already sits in the composer — placed by an earlier attempt
+  /// or kept by the SPA across a reload; §2 needs this so the
+  /// auto-send flow does not wait 30s for a pre-fill that already
+  /// happened), or 'missed'. Never throws.
+  Future<String> _runPrefillJs(String message) async {
+    final controller = _controller;
+    if (controller == null) return 'missed';
+    final encoded = jsonEncode(message);
+    final js = '''
+      (function(){
+        try {
+          var msg = $encoded;
+          // Finding 37: never fill an element inside a login form
+          // (a form holding a password/email input).
+          function inLoginForm(el) {
+            var f = el;
+            while (f) {
+              if (f.tagName === 'FORM') {
+                if (f.querySelector('input[type=password]') ||
+                    f.querySelector('input[type=email]')) return true;
+                return false;
+              }
+              f = f.parentElement;
+            }
+            return false;
+          }
+          function usable(el) {
+            if (!el || inLoginForm(el)) return false;
+            var r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return false;
+            if (el.disabled || el.readOnly) return false;
+            return true;
+          }
+          // §2: the message may already sit in the composer.
+          var all = document.querySelectorAll('textarea, [contenteditable="true"], div[role="textbox"], [role="textbox"]');
+          for (var m = 0; m < all.length; m++) {
+            var a = all[m];
+            if (inLoginForm(a)) continue;
+            var v = a.tagName === 'TEXTAREA' ? a.value : a.textContent;
+            if ((v || '').indexOf(msg) !== -1) return 'already';
+          }
+          var el = null;
+          var tas = document.querySelectorAll('textarea');
+          for (var i = 0; i < tas.length; i++) {
+            var t = tas[i];
+            if (usable(t) && t.value.trim() === '') { el = t; break; }
+          }
+          if (!el) {
+            var ces = document.querySelectorAll('[contenteditable="true"]');
+            for (var j = 0; j < ces.length; j++) {
+              var c = ces[j];
+              if (usable(c) && c.textContent.trim() === '') { el = c; break; }
+            }
+          }
+          if (!el) {
+            // Finding 37: role=textbox composers (some chat UIs
+            // use a plain div with role="textbox").
+            var rbs = document.querySelectorAll('div[role="textbox"], [role="textbox"]');
+            for (var k = 0; k < rbs.length; k++) {
+              var rb = rbs[k];
+              if (usable(rb) && rb.textContent.trim() === '') { el = rb; break; }
+            }
+          }
+          if (!el) return 'missed';
+          el.focus();
+          if (el.tagName === 'TEXTAREA') {
+            var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+            if (setter) { setter.call(el, msg); } else { el.value = msg; }
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+          } else {
+            el.textContent = msg;
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+          }
+          return 'found';
+        } catch (e) { return 'missed'; }
+      })()
+    ''';
+    try {
+      final result = await controller.runJavaScriptReturningResult(js);
+      final s = result?.toString() ?? '';
+      if (s.contains('already')) return 'already';
+      if (s.contains('found')) return 'found';
+      return 'missed';
+    } catch (_) {
+      return 'missed';
+    }
+  }
+
+  /// §1: one-time capture of the chat, right now. Silent on every
+  /// failure path — a failed read simply saves nothing.
+  Future<bool> _captureOnceNow() async {
+    final controller = _controller;
+    if (controller == null || _vpnBlocked) return false;
+    try {
+      return await WorkspaceCaptureService.captureOnce(
+        controller,
+        agentId: widget.account.id,
+      ).timeout(const Duration(seconds: 10));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// §1: the enter-capture — one read per page, a couple of
+  /// seconds after it finished loading so the reply has rendered.
+  /// Runs only when the user is looking at this workspace (called
+  /// from onPageFinished); never polled, never in the background.
+  Future<void> _captureAfterLoad() async {
+    final controller = _controller;
+    if (controller == null || _vpnBlocked) return;
+    await Future.delayed(const Duration(seconds: 2));
+    if (!mounted || _controller != controller) return;
+    String currentUrl = '';
+    try {
+      currentUrl = await controller.currentUrl() ?? '';
+    } catch (_) {}
+    if (currentUrl.isEmpty) currentUrl = _url;
+    if (_captureDoneForUrl == currentUrl) return;
+    _captureDoneForUrl = currentUrl;
+    await _captureOnceNow();
+  }
+
+  /// §2: the conference auto-send flow. Sequential, visible, and
+  /// bounded: wait for the composer and pre-fill the message
+  /// (up to ~30s), wait a short human-like delay (1–2s), click
+  /// the site's own Send button, then capture the user's message
+  /// (§1) and leave with a per-member result. Any failure marks
+  /// the member as failed — never retried forever, never a crash.
+  /// Runs ONLY when the conference opened this workspace with
+  /// autoSend: true (the user tapped send in the conference room).
+  Future<void> _autoSendFlow() async {
+    if (_autoSendRunning) return;
+    _autoSendRunning = true;
+    // No message to send (e.g. opened without one): fail honestly
+    // instead of clicking Send on an empty composer.
+    final given = _pendingPrefill;
+    if (given == null || given.isEmpty) {
+      _autoSendResult = 'auto-failed';
+      if (mounted) _goHome();
+      return;
+    }
+    var sent = false;
+    try {
+      var placed = false;
+      for (var i = 0; i < 15 && mounted; i++) {
+        final message = _pendingPrefill;
+        if (message == null || message.isEmpty) break;
+        final outcome = await _runPrefillJs(message);
+        if (outcome != 'missed') {
+          placed = true;
+          _pendingPrefill = null;
+          break;
+        }
+        await Future.delayed(const Duration(seconds: 2));
+      }
+      if (placed && mounted) {
+        // Human-like pause (1–2s) before the click.
+        await Future.delayed(const Duration(milliseconds: 1500));
+        if (!mounted) return;
+        sent = await _clickSendOnce();
+        if (sent) {
+          // The user's own message is now on the site — save it
+          // to the thread (§1, "حتی پیام من").
+          await _captureOnceNow();
+        }
+      }
+    } catch (_) {
+      sent = false;
+    }
+    _autoSendResult = sent ? 'auto-sent' : 'auto-failed';
+    if (mounted) _goHome();
+  }
+
+  /// §2: click the site's Send button, defensively. Tries the
+  /// known send-button selectors first (ChatGPT's
+  /// `button[data-testid='send-button']` and Claude's
+  /// `button[aria-label='Send message']` are verified from the
+  /// public selector registry; Muse/Grok have no verified send
+  /// selector, so they fall through to the generic aria/type
+  /// matches), then falls back to dispatching Enter on the
+  /// composer. Returns false when nothing worked — the member is
+  /// then marked failed, never retried forever. Never touches
+  /// CAPTCHA/MFA: if the site shows a challenge, no button is
+  /// found and the member fails honestly.
+  Future<bool> _clickSendOnce() async {
+    final controller = _controller;
+    if (controller == null) return false;
+    const js = r'''
+(() => {
+  try {
+    var sels = [
+      'button[data-testid="send-button"]',
+      'button[aria-label="Send message"]',
+      'button[aria-label*="Send"]',
+      'button[data-testid*="send"]',
+      'button[type="submit"]'
+    ];
+    for (var i = 0; i < sels.length; i++) {
+      var b = document.querySelector(sels[i]);
+      if (b && !b.disabled && b.offsetParent !== null) { b.click(); return 'clicked:' + sels[i]; }
+    }
+    var comp = document.querySelector('textarea') ||
+      document.querySelector('[contenteditable="true"]') ||
+      document.querySelector('div[role="textbox"]');
+    if (comp) {
+      comp.focus();
+      comp.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', bubbles: true, cancelable: true}));
+      comp.dispatchEvent(new KeyboardEvent('keyup', {key: 'Enter', code: 'Enter', bubbles: true}));
+      return 'enter';
+    }
+    return 'not-found';
+  } catch (e) { return 'error'; }
+})()
+''';
+    try {
+      final result = await controller
+          .runJavaScriptReturningResult(js)
+          .timeout(const Duration(seconds: 10));
+      final s = result?.toString() ?? '';
+      return s.contains('clicked') || s.contains('enter');
+    } catch (_) {
+      return false;
     }
   }
 
@@ -874,8 +1303,24 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
 
   /// Back means: straight to the dashboard (میز مدیریت) — it must
   /// never rewind the whole app or the page history step by step.
-  void _goHome() {
-    if (mounted) Navigator.popUntil(context, (route) => route.isFirst);
+  /// SHARED C: pop ONCE with a result ('home'), so the caller
+  /// underneath (AgentChat / ConferenceDetail) survives and its
+  /// post-return code (login dialog / refresh) actually runs. The
+  /// old popUntil(isFirst) destroyed the caller too.
+  ///
+  /// §1: before leaving, one last read of the chat — the reply
+  /// the user just read is saved to the thread so it appears in
+  /// the agent chat / conference. §2: when the auto-send flow
+  /// finished, the pop result carries 'auto-sent' / 'auto-failed'
+  /// so the conference can show the per-member status.
+  Future<void> _goHome() async {
+    if (_controller != null && !_vpnBlocked) {
+      // Bounded (3s): leaving must never hang on a slow page.
+      try {
+        await _captureOnceNow().timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+    if (mounted) Navigator.pop(context, _autoSendResult ?? 'home');
   }
 
   Future<void> _goBackInPage() async {
@@ -893,15 +1338,21 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   }
 
   void _retry() {
-    _cacheMissRetries = 0;
+    // Finding 24: reset the blocked state first, then re-init
+    // when there is no controller at all (a null controller must
+    // never silently end the retry — _freshLoad returns early on
+    // it). Show the loading state while re-initialising.
+    _blocked = false;
     _retryUrl = '';
+    _cacheMissRetries = 0;
+    if (mounted) setState(() => _loading = true);
     // A failed first capability probe is cached: forget it so
     // Retry re-probes (extra (d)) — installing WebView2 after a
     // failed probe must not need an app restart.
     ProfileBrowserService.clearCapabilityCache();
     // A VPN-blocked account never got a controller: re-run the whole
     // init (which re-checks the VPN) instead of loading a URL.
-    if (_vpnBlocked) {
+    if (_vpnBlocked || _controller == null) {
       _init();
       return;
     }
@@ -1085,6 +1536,17 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
               ],
             ),
             actions: [
+              // Finding 38: manual fallback — fill the pending
+              // message into the site's chat box on tap.
+              if (_pendingPrefill != null)
+                IconButton(
+                  icon: const Icon(Icons.input),
+                  tooltip: 'پر کردن پیام آماده',
+                  onPressed: () {
+                    _resetPrefillBudget();
+                    _tryPrefill();
+                  },
+                ),
               IconButton(
                 icon: const Icon(Icons.arrow_back),
                 tooltip: 'برگشت در صفحه',
@@ -1155,6 +1617,35 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
                   onSubmitted: _loadUrl,
                 ),
               ),
+              // Finding 40: non-blocking "checking VPN…" banner —
+              // the page stays usable while the re-check retries.
+              if (_vpnChecking && !_blocked)
+                Container(
+                  width: double.infinity,
+                  color: const Color(0xFF4A3600),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 6),
+                  child: Row(
+                    children: [
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'در حال بررسی VPN…',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _recheckVpnOnce,
+                        child: const Text('تلاش دوباره'),
+                      ),
+                    ],
+                  ),
+                ),
               if (_loading && !_blocked)
                 LinearProgressIndicator(
                   value: _progress > 0 ? _progress / 100 : null,

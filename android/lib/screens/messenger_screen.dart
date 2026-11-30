@@ -102,6 +102,12 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// setState below is ignored when a newer _load has started.
   int _loadGeneration = 0;
 
+  /// SHARED B — brief generation guard: every _refreshBrief takes
+  /// the next generation and ignores its result when a newer
+  /// refresh (or a mark/create flow) has started, so a stale brief
+  /// can never overwrite the fresh one.
+  int _briefGeneration = 0;
+
   String _query = '';
   String? _selectedAgentId;
   String? _selectedConferenceId;
@@ -284,6 +290,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       reminders = rems;
       settings = s;
       lastMessages = lasts;
+      _recomputeStats(acc, conf);
       if (_selectedAgentId != null &&
           !acc.any((a) => a.id == _selectedAgentId)) {
         _selectedAgentId = null;
@@ -293,7 +300,27 @@ class _MessengerScreenState extends State<MessengerScreen> {
         _selectedConferenceId = null;
       }
     });
-    if (generation == _loadGeneration) _refreshBrief();
+    if (generation == _loadGeneration) await _refreshBrief();
+  }
+
+  /// Stats snapshot (finding 28): computed ONLY from the freshly
+  /// loaded lists, at the end of [_load]. The UI reads these
+  /// fields, never the in-memory lists mid-load.
+  int _activeAgentsCount = 0;
+  int _runningWorkflowsCount = 0;
+  int _doneConferencesCount = 0;
+  int _successRateValue = 0;
+
+  void _recomputeStats(
+      List<AgentAccount> acc, List<ConferenceRoom> conf) {
+    _activeAgentsCount =
+        acc.where((a) => a.status == 'connected').length;
+    _runningWorkflowsCount =
+        conf.where((r) => r.stage == 'running').length;
+    _doneConferencesCount = conf.where((r) => r.stage == 'done').length;
+    _successRateValue = conf.isEmpty
+        ? 0
+        : (_doneConferencesCount * 100 / conf.length).round();
   }
 
   /// Promo announcement from the bot (announcements.json in the
@@ -341,18 +368,31 @@ class _MessengerScreenState extends State<MessengerScreen> {
 
   /// "خلاصه روزت" from [BriefService]. On any failure the local
   /// builder below is used instead, so the brief never breaks
-  /// the home view.
+  /// the home view. SHARED B: a stale result (an older generation
+  /// finishing after a newer refresh started) is ignored.
   Future<void> _refreshBrief() async {
+    final gen = ++_briefGeneration;
     try {
       final items = await BriefService.load();
-      if (mounted) {
-        setState(() => briefItems = items.take(6).toList());
-      }
+      if (!mounted || gen != _briefGeneration) return;
+      setState(() => briefItems = _orderBriefItems(items));
     } catch (_) {
-      if (mounted) {
-        setState(() => briefItems = _buildBriefLocal());
-      }
+      if (!mounted || gen != _briefGeneration) return;
+      setState(() => briefItems = _buildBriefLocal());
     }
+  }
+
+  /// Finding 29: login items first, then the cap of 6 — but ALL
+  /// login items are always included even if that exceeds the cap
+  /// (the cap applies only to the non-login remainder).
+  List<BriefItem> _orderBriefItems(List<BriefItem> items) {
+    final logins = items.where((i) => i.kind == 'login').toList();
+    final rest = items.where((i) => i.kind != 'login').toList();
+    final room = 6 - logins.length;
+    return [
+      ...logins,
+      ...rest.take(room > 0 ? room : 0),
+    ];
   }
 
   /// Local fallback for the brief, built from the same real
@@ -402,7 +442,9 @@ class _MessengerScreenState extends State<MessengerScreen> {
         refId: a.id,
       ));
     }
-    return items.take(6).toList();
+    // Finding 29: login items first, cap 6, but ALL login items
+    // always included even past the cap.
+    return _orderBriefItems(items);
   }
 
   void _onBriefTap(BriefItem item) {
@@ -432,41 +474,67 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// whether the site login really happened) is offered here, on
   /// the home dashboard where he is actually looking.
   Future<void> _markAccountLoggedIn(BriefItem item) async {
-    final a = _accountById(item.refId);
-    if (a == null) return;
-    // updateAccount returns false when the id is not in the
-    // stored list; fall back to an upsert so the mark is never
-    // silently lost (the user reported "وارد شدم اما ثبت نمیشه").
-    final ok =
-        await api.updateAccount(a.copyWith(status: 'connected'));
-    if (!ok) {
-      await api.upsertAccount(a.copyWith(status: 'connected'));
+    var a = _accountById(item.refId);
+    if (a == null) {
+      // Finding 4: never silently return on a stale in-memory
+      // list — reload once and re-lookup before giving up.
+      await _load();
+      if (!mounted) return;
+      a = _accountById(item.refId);
+      if (a == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text(
+                  'حساب پیدا نشد — لیست تازه‌سازی شد، دوباره تلاش کنید')),
+        );
+        return;
+      }
     }
+    // SHARED A: save-or-upsert, verified; on failure show an
+    // error and do NOT reload (the reload would revert the mark).
+    final ok = await api.saveAccount(a.copyWith(status: 'connected'));
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ثبت نشد — دوباره تلاش کنید')),
+        );
+      }
+      return;
+    }
+    // Finding 1: bump the brief generation before the final
+    // refresh so no stale brief can overwrite the fresh one.
+    _briefGeneration++;
     await _load();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'حساب «${a.displayName}» به‌عنوان «واردشده (به گفته شما)» علامت خورد — ایجنت فعال شد.',
+    // Only claim success when the stored account really is
+    // connected now (finding 1).
+    final fresh = _accountById(a.id);
+    if (fresh != null && fresh.status == 'connected') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'حساب «${a.displayName}» به‌عنوان «واردشده (به گفته شما)» علامت خورد — ایجنت فعال شد.',
+          ),
         ),
-      ),
-    );
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ثبت نشد — دوباره تلاش کنید')),
+      );
+    }
   }
 
   // --- Real stats (computed from local data, never hardcoded) ---
-  // Active Agents = accounts with status 'connected'.
-  int get _activeAgents =>
-      accounts.where((a) => a.status == 'connected').length;
-  // Running Workflows = conferences with stage 'running'.
-  int get _runningWorkflows =>
-      conferences.where((r) => r.stage == 'running').length;
-  // Tasks Completed = conferences with stage 'done'.
-  int get _doneConferences =>
-      conferences.where((r) => r.stage == 'done').length;
-  // Success Rate = done / total conferences (0 when there are none).
-  int get _successRate => conferences.isEmpty
-      ? 0
-      : (_doneConferences * 100 / conferences.length).round();
+  // Snapshot fields, filled by _recomputeStats at the end of _load
+  // from the freshly loaded lists (finding 28). Active Agents =
+  // accounts with status 'connected'. Running Workflows =
+  // conferences with stage 'running'. Tasks Completed =
+  // conferences with stage 'done'. Success Rate = done / total
+  // conferences (0 when there are none).
+  int get _activeAgents => _activeAgentsCount;
+  int get _runningWorkflows => _runningWorkflowsCount;
+  int get _doneConferences => _doneConferencesCount;
+  int get _successRate => _successRateValue;
 
   String _stageLabel(ConferenceRoom r) {
     switch (r.stage) {
@@ -530,7 +598,18 @@ class _MessengerScreenState extends State<MessengerScreen> {
   Future<void> _selectAgent(AgentAccount a) async {
     if (a.unread) {
       final updated = a.copyWith(unread: false);
-      await api.updateAccount(updated);
+      // SHARED A: check the save; on failure say so and do NOT
+      // proceed as if the unread flag was cleared.
+      final ok = await api.saveAccount(updated);
+      if (!ok) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+                content: Text('ذخیره نشد — دوباره تلاش کنید')),
+          );
+        }
+        return;
+      }
       final i = accounts.indexWhere((x) => x.id == a.id);
       if (i >= 0 && mounted) {
         setState(() => accounts[i] = updated);
@@ -686,8 +765,17 @@ class _MessengerScreenState extends State<MessengerScreen> {
       if (settings.defaultModel != null) {
         final updated =
             created.copyWith(model: settings.defaultModel);
-        await api.updateAccount(updated);
-        created = updated;
+        // SHARED A: the model save must be verified.
+        if (!await api.saveAccount(updated)) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                  content: Text('ذخیره مدل پیش‌فرض انجام نشد.')),
+            );
+          }
+        } else {
+          created = updated;
+        }
       }
       await _activity.record('ایجنت ساخته شد', name);
       await _load();
@@ -725,9 +813,15 @@ class _MessengerScreenState extends State<MessengerScreen> {
     final before = conferences.map((r) => r.id).toSet();
     final created = await showCreateConferenceDialog(context);
     if (!created) return;
+    // SHARED B: a stale brief must not overwrite the fresh load.
+    _briefGeneration++;
     await _load();
+    if (!mounted) return;
+    // Finding 13/14: re-read the room list directly from storage
+    // (not the in-memory list) to find the new id.
+    final freshRooms = await api.listConferences();
     final fresh =
-        conferences.where((r) => !before.contains(r.id)).toList();
+        freshRooms.where((r) => !before.contains(r.id)).toList();
     if (fresh.isNotEmpty && mounted) {
       _selectConference(fresh.last);
     }
@@ -1770,6 +1864,18 @@ class _MessengerScreenState extends State<MessengerScreen> {
             style: const TextStyle(color: PurpleStyle.labelText),
           ),
         ),
+        // Finding 43: an empty-state create button, so the groups
+        // section is never a dead end.
+        if (conferences.isEmpty)
+          Padding(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('+ ساخت کنفرانس'),
+              onPressed: _createConference,
+            ),
+          ),
       ];
     }
     return [for (final r in visible) _conferenceRow(r)];
@@ -2056,11 +2162,19 @@ class _MessengerScreenState extends State<MessengerScreen> {
       return AgentChatScreen(
         account: agent,
         onAccountChanged: _load,
+        // §5: embedded in the pane, the chat's back button must
+        // go Home (clear the selection) — pop has nothing to pop.
+        onBack: _goHome,
       );
     }
     final room = _selectedConference;
     if (room != null) {
-      return ConferenceDetailScreen(room: room, accounts: accounts);
+      return ConferenceDetailScreen(
+        room: room,
+        accounts: accounts,
+        // §5: same as above — the room's back button goes Home.
+        onBack: _goHome,
+      );
     }
     return _homeView();
   }

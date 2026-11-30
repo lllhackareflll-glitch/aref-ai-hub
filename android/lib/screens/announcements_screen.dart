@@ -30,7 +30,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     _fetch();
   }
 
-  Future<void> _fetch() async {
+  Future<void> _fetch({bool force = false}) async {
     if (mounted) {
       setState(() {
         _loading = true;
@@ -39,7 +39,11 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     }
     Announcement? announcement;
     try {
-      announcement = await RemoteConfigService.fetchAnnouncement();
+      // Finding 53: the manual refresh forces a live fetch
+      // (RemoteConfigService.refresh), bypassing the 1h cache.
+      announcement = force
+          ? await RemoteConfigService.refresh(force: true)
+          : await RemoteConfigService.fetchAnnouncement();
     } catch (_) {
       announcement = null;
     }
@@ -88,6 +92,15 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     return '${t.year}/$m/$d';
   }
 
+  /// Finding 53: "آخرین به‌روزرسانی" timestamp (local time).
+  String _formatUpdated(DateTime t) {
+    final m = t.month.toString().padLeft(2, '0');
+    final d = t.day.toString().padLeft(2, '0');
+    final hh = t.hour.toString().padLeft(2, '0');
+    final mm = t.minute.toString().padLeft(2, '0');
+    return '${t.year}/$m/$d $hh:$mm';
+  }
+
   @override
   Widget build(BuildContext context) {
     final a = _announcement;
@@ -109,7 +122,8 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'بررسی دوباره',
-              onPressed: _loading ? null : _fetch,
+              onPressed:
+                  _loading ? null : () => _fetch(force: true),
             ),
           ],
         ),
@@ -122,6 +136,19 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   children: [
+                    // Finding 53: when the announcement was last
+                    // refreshed (live or cached).
+                    if (RemoteConfigService.lastAnnouncementUpdated !=
+                        null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'آخرین به‌روزرسانی: ${_formatUpdated(RemoteConfigService.lastAnnouncementUpdated!)}',
+                          style: const TextStyle(
+                              color: PurpleStyle.labelText, fontSize: 12),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
                     if (showCard) ...[
                       Container(
                         padding: const EdgeInsets.all(20),

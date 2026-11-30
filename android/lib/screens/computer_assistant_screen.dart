@@ -261,53 +261,101 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
     );
   }
 
-  Widget _actionCard(ComputerAction action) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: PurpleStyle.glass(radius: 16),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    action.title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    action.description,
-                    style: const TextStyle(
-                        color: Colors.white70, fontSize: 12),
-                  ),
-                  if (action.destructive)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 4),
-                      child: Text(
-                        'نیاز به تایید',
-                        style: TextStyle(
-                          color: PurpleStyle.warnAmber,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            ElevatedButton(
-              onPressed: (_running || !_supported) ? null : () => _run(action),
-              child: const Text('اجرا'),
+  /// Finding 44: on Android the Windows-only rows are greyed out
+  /// with the subtitle "فقط ویندوز", and tapping one explains
+  /// (in a dialog) that it works only on the Windows build — no
+  /// action is attempted, and no tappable row silently does
+  /// nothing.
+  Future<void> _showWindowsOnlyDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('فقط ویندوز'),
+          content: const Text(
+            'این کار فقط در نسخه ویندوز TurkBot انجام می‌شود — روی گوشی (اندروید) در دسترس نیست. برای استفاده از آن، TurkBot را روی کامپیوتر ویندوزی باز کنید.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('باشه'),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _actionCard(ComputerAction action) {
+    final windowsOnly = !_supported;
+    return Opacity(
+      opacity: windowsOnly ? 0.55 : 1.0,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: PurpleStyle.glass(radius: 16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: windowsOnly ? _showWindowsOnlyDialog : null,
+          child: Padding(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        action.title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        action.description,
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 12),
+                      ),
+                      if (windowsOnly)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 4),
+                          child: Text(
+                            'فقط ویندوز',
+                            style: TextStyle(
+                              color: PurpleStyle.warnAmber,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      if (action.destructive)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 4),
+                          child: Text(
+                            'نیاز به تایید',
+                            style: TextStyle(
+                              color: PurpleStyle.warnAmber,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: (_running || !_supported)
+                      ? null
+                      : () => _run(action),
+                  child: const Text('اجرا'),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
