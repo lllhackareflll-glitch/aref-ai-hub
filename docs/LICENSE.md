@@ -241,17 +241,40 @@ anywhere in the app.
 ## How to issue a key to a user
 
 1. The user pays / requests a license in the bot (VPN5G_IRBOT).
-2. The bot takes the device id from the `/start` payload
-   (`t.me/VPN5G_IRBOT?start=<deviceId>`, or the id the user copied
-   from the License screen) and calls
+2. **Specify the device at purchase time (phone or computer).**
+   The bot MUST state which device the key is for BEFORE issuing
+   it, and get the user's confirmation — so the user never enters
+   a key on the wrong device and gets «کد اشتباه است»:
+   - If the user arrived via the deep link
+     (`t.me/VPN5G_IRBOT?start=<deviceId>`), the bot takes the
+     device id from the `/start` payload, tells the user «this key
+     is for device X» and names the kind — an id like
+     `TP1A.220624.014` is an **Android phone** (Build.ID), a
+     Windows GUID is a **computer** — and asks for confirmation
+     before generating the key. The app shows the same
+     confirmation (device kind + id) before opening the bot.
+   - If the user arrived without a `start` payload, the bot asks
+     BEFORE payment: «phone or computer?» (two buttons) and then
+     «copy the device id from the License screen of THAT device
+     (copy button next to «شناسه دستگاه») and send it». No key
+     without a device id.
+   - When delivering the key, the bot states explicitly: «this key
+     works ONLY on your **phone** (id ...) — it will NOT work on
+     your computer; for the computer get a separate license from
+     the computer» (or vice versa). The phone and the computer
+     each need their own key.
+   - Record the device KIND (phone/computer) next to the device id
+     for every issued key, so the admin panel shows which device
+     each key was issued for.
+3. The bot takes the device id and calls
    `make_key(plan, device_id)`. A key is issued for THAT device
    only.
-3. The bot sends the key to that user **privately** (one user, one
+4. The bot sends the key to that user **privately** (one user, one
    key; never post keys in a group or a public channel). The key
    will not work on any other device.
-4. The user opens TurkBot, taps «دریافت لایسنس از ربات تلگرام» if
+5. The user opens TurkBot, taps «دریافت لایسنس از ربات تلگرام» if
    needed, types (or pastes) the key, and taps «فعال‌سازی».
-5. The app validates offline (device-bound checksum) and, on
+6. The app validates offline (device-bound checksum) and, on
    success, stores the key and opens the dashboard. The key stays
    valid until its expiry date (lifetime keys never expire).
 
