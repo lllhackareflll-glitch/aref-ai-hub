@@ -424,6 +424,35 @@ class _MessengerScreenState extends State<MessengerScreen> {
     }
   }
 
+  /// Mark a "needs login" account as connected, right from the
+  /// daily-summary card. The user said the "وارد شدم ✓ (ثبت دستی)"
+  /// button does not exist for him — it lives in the agent chat
+  /// under the brief, but he never found it there. So the same
+  /// self-reported mark (D16: never verified, the app cannot tell
+  /// whether the site login really happened) is offered here, on
+  /// the home dashboard where he is actually looking.
+  Future<void> _markAccountLoggedIn(BriefItem item) async {
+    final a = _accountById(item.refId);
+    if (a == null) return;
+    // updateAccount returns false when the id is not in the
+    // stored list; fall back to an upsert so the mark is never
+    // silently lost (the user reported "وارد شدم اما ثبت نمیشه").
+    final ok =
+        await api.updateAccount(a.copyWith(status: 'connected'));
+    if (!ok) {
+      await api.upsertAccount(a.copyWith(status: 'connected'));
+    }
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'حساب «${a.displayName}» به‌عنوان «واردشده (به گفته شما)» علامت خورد — ایجنت فعال شد.',
+        ),
+      ),
+    );
+  }
+
   // --- Real stats (computed from local data, never hardcoded) ---
   // Active Agents = accounts with status 'connected'.
   int get _activeAgents =>
@@ -2234,8 +2263,27 @@ class _MessengerScreenState extends State<MessengerScreen> {
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_left,
-                  color: PurpleStyle.labelText, size: 18),
+              // Login items get the "I logged in ✓" button right
+              // here on the home dashboard (the user never found
+              // the same button inside the agent chat). Other
+              // items keep the chevron.
+              if (item.kind == 'login')
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: PurpleStyle.okGreen,
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 6),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () => _markAccountLoggedIn(item),
+                  child: const Text('وارد شدم ✓',
+                      style: TextStyle(fontSize: 12)),
+                )
+              else
+                const Icon(Icons.chevron_left,
+                    color: PurpleStyle.labelText, size: 18),
             ],
           ),
         ),

@@ -160,7 +160,15 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   /// UI must say this is the user's own mark, not a verified login.
   Future<void> _markLoggedIn() async {
     try {
-      await _api.updateAccount(_account.copyWith(status: 'connected'));
+      // updateAccount returns false when the id is not in the
+      // stored list; the refresh below would then revert the
+      // status to needs_login and the user sees "ثبت نمیشه".
+      // Fall back to an upsert so the mark is never silently lost.
+      final ok = await _api.updateAccount(
+          _account.copyWith(status: 'connected'));
+      if (!ok) {
+        await _api.upsertAccount(_account.copyWith(status: 'connected'));
+      }
       if (!mounted) return;
       setState(() => _account = _account.copyWith(status: 'connected'));
       widget.onAccountChanged?.call();
@@ -415,6 +423,9 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
 
   Future<void> _onMenu(String value) async {
     switch (value) {
+      case 'mark_logged_in':
+        await _markLoggedIn();
+        break;
       case 'pin':
         await _updateAccount(_account.copyWith(pinned: !_account.pinned));
         break;
@@ -849,6 +860,22 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
             icon: const Icon(Icons.more_vert),
             onSelected: _onMenu,
             itemBuilder: (context) => [
+              // The user looked for "I logged in" in this menu and
+              // reported "وارد شدم اما ثبت نمیشه" — so the mark is
+              // offered here too, first, while the account needs
+              // login. (Same action as the card under the brief
+              // and the button on the home dashboard card.)
+              if (_account.status == 'needs_login' ||
+                  _account.status == 'expired')
+                const PopupMenuItem(
+                  value: 'mark_logged_in',
+                  child: Text(
+                    'وارد شدم ✓',
+                    style: TextStyle(
+                        color: Colors.greenAccent,
+                        fontWeight: FontWeight.bold),
+                  ),
+                ),
               PopupMenuItem(
                 value: 'pin',
                 child: Text(
