@@ -266,6 +266,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           onEdit: _editAccount,
           onDelete: _deleteAccount,
           onOpen: _openAccount,
+          onAdd: () => _showAddAccountDialog(),
           onViewAllActivity: () => setState(() => _tabIndex = 3),
         );
       case 3:

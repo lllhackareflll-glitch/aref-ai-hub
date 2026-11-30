@@ -19,6 +19,7 @@ class AgentsScreen extends StatefulWidget {
     required this.onEdit,
     required this.onDelete,
     required this.onOpen,
+    this.onAdd,
     this.onViewAllActivity,
   });
 
@@ -29,6 +30,10 @@ class AgentsScreen extends StatefulWidget {
 
   /// Open the account in ProfileBrowserScreen.
   final void Function(AgentAccount account) onOpen;
+
+  /// Add a new account (the dashboard's add-account dialog).
+  /// Null hides the add actions.
+  final Future<void> Function()? onAdd;
 
   /// 'View all' in the Recent Activity section (switches to the
   /// Activity tab). Null hides the action.
@@ -367,6 +372,32 @@ class _AgentsScreenState extends State<AgentsScreen> {
     );
   }
 
+  /// Gold circular "+" button: opens the add-account dialog, then
+  /// reloads the list. Only shown when an add action is supplied.
+  Widget _addButton() {
+    return Container(
+      decoration: BoxDecoration(
+        color: PurpleStyle.warnAmber,
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: PurpleStyle.warnAmber.withOpacity(0.35),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: IconButton(
+        icon: const Icon(Icons.add, color: PurpleStyle.bgMid),
+        tooltip: 'افزودن ایجنت',
+        onPressed: () async {
+          await widget.onAdd?.call();
+          await _load();
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
@@ -389,6 +420,10 @@ class _AgentsScreenState extends State<AgentsScreen> {
               '${_accounts.length} ایجنت',
               style: const TextStyle(color: PurpleStyle.labelText),
             ),
+            if (widget.onAdd != null) ...[
+              const SizedBox(width: 10),
+              _addButton(),
+            ],
           ],
         ),
         const SizedBox(height: 16),
@@ -443,7 +478,48 @@ class _AgentsScreenState extends State<AgentsScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        if (visible.isEmpty)
+        if (visible.isEmpty && _accounts.isEmpty)
+          Container(
+            padding:
+                const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+            decoration: PurpleStyle.glass(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'هنوز ایجنتی اضافه نشده است.',
+                  style: TextStyle(color: PurpleStyle.labelText),
+                  textAlign: TextAlign.center,
+                ),
+                if (widget.onAdd != null) ...[
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      await widget.onAdd?.call();
+                      await _load();
+                    },
+                    icon: const Icon(Icons.add, color: PurpleStyle.bgMid),
+                    label: const Text(
+                      'افزودن اولین ایجنت',
+                      style: TextStyle(
+                        color: PurpleStyle.bgMid,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: PurpleStyle.warnAmber,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 22, vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          )
+        else if (visible.isEmpty)
           Container(
             padding: const EdgeInsets.symmetric(vertical: 32),
             decoration: PurpleStyle.glass(),
