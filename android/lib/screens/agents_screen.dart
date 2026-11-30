@@ -53,7 +53,10 @@ class _AgentsScreenState extends State<AgentsScreen> {
     'muse': 'Muse Meta',
     'grok': 'Grok',
     'chatgpt': 'ChatGPT',
-    'generic': 'سایر',
+    'flow': 'Google Flow',
+    'gmail': 'Gmail',
+    'outlook': 'Outlook',
+    'generic': 'وب‌سایت دلخواه',
   };
 
   static const _filters = [

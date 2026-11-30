@@ -120,7 +120,10 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
       'muse': 'Muse Meta',
       'grok': 'Grok',
       'chatgpt': 'ChatGPT',
-      'generic': 'سایر (ایجنت دلخواه)',
+      'flow': 'Google Flow',
+      'gmail': 'Gmail',
+      'outlook': 'Outlook',
+      'generic': 'وب‌سایت دلخواه (آدرس دستی)',
     };
     // Inline add-account form: provider dropdown + name field + save.
     // It takes the dialog's setDialogState so it can refresh the

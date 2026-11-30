@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_all/webview_all.dart';
@@ -9,6 +10,7 @@ import '../services/extension_service.dart';
 import '../services/geo_spoof_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
+import '../services/vpn_guard_service.dart';
 
 /// A normal Chrome user-agent WITHOUT the WebView ("wv") marker.
 ///
@@ -24,6 +26,26 @@ String _browserUserAgent() {
   return 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 }
+
+/// Blocks WebRTC peer connections in every page the in-app browser
+/// loads, so a site cannot discover the device's real IP through
+/// ICE candidates (the classic WebRTC IP leak).
+///
+/// The app does NOT create a VPN: the IP itself comes from the
+/// device's network / VPN. This only stops the page from asking the
+/// browser for the real IP. Trade-off: voice/video calls inside the
+/// browser will not work while this is on — that is the price of
+/// not leaking the IP. It is injected on every page load, before
+/// the geo spoof and the user's extensions.
+const _webRtcBlockJs = '''
+(function(){
+  try {
+    window.RTCPeerConnection = undefined;
+    window.webkitRTCPeerConnection = undefined;
+    window.mozRTCPeerConnection = undefined;
+  } catch (e) {}
+})();
+''';
 
 /// The real in-app browser — one isolated profile per account.
 ///
@@ -80,6 +102,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   bool _initializing = true;
   bool _profileMode = false;
   bool _blocked = false;
+  /// True when the page was blocked by the VPN kill switch (never
+  /// got a controller). Retry must re-run [_init] (which re-checks
+  /// the VPN) instead of loading a URL.
+  bool _vpnBlocked = false;
   String _errorText = '';
   bool _loading = true;
   int _progress = 0;
@@ -120,6 +146,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     setState(() {
       _initializing = true;
       _blocked = false;
+      _vpnBlocked = false;
       _errorText = '';
       _loading = true;
       _controller = null;
@@ -129,15 +156,18 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     });
     // Load the user's geo spoof + extensions once, so every page load
     // injects them (WebView only — external browsers cannot be scripted).
+    // The WebRTC block is always first: it must run before any page
+    // script can open a peer connection and leak the real IP.
     try {
       final geo = await GeoSpoofStore().load();
       final extJs = await ExtensionStore().enabledScriptsJs();
       _injectJs = [
+        _webRtcBlockJs,
         if (geo.enabled) geo.toJs(),
         if (extJs.trim().isNotEmpty) extJs,
       ].join('\n');
     } catch (_) {
-      _injectJs = '';
+      _injectJs = _webRtcBlockJs;
     }
     // If the platform WebView itself is unusable (WebView2 missing
     // or broken on Windows), do NOT create a controller — creating
@@ -154,6 +184,34 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
         });
       }
       return;
+    }
+    // VPN kill switch: when this account is marked "only with VPN",
+    // the page must NEVER load without one — not even once — so the
+    // real IP / location can never leak. The check runs BEFORE any
+    // controller is created and before any URL loads. If the VPN is
+    // off, the blocked screen shows and Retry re-runs this whole
+    // init (which re-checks the VPN).
+    if (widget.account.requireVpn) {
+      bool vpnOk = false;
+      try {
+        vpnOk = await VpnGuardService()
+            .isVpnActive()
+            .timeout(const Duration(seconds: 15));
+      } catch (_) {
+        vpnOk = false;
+      }
+      if (!vpnOk) {
+        if (mounted) {
+          setState(() {
+            _initializing = false;
+            _blocked = true;
+            _vpnBlocked = true;
+            _loading = false;
+            _errorText = 'VPN_REQUIRED';
+          });
+        }
+        return;
+      }
     }
     WebViewController? controller;
     try {
@@ -337,6 +395,54 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
         );
       },
     ));
+    // File upload: <input type="file"> (e.g. attaching a file in
+    // Gmail) needs a file-selector callback; without one the tap
+    // does nothing on Android. On Windows the engine's native file
+    // dialog works by default, so the callback is only installed
+    // when the engine reports it supports a custom selector.
+    try {
+      final caps = await controller.getBrowserCapabilities();
+      if (caps.fileSelector) {
+        await controller.setFileSelector(_onFileSelector);
+      }
+    } catch (_) {
+      // No custom file selector on this engine: the platform
+      // default applies (Windows WebView2 shows its own file
+      // dialog; an older Android WebView may ignore the tap).
+    }
+  }
+
+  /// The system file picker behind <input type="file"> in the
+  /// in-app browser. Returns the picked file paths; an empty list
+  /// cancels. A "save" request (the page wants a save dialog, not
+  /// a file pick) is declined.
+  Future<List<String>> _onFileSelector(
+      WebViewFileSelectorParams params) async {
+    if (params.mode == WebViewFileSelectorMode.save) return <String>[];
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple:
+            params.mode == WebViewFileSelectorMode.openMultiple,
+        type: _fileTypeFor(params.acceptTypes),
+      );
+      if (result == null) return <String>[];
+      return result.files
+          .where((f) => f.path != null)
+          .map((f) => f.path!)
+          .toList();
+    } catch (_) {
+      return <String>[];
+    }
+  }
+
+  /// The page's accepted MIME types are only a hint for the picker;
+  /// the picked file itself is whatever the user chooses.
+  FileType _fileTypeFor(List<String> acceptTypes) {
+    final joined = acceptTypes.join(',').toLowerCase();
+    if (joined.contains('image/')) return FileType.image;
+    if (joined.contains('video/')) return FileType.video;
+    if (joined.contains('audio/')) return FileType.audio;
+    return FileType.any;
   }
 
   /// Web content (camera / microphone) may only use a device resource
@@ -459,6 +565,12 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   void _retry() {
     _cacheMissRetries = 0;
     _retryUrl = '';
+    // A VPN-blocked account never got a controller: re-run the whole
+    // init (which re-checks the VPN) instead of loading a URL.
+    if (_vpnBlocked) {
+      _init();
+      return;
+    }
     _freshLoad();
   }
 
@@ -688,6 +800,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
                         url: _url,
                         account: widget.account,
                         profileMode: _profileMode,
+                        vpnBlocked: _vpnBlocked,
                         onRetry: _retry,
                       ),
                   ],
@@ -706,17 +819,23 @@ class _BlockedView extends StatelessWidget {
   final String url;
   final AgentAccount account;
   final bool profileMode;
+  /// True when the VPN kill switch blocked the page: no external
+  /// open buttons are shown, because opening the page outside the
+  /// app would bypass the kill switch and leak the IP.
+  final bool vpnBlocked;
   final VoidCallback onRetry;
   const _BlockedView({
     required this.errorText,
     required this.url,
     required this.account,
     required this.profileMode,
+    this.vpnBlocked = false,
     required this.onRetry,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isVpnBlocked = vpnBlocked || errorText == 'VPN_REQUIRED';
     final isCacheMiss = errorText.contains('ERR_CACHE_MISS');
     // An HTTP error is the server answering (403/500) — its text
     // is Persian ('خطای HTTP ...'), never a network timeout.
@@ -741,7 +860,10 @@ class _BlockedView extends StatelessWidget {
     // the download) instead of claiming the service blocked it.
     final isWebView2Missing = errorText.contains('WebView2');
     final String headline;
-    if (isWebView2Missing) {
+    if (isVpnBlocked) {
+      headline =
+          'فیلترشکن وصل نیست — این حساب فقط با فیلترشکن باز می‌شود. فیلترشکن را روشن کنید و دوباره «تلاش دوباره» را بزنید. تا فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.';
+    } else if (isWebView2Missing) {
       headline =
           'مرورگر داخلی باز نشد — Microsoft Edge WebView2 Runtime روی کامپیوتر نصب نیست یا خراب است. آن را نصب کنید و «تلاش دوباره» را بزنید.';
     } else if (isCacheMiss) {
@@ -765,7 +887,7 @@ class _BlockedView extends StatelessWidget {
                 headline,
                 textAlign: TextAlign.center,
               ),
-              if (errorText.isNotEmpty) ...[
+              if (errorText.isNotEmpty && !isVpnBlocked) ...[
                 const SizedBox(height: 12),
                 Text(
                   errorText,
@@ -797,16 +919,21 @@ class _BlockedView extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 12),
-              ElevatedButton(
-                onPressed: () => openExternalForAccount(context, account),
-                child: const Text('باز کردن در مرورگر خارجی'),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton(
-                onPressed: () => launchUrl(Uri.parse(url),
-                    mode: LaunchMode.externalApplication),
-                child: const Text('باز کردن در مرورگر سیستم'),
-              ),
+              // No external open buttons when the VPN kill switch
+              // blocked the page: opening it outside the app would
+              // bypass the switch and leak the real IP.
+              if (!isVpnBlocked) ...[
+                ElevatedButton(
+                  onPressed: () => openExternalForAccount(context, account),
+                  child: const Text('باز کردن در مرورگر خارجی'),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  onPressed: () => launchUrl(Uri.parse(url),
+                      mode: LaunchMode.externalApplication),
+                  child: const Text('باز کردن در مرورگر سیستم'),
+                ),
+              ],
             ],
           ),
         ),

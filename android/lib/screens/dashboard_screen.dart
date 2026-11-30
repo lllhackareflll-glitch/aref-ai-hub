@@ -8,6 +8,7 @@ import '../models/conference.dart';
 import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/profile_browser_service.dart';
+import '../services/provider_urls.dart';
 import '../services/remote_config_service.dart';
 import '../services/settings_service.dart';
 import '../services/trial_service.dart';
@@ -338,6 +339,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 icon: Icons.person_add,
                 label: 'افزودن حساب',
                 onTap: _showAddAccountDialog,
+              ),
+              _quickAction(
+                icon: Icons.language,
+                label: 'افزودن وب‌سایت',
+                onTap: () =>
+                    _showAddAccountDialog(initialProvider: 'generic'),
               ),
               _quickAction(
                 icon: Icons.groups,
@@ -814,6 +821,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       'firefox': 'فایرفاکس (خارجی)',
     };
     String browser = account.browser;
+    bool requireVpn = account.requireVpn;
     final result = await showDialog<bool>(
       context: context,
       builder: (context) => Directionality(
@@ -834,12 +842,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   TextField(
                     controller: urlController,
                     decoration: const InputDecoration(
-                      labelText: 'آدرس ایجنت',
+                      labelText: 'آدرس وب‌سایت',
                       hintText: 'https://example.com',
                     ),
                     textDirection: TextDirection.ltr,
                   ),
                 ],
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  title: const Text('فقط با فیلترشکن باز شود'),
+                  subtitle: const Text(
+                      'اگر فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.'),
+                  value: requireVpn,
+                  onChanged: (v) => setDialogState(() => requireVpn = v),
+                ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   value: browsers.containsKey(browser) ? browser : 'auto',
@@ -894,7 +910,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-                content: Text('آدرس ایجنت باید با http:// یا https:// شروع شود.')),
+                content: Text('آدرس وب‌سایت باید با http:// یا https:// شروع شود.')),
           );
         }
         return;
@@ -909,6 +925,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       lastActivityAt: account.lastActivityAt,
       websiteUrl: websiteUrl,
       browser: browser,
+      requireVpn: requireVpn,
     );
     await api.updateAccount(updated);
     await _load();
@@ -958,21 +975,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  Future<void> _showAddAccountDialog() async {
-    const providers = {
-      'muse': 'Muse Meta',
-      'grok': 'Grok',
-      'chatgpt': 'ChatGPT',
-      'generic': 'سایر (ایجنت دلخواه)',
-    };
+  /// [initialProvider] pre-selects a service: the "Add website"
+  /// quick action opens this dialog on 'generic' (custom URL).
+  Future<void> _showAddAccountDialog({String initialProvider = 'muse'}) async {
     const browsers = {
       'auto': 'خودکار (تنظیمات)',
       'chrome': 'کروم (خارجی)',
       'kiwi': 'کیوی (خارجی، افزونه‌دار)',
       'firefox': 'فایرفاکس (خارجی)',
     };
-    String provider = 'muse';
+    String provider =
+        providerLabels.containsKey(initialProvider) ? initialProvider : 'muse';
     String browser = 'auto';
+    bool requireVpn = false;
     final nameController = TextEditingController();
     final urlController = TextEditingController();
     final result = await showDialog<bool>(
@@ -989,7 +1004,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   DropdownButtonFormField<String>(
                     value: provider,
                     decoration: const InputDecoration(labelText: 'سرویس'),
-                    items: providers.entries
+                    items: providerLabels.entries
                         .map((e) => DropdownMenuItem(
                               value: e.key,
                               child: Text(e.value),
@@ -1011,10 +1026,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     TextField(
                       controller: urlController,
                       decoration: const InputDecoration(
-                        labelText: 'آدرس ایجنت',
+                        labelText: 'آدرس وب‌سایت',
                         hintText: 'https://example.com',
                       ),
                       textDirection: TextDirection.ltr,
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'هر سایتی را با آدرسش اضافه کنید — مثلاً جیمیل، تلگرام وب یا هر وب‌اپ دیگری. داخل TurkBot با پروفایل جداگانه خودش باز می‌شود.',
+                      style: TextStyle(color: Colors.grey, fontSize: 12),
                     ),
                   ],
                   const SizedBox(height: 12),
@@ -1030,6 +1050,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         .toList(),
                     onChanged: (v) =>
                         setDialogState(() => browser = v ?? 'auto'),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    title: const Text('فقط با فیلترشکن باز شود'),
+                    subtitle: const Text(
+                        'اگر فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.'),
+                    value: requireVpn,
+                    onChanged: (v) => setDialogState(() => requireVpn = v),
                   ),
                   const SizedBox(height: 8),
                   const Text(
@@ -1071,7 +1099,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-                content: Text('آدرس ایجنت باید با http:// یا https:// شروع شود.')),
+                content: Text('آدرس وب‌سایت باید با http:// یا https:// شروع شود.')),
           );
         }
         return;
@@ -1082,7 +1110,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       await api.createAccount(provider, name,
           websiteUrl: websiteUrl,
           region: settings.defaultRegion,
-          browser: browser);
+          browser: browser,
+          requireVpn: requireVpn);
       await _activity.record('حساب اضافه شد', name);
       await _load();
       if (mounted) {

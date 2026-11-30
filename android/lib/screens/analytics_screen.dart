@@ -22,7 +22,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     'muse': 'Muse Meta',
     'grok': 'Grok',
     'chatgpt': 'ChatGPT',
-    'generic': 'سایر',
+    'flow': 'Google Flow',
+    'gmail': 'Gmail',
+    'outlook': 'Outlook',
+    'generic': 'وب‌سایت دلخواه',
   };
 
   static const _stageLabels = {
