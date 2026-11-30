@@ -5,6 +5,15 @@ Offline license keys. A user buys a key from the Telegram bot
 app (License screen). **Validation is fully offline** — the app never
 contacts a server to check a key.
 
+> **Online prices + promo announcements:** the prices shown on the
+> License screen and the promo banner on the Dashboard are fetched
+> from `prices.json` / `announcements.json` in the repo root, so the
+> bot can change them without an app rebuild. See
+> [REMOTE_CONFIG.md](REMOTE_CONFIG.md) for the files, the fetch /
+> fallback behaviour, and how the bot updates them via the GitHub
+> API. License *validation* stays offline — only prices and
+> announcements are online.
+
 ## Rules
 
 - The Telegram bot is the **only issuer** of keys.
@@ -69,17 +78,12 @@ for each byte b of UTF-8(secret + payload):
 checksum = low 16 bits of hash, as 4 uppercase hex chars (zero-padded)
 ```
 
-Secret (the bot **must** use the exact same string; it lives in one
-place in the app, `LicenseService._secret`):
-
-```
-TurkBot-License-VPN5G-2026
-```
-
-The secret is not a password and not an encryption key — it only
-makes the checksum unforgeable without knowing it. A single mistyped
-character in the key breaks the checksum, so typos are caught
-offline without any server round-trip.
+The checksum uses a shared secret. The secret is held ONLY by the
+Telegram bot (VPN5G_IRBOT) and is stored obfuscated inside the app
+(`LicenseService._secret`) for offline validation — it is NOT
+printed in this repo and must never be committed here. A single
+mistyped character in the key breaks the checksum, so typos are
+caught offline without any server round-trip.
 
 Known FNV-1a 32-bit test vectors (use them to check your port):
 `fnv1a('') = 0x811c9dc5`, `fnv1a('a') = 0xe40c292c`.
@@ -106,62 +110,17 @@ the stored key and validates it (including expiry). The app gate
 (show the License screen when `hasValidLicense()` is false, else the
 dashboard) is wired in `main.dart`.
 
-## Generating a key (for the Telegram bot)
+## Generating a key (Telegram bot ONLY)
 
-Copy-pasteable Python. It implements the exact same algorithm as the
-app, so a key generated here validates in the app.
+Keys are generated ONLY by the Telegram bot (VPN5G_IRBOT). The
+generator code and the plain secret live in the bot's own private
+config — they are NOT in this repo and must never be committed
+here. The bot owner has the generator (a Python `make_key(plan)`
+function implementing the same FNV-1a + base32 scheme as the app).
+The app only validates keys; it never generates them.
 
-```python
-from datetime import date, timedelta
-
-SECRET = 'TurkBot-License-VPN5G-2026'
-BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'  # RFC 4648
-EPOCH = date(2026, 1, 1)
-LIFETIME_EXPIRY = date(2099, 12, 31)
-
-PLAN_DAYS = {1: 30, 2: 90, 6: 180, 3: 365, 9: None}  # 9 = lifetime
-
-def fnv1a_32(data: bytes) -> int:
-    h = 2166136261  # 0x811c9dc5
-    for b in data:
-        h ^= b
-        h = (h * 16777619) & 0xFFFFFFFF  # 0x01000193, mod 2^32
-    return h
-
-def base32_encode(value: int, length: int = 8) -> str:
-    if value == 0:
-        return 'A' * length
-    chars = []
-    v = value
-    while v > 0:
-        chars.append(BASE32_ALPHABET[v % 32])
-        v //= 32
-    return ''.join(reversed(chars)).rjust(length, 'A')
-
-def checksum_hex(payload: str) -> str:
-    h = fnv1a_32((SECRET + payload).encode('utf-8'))
-    return format(h & 0xFFFF, '04X')
-
-def make_key(plan: int, issue_date: date = None) -> str:
-    """Issue a key. plan: 1 (30d), 2 (90d), 6 (180d / 6 months),
-    3 (365d), 9 (lifetime)."""
-    issue_date = issue_date or date.today()
-    if plan == 9:
-        expiry = LIFETIME_EXPIRY
-    else:
-        expiry = issue_date + timedelta(days=PLAN_DAYS[plan])
-    expiry_days = (expiry - EPOCH).days
-    payload = base32_encode(plan * 100000 + expiry_days, 8)
-    raw = payload + checksum_hex(payload)  # 12 chars
-    return 'TB-%s-%s-%s' % (raw[0:4], raw[4:8], raw[8:12])
-
-# Examples:
-# make_key(1)  -> 30-day key,  e.g. TB-AAAA-... (depends on issue date)
-# make_key(2)  -> 90-day key
-# make_key(6)  -> 6-month key (180 days, the standard license)
-# make_key(3)  -> 365-day key
-# make_key(9)  -> lifetime key, e.g. TB-AAAA-4JJT-0D66
-```
+If you are the bot owner and need the generator file, ask the
+assistant for the private bot file — it is kept outside the repo.
 
 ## Free trial (5 minutes, one per device) + bot enforcement
 
