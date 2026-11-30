@@ -44,7 +44,54 @@ class DepartmentStore {
 
   static const _backupKey = 'turkbot_departments.bak';
 
+  static const _seededKey = 'turkbot_departments_seeded';
+
+  /// The 8 departments a fresh install starts with (no limit on how
+  /// many the user can add). Seeding lives HERE, in the store, so the
+  /// defaults exist wherever the list is first read — the Add/Edit
+  /// account dialogs, the sidebar, Settings — not only when the
+  /// Departments screen is opened first.
+  static const _defaultDepartments = <(String, int)>[
+    ('عمومی', 0xFF8B5CF6),
+    ('کار', 0xFF0EA5E9),
+    ('شخصی', 0xFF059669),
+    ('محتوا', 0xFFF97316),
+    ('مشتریان', 0xFF14B8A6),
+    ('پشتیبانی', 0xFFEC4899),
+    ('مالی', 0xFFF59E0B),
+    ('توسعه', 0xFF6366F1),
+  ];
+
+  static bool _seedChecked = false;
+
+  /// Seeds the 8 defaults once, on first read, only when nothing
+  /// exists yet. Best-effort: on any failure the flag resets so a
+  /// later read retries. Deleting all departments later does NOT
+  /// re-seed (the flag stays '1').
+  Future<void> ensureSeeded() async {
+    if (_seedChecked) return;
+    _seedChecked = true;
+    try {
+      final raw = await _storage.read(key: _key);
+      if (raw != null && raw.isNotEmpty) return;
+      final seeded = await _storage.read(key: _seededKey);
+      if (seeded == '1') return;
+      final created = _defaultDepartments
+          .map((d) => Department(
+                id: newId('dep'),
+                name: d.$1,
+                color: d.$2,
+              ))
+          .toList();
+      await _save(created);
+      await _storage.write(key: _seededKey, value: '1');
+    } catch (_) {
+      _seedChecked = false;
+    }
+  }
+
   Future<List<Department>> list() async {
+    await ensureSeeded();
     final raw = await _storage.read(key: _key);
     if (raw == null || raw.isEmpty) return [];
     try {

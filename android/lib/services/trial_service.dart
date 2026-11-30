@@ -5,42 +5,51 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'license_service.dart';
 
-/// 5-minute free trial, one per device.
+/// Daily free plan: 30 minutes of free use every day, with a
+/// countdown.
 ///
-/// A new user gets 5 minutes (300 seconds) of free use, on the
-/// phone and on the computer, from the FIRST launch without a
-/// license. After the 5 minutes the app locks and a license (from
-/// the Telegram bot VPN5G_IRBOT) is required to continue.
+/// Without a license, the user gets 30 minutes (1800 seconds)
+/// of free use per calendar day (local date), on the phone and
+/// on the computer. The 30 minutes count only FOREGROUND use
+/// (the app actually open), and the remaining time is shown as
+/// a countdown in the app. When today's 30 minutes are used up,
+/// the app locks until tomorrow — or until a license (from the
+/// Telegram bot VPN5G_IRBOT) is bought for unlimited use.
 ///
-/// How "one per device" works — two layers:
-/// 1. APP (local timer): the trial start time is recorded in
-///    secure storage the first time the app runs without a
-///    license (`turkbot_trial_start`). The timer runs from that
-///    moment and does not reset on app restart. It is 5 minutes
-///    from first launch, not 5 minutes per session.
-/// 2. BOT (authority): the app passes its stable device ID to
-///    the bot (deep link `https://t.me/VPN5G_IRBOT?start=<id>`).
-///    The bot records the device ID (and IP) and refuses a second
-///    free trial / free license for the same device. The bot is
-///    the real enforcement: a purely local record CAN be erased
-///    by clearing app data, so the bot must record the device ID
-///    when a trial/license is requested and refuse duplicates.
+/// The used-seconds counter is stored per day
+/// (`turkbot_trial_used_date`): at midnight local time the
+/// counter resets and a fresh 30 minutes begin. A purely local
+/// record CAN be erased by clearing app data; that only resets
+/// the free plan on this device, it never creates a license.
+/// Licenses remain device-bound and are issued by the bot, which
+/// records the device ID (deep link
+/// `https://t.me/VPN5G_IRBOT?start=<id>`) — the bot is the
+/// authority for licenses, not for the daily free plan.
 ///
 /// Device ID: Android uses the Android ID
 /// (`AndroidDeviceInfo.id`); Windows uses the machine device ID
 /// (`WindowsDeviceInfo.deviceId`). Both are stable per device and
 /// survive clearing app data (they are system/hardware IDs, not
-/// app data). If the platform ID is unavailable, the app falls
-/// back to a random UUID stored in secure storage — that fallback
-/// does NOT survive clearing app data, so it is only a last
-/// resort (see the comment in [getDeviceId]).
+/// app data). If the platform ID is unavailable, there is no
+/// free plan and no device-bound key (fail-closed — see the
+/// comment in [getDeviceId]).
 class TrialService {
   static const _trialStartKey = 'turkbot_trial_start';
   static const _deviceIdKey = 'turkbot_device_id';
+  static const _usedDateKey = 'turkbot_trial_used_date';
   static const _storage = FlutterSecureStorage();
 
-  /// Free trial length: 5 minutes.
-  static const Duration trialDuration = Duration(minutes: 5);
+  /// Today's local date (YYYY-MM-DD). The free-plan counter is
+  /// per calendar day, so a new day starts a fresh 30 minutes.
+  static String _todayString() {
+    final now = DateTime.now();
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    return '${now.year}-$m-$d';
+  }
+
+  /// Free plan length per day: 30 minutes.
+  static const Duration trialDuration = Duration(minutes: 30);
 
   static String? _cachedDeviceId;
 
@@ -82,12 +91,12 @@ class TrialService {
     return '';
   }
 
-  /// Record the trial start time, only the first time. Does
-  /// nothing when a start time is already recorded (so the trial
+  /// Record the free-plan start time, only the first time. Does
+  /// nothing when a start time is already recorded (so the plan
   /// never restarts on app relaunch). FAIL CLOSED (D32): with no
-  /// platform device id there is no trial to start — the user is
-  /// sent to the license screen with a "could not read device id"
-  /// state instead of getting a resettable free trial.
+  /// platform device id there is no free plan to start — the user
+  /// is sent to the license screen with a "could not read device
+  /// id" state instead of getting a resettable free plan.
   static Future<void> startTrialIfNeeded() async {
     final deviceId = await getDeviceId();
     if (deviceId.isEmpty) return;
@@ -111,10 +120,13 @@ class TrialService {
   /// ([_trialStartKey]) is kept only for [hasUsedTrial].
   static const _usedKey = 'turkbot_trial_used_seconds';
 
-  /// Seconds of trial used so far (foreground only). 0 when the
-  /// trial has never been used.
+  /// Seconds of free-plan time used TODAY (foreground only).
+  /// 0 on a new day (the counter resets at midnight) or when
+  /// the free plan has never been used.
   static Future<int> usedSeconds() async {
     try {
+      final date = await _storage.read(key: _usedDateKey);
+      if (date != _todayString()) return 0;
       final raw = await _storage.read(key: _usedKey);
       final n = int.tryParse(raw ?? '');
       return (n == null || n < 0) ? 0 : n;
@@ -123,40 +135,43 @@ class TrialService {
     }
   }
 
-  /// Record [seconds] more foreground trial use. Never throws.
+  /// Record [seconds] more foreground free-plan use today.
+  /// Never throws. The date is stored with the counter so a
+  /// new day resets it (see [usedSeconds]).
   static Future<void> addUsedSeconds(int seconds) async {
     if (seconds <= 0) return;
     try {
       final used = await usedSeconds();
       await _storage.write(
           key: _usedKey, value: (used + seconds).toString());
+      await _storage.write(key: _usedDateKey, value: _todayString());
     } catch (_) {
-      // Best-effort; the wall-clock start still bounds the trial.
+      // Best-effort; the daily allowance is re-checked on the
+      // next read, and the license check is the real gate.
     }
   }
 
-  /// Seconds of trial remaining. Full 300 when the trial has never
-  /// been started (it is still available); 0 when it expired.
-  /// Counts FOREGROUND USE (D33): opening once and returning 10
-  /// minutes later no longer finds the trial expired.
+  /// Seconds of free-plan time remaining TODAY. Full 1800 when
+  /// nothing has been used today; 0 when today's 30 minutes are
+  /// used up. Counts FOREGROUND USE only (D33): opening once and
+  /// returning 10 minutes later no longer finds the plan expired.
   static Future<int> trialRemainingSeconds() async {
-    final start = await _trialStart();
-    if (start == null) return trialDuration.inSeconds;
     final used = await usedSeconds();
     final remaining = trialDuration.inSeconds - used;
     return remaining > 0 ? remaining : 0;
   }
 
-  /// True when a trial start was ever recorded (the free trial
-  /// has been used, even if it has since expired).
+  /// True when the free plan was ever started (a start was
+  /// recorded on first use without a license).
   static Future<bool> hasUsedTrial() async {
     final start = await _trialStart();
     return start != null;
   }
 
-  /// True when the user has NO valid license AND the 5-minute
-  /// trial still has time left. The trial is started on first
-  /// launch (see [startTrialIfNeeded]); this only reads the timer.
+  /// True when the user has NO valid license AND today's
+  /// 30-minute free plan still has time left. The plan is
+  /// started on first launch (see [startTrialIfNeeded]); this
+  /// only reads the timer.
   /// Pass [licensed] when the caller already evaluated the
   /// license (main.dart _check does), so the license + device id
   /// are not checked twice per start (L7).
