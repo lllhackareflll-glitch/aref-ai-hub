@@ -204,7 +204,7 @@ const List<ProviderInfo> providerCatalog = [
   ProviderInfo(
     slug: 'gmail',
     label: 'Gmail',
-    url: 'https://mail.google.com/',
+    url: 'https://gmail.com/',
     kind: 'app',
     isFree: true,
     description: 'خواندن و ارسال ایمیل',
@@ -358,7 +358,7 @@ const Map<String, String> providerUrls = {
   'copilot': 'https://copilot.microsoft.com/',
   'cursor': 'https://www.cursor.com/',
   'codex': 'https://chatgpt.com/codex',
-  'gmail': 'https://mail.google.com/',
+  'gmail': 'https://gmail.com/',
   'drive': 'https://drive.google.com/',
   'github': 'https://github.com/',
   'telegram': 'https://web.telegram.org/',
