@@ -400,6 +400,12 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('قالب‌ها'),
+          // Explicit back button (top of the page).
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            tooltip: 'بازگشت',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
         ),
         body: Container(
           decoration: const BoxDecoration(

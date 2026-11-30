@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -37,6 +39,18 @@ class _LicenseScreenState extends State<LicenseScreen> {
   String? _expiredInfo;
   String _deviceId = '';
   bool _busy = false;
+
+  /// Which device this screen is on, in the user's words — shown
+  /// at purchase time so the key is issued FOR this device.
+  /// A key works on ONE device only: the phone and the computer
+  /// each need their own key.
+  String get _deviceKindLabel {
+    if (Platform.isAndroid) return 'گوشی';
+    if (Platform.isWindows) return 'کامپیوتر';
+    if (Platform.isIOS) return 'گوشی';
+    if (Platform.isMacOS) return 'کامپیوتر';
+    return 'این دستگاه';
+  }
 
   /// Prices shown in the table. Starts as the hardcoded fallback
   /// (identical to prices.json) and is replaced by the online
@@ -119,13 +133,111 @@ class _LicenseScreenState extends State<LicenseScreen> {
   /// device is asking and can enforce one free trial per device
   /// (and per IP). Falls back to the plain bot link when the
   /// device ID is unavailable.
+  ///
+  /// Before opening the bot, a confirmation states WHICH device
+  /// the key is for: a license is device-bound (single-use), so
+  /// the key the bot issues works only on THIS device. The phone
+  /// and the computer each need their own key — buying from the
+  /// phone does not license the computer, and vice versa.
   Future<void> _openBot() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF1A0B2E),
+          title: const Text(
+            'لایسنس برای کدام دستگاه؟',
+            style: TextStyle(color: Colors.white),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'کلیدی که می‌گیرید فقط روی همین دستگاه کار می‌کند:',
+                style: const TextStyle(color: Colors.white70),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'دستگاه: $_deviceKindLabel',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              if (_deviceId.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                SelectableText(
+                  _deviceId,
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(color: Colors.white70),
+                ),
+              ],
+              const SizedBox(height: 12),
+              const Text(
+                'برای دستگاه دیگر (گوشی یا کامپیوتر) باید از روی همان دستگاه لایسنس بگیرید.',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF7C4DFF),
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('ادامه به ربات'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     final url = _deviceId.isEmpty
         ? 'https://t.me/VPN5G_IRBOT'
         : 'https://t.me/VPN5G_IRBOT?start=${Uri.encodeComponent(_deviceId)}';
     await launchUrl(
       Uri.parse(url),
       mode: LaunchMode.externalApplication,
+    );
+  }
+
+  /// Device note shown on the card: the license is issued FOR
+  /// this device only. The phone and the computer each need their
+  /// own key — the buyer must say which device at purchase time.
+  Widget _deviceNote() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF7C4DFF).withOpacity(0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFFB388FF).withOpacity(0.35),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.devices,
+            size: 18,
+            color: Color(0xFFB388FF),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'هر لایسنس فقط برای همین دستگاه ($_deviceKindLabel) کار می‌کند. گوشی و کامپیوتر هر کدام لایسنس جدا می‌خواهند — هنگام خرید، دستگاه را مشخص کنید.',
+              style: const TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -366,6 +478,8 @@ class _LicenseScreenState extends State<LicenseScreen> {
                       if (_deviceId.isNotEmpty) ...[
                         const SizedBox(height: 12),
                         _deviceIdRow(),
+                        const SizedBox(height: 12),
+                        _deviceNote(),
                       ],
                       const SizedBox(height: 20),
                       Directionality(

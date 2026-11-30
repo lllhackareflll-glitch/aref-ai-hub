@@ -659,6 +659,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: const Text('تنظیمات'),
         backgroundColor: const Color(0xFF1A0B2E),
         foregroundColor: Colors.white,
+        // Explicit back button (top of the page): without it the
+        // user has no visible way back to the messenger.
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: 'بازگشت',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
       ),
       body: Container(
         decoration: const BoxDecoration(gradient: PurpleStyle.pageGradient),
@@ -709,6 +716,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: const Text('تنظیمات'),
         backgroundColor: const Color(0xFF1A0B2E),
         foregroundColor: Colors.white,
+        // Explicit back button (top of the page).
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: 'بازگشت',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
       ),
       bottomNavigationBar: SafeArea(
         child: _advancedSwitch(() => setState(() {})),
@@ -2086,6 +2099,12 @@ class _SettingsContentPageState extends State<_SettingsContentPage> {
           title: Text(_sectionTitle(widget.section)),
           backgroundColor: const Color(0xFF1A0B2E),
           foregroundColor: Colors.white,
+          // Explicit back button (top of the page).
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            tooltip: 'بازگشت',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
         ),
         bottomNavigationBar: SafeArea(
           child: widget.parent._advancedSwitch(() => setState(() {})),

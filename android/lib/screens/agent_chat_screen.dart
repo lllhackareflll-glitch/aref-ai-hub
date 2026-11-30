@@ -33,10 +33,18 @@ class AgentChatScreen extends StatefulWidget {
   final AgentAccount account;
   final VoidCallback? onAccountChanged;
 
+  /// Show a back button in the header. True when the chat is
+  /// pushed as a full-screen route on the phone (narrow layout);
+  /// false when it is shown inline in the messenger's work pane
+  /// on a wide screen (the sidebar is visible there, so no back
+  /// button is needed).
+  final bool showBackButton;
+
   const AgentChatScreen({
     super.key,
     required this.account,
     this.onAccountChanged,
+    this.showBackButton = false,
   });
 
   @override
@@ -538,6 +546,15 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       ),
       child: Row(
         children: [
+          // Back button — only when the chat is a pushed full-screen
+          // route (phone). Without it the user has no way back to
+          // the agent list except the system back button.
+          if (widget.showBackButton)
+            IconButton(
+              icon: const Icon(Icons.arrow_back, color: Colors.white),
+              tooltip: 'بازگشت',
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
           CircleAvatar(
             radius: 18,
             backgroundColor: Color(_account.avatarColorValue),

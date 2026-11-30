@@ -285,6 +285,12 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
         title: const Text('دستیار کامپیوتر'),
         backgroundColor: Colors.transparent,
         elevation: 0,
+        // Explicit back button (top of the page).
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: 'بازگشت',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
       ),
       body: Container(
         decoration:

@@ -474,6 +474,9 @@ class _MessengerScreenState extends State<MessengerScreen> {
           builder: (_) => AgentChatScreen(
             account: a,
             onAccountChanged: _load,
+            // Phone (narrow): the chat is a full-screen route, so
+            // it shows its own back button in the header.
+            showBackButton: true,
           ),
         ),
       );

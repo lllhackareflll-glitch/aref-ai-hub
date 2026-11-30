@@ -362,6 +362,12 @@ class _AppsScreenState extends State<AppsScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('اپ‌ها'),
+          // Explicit back button (top of the page).
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            tooltip: 'بازگشت',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
         ),
         body: Container(
           decoration: const BoxDecoration(
