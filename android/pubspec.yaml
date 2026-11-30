@@ -19,6 +19,13 @@ dependencies:
   webview_all: 1.5.2
   flutter_secure_storage: ^9.2.2
   url_launcher: ^6.3.0
+  # device_info_plus: stable per-device identifier (Android ID /
+  # Windows deviceId) for the free-trial + license bot deep link.
+  # The platform ID survives clearing app data; the app never
+  # stores it on a server — it is only passed to the Telegram bot
+  # (as ?start=<deviceId>) so the bot can enforce one trial per
+  # device. Needs Flutter >= 3.22 (CI uses 3.35).
+  device_info_plus: ^11.0.0
   flutter_custom_tabs: ^2.0.0
   permission_handler: ^11.3.0
   android_intent_plus: ^4.0.0
