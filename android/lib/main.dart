@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'screens/dashboard_screen.dart';
+import 'screens/license_screen.dart';
+import 'services/license_service.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
 /// silent black window: widget errors render a readable error view,
@@ -43,8 +45,48 @@ class ArefAiHubApp extends StatelessWidget {
           surface: Color(0xFF0E1526),
         ),
       ),
-      home: const DashboardScreen(),
+      home: const _RootGate(),
     );
+  }
+}
+
+/// App root: shows the license activation screen until the user
+/// has a valid license (bought from the Telegram bot VPN5G_IRBOT),
+/// then the dashboard. The license is checked from secure storage;
+/// no network is needed.
+class _RootGate extends StatefulWidget {
+  const _RootGate();
+  @override
+  State<_RootGate> createState() => _RootGateState();
+}
+
+class _RootGateState extends State<_RootGate> {
+  final _license = LicenseService();
+  bool? _licensed; // null = still checking
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    final ok = await _license.hasValidLicense();
+    if (mounted) setState(() => _licensed = ok);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final licensed = _licensed;
+    if (licensed == null) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (!licensed) {
+      return LicenseScreen(onActivated: _check);
+    }
+    return const DashboardScreen();
   }
 }
 
