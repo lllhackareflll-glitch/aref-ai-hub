@@ -483,39 +483,14 @@ class _AgentsScreenState extends State<AgentsScreen> {
             padding:
                 const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
             decoration: PurpleStyle.glass(),
-            child: Column(
+            child: const Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
+                Text(
                   'هنوز ایجنتی اضافه نشده است.',
                   style: TextStyle(color: PurpleStyle.labelText),
                   textAlign: TextAlign.center,
                 ),
-                if (widget.onAdd != null) ...[
-                  const SizedBox(height: 16),
-                  ElevatedButton.icon(
-                    onPressed: () async {
-                      await widget.onAdd?.call();
-                      await _load();
-                    },
-                    icon: const Icon(Icons.add, color: PurpleStyle.bgMid),
-                    label: const Text(
-                      'افزودن اولین ایجنت',
-                      style: TextStyle(
-                        color: PurpleStyle.bgMid,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: PurpleStyle.warnAmber,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 22, vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                    ),
-                  ),
-                ],
               ],
             ),
           )

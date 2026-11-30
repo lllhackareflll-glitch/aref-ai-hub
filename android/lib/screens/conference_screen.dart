@@ -384,11 +384,6 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
                         textAlign: TextAlign.center,
                         style: TextStyle(color: Colors.grey),
                       ),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: _createRoom,
-                        child: const Text('ساخت اولین کنفرانس'),
-                      ),
                     ],
                   ),
                 ),

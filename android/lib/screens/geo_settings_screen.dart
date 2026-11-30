@@ -121,8 +121,9 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
       border = Colors.orange;
       verdict = 'آی‌پی خوانده نشد.';
       lines = const [
-        Text('اینترنت یا سرویس بررسی آی‌پی در دسترس نیست.'),
-        Text('فیلترشکن را بررسی کنید و دوباره تلاش کنید.'),
+        Text('هیچ‌کدام از سرویس‌های بررسی آی‌پی پاسخ ندادند.'),
+        Text(
+            'اینترنت و فیلترشکن را بررسی کنید و دوباره تلاش کنید. اگر فیلترشکن شما حالت پروکسی دارد، آن را روی حالت TUN بگذارید تا ترافیک اپ از فیلترشکن عبور کند.'),
       ];
     } else {
       final info = _ipInfo!;
@@ -175,6 +176,29 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
             onPressed: () => Navigator.pop(context),
           ),
           title: const Text('موقعیت جغرافیایی'),
+        ),
+        // Main actions live in a sticky bottom bar (top/bottom of the
+        // page, never in the middle of the scrollable content).
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ElevatedButton(
+                  onPressed: _save,
+                  child: const Text('ذخیره'),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  onPressed: _checkingIp ? null : _checkIp,
+                  child: Text(
+                      _checkingIp ? 'در حال بررسی…' : 'بررسی دوباره آی‌پی'),
+                ),
+              ],
+            ),
+          ),
         ),
         body: !_loaded
             ? const Center(child: CircularProgressIndicator())
@@ -264,22 +288,11 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: _save,
-                    child: const Text('ذخیره'),
-                  ),
                   const SizedBox(height: 24),
                   const Text('بررسی آی‌پی و فیلترشکن:',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   _ipCheckerCard(),
-                  const SizedBox(height: 8),
-                  ElevatedButton(
-                    onPressed: _checkingIp ? null : _checkIp,
-                    child: Text(
-                        _checkingIp ? 'در حال بررسی…' : 'بررسی دوباره آی‌پی'),
-                  ),
                   const SizedBox(height: 16),
                   const Text(
                     'توضیح: این اپ فیلترشکن نمی‌سازد؛ آی‌پی از شبکه یا فیلترشکن دستگاه می‌آید. جعل موقعیت فقط مختصات گزارش‌شده به سایت‌ها را عوض می‌کند. برای اینکه آی‌پی شما آمریکا باشد، فیلترشکن آمریکا را روشن کنید و اینجا بررسی کنید.',

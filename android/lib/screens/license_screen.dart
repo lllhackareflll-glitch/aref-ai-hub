@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/license_service.dart';
 import '../services/remote_config_service.dart';
-import '../services/trial_service.dart';
 import 'guide_screen.dart';
 import 'purple_style.dart';
 
@@ -67,7 +67,7 @@ class _LicenseScreenState extends State<LicenseScreen> {
   }
 
   Future<void> _loadDeviceId() async {
-    final id = await TrialService.getDeviceId();
+    final id = await LicenseService.deviceId();
     if (mounted) setState(() => _deviceId = id);
   }
 
@@ -126,6 +126,42 @@ class _LicenseScreenState extends State<LicenseScreen> {
     await launchUrl(
       Uri.parse(url),
       mode: LaunchMode.externalApplication,
+    );
+  }
+
+  /// This device's id, so the user can copy it and send it to the
+  /// bot: a license key is issued FOR this device only (device-bound
+  /// single-use), so the bot needs the id to generate a working key.
+  /// Shown only once the id is loaded.
+  Widget _deviceIdRow() {
+    return Row(
+      children: [
+        const Text(
+          'شناسه دستگاه:',
+          style: TextStyle(color: Colors.white54, fontSize: 12),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: SelectableText(
+            _deviceId,
+            textDirection: TextDirection.ltr,
+            style: const TextStyle(color: Colors.white54, fontSize: 12),
+          ),
+        ),
+        IconButton(
+          icon: const Icon(Icons.copy,
+              size: 16, color: Color(0xFFB388FF)),
+          tooltip: 'کپی شناسه دستگاه',
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: _deviceId));
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('شناسه دستگاه کپی شد.')),
+              );
+            }
+          },
+        ),
+      ],
     );
   }
 
@@ -219,6 +255,60 @@ class _LicenseScreenState extends State<LicenseScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
+        // Main actions live in a sticky bottom bar (bottom of the
+        // page, never in the middle of the scrollable card).
+        bottomNavigationBar: SafeArea(
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            color: const Color(0xFF0D0518),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ElevatedButton(
+                  onPressed: _busy ? null : _activate,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF7C4DFF),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: _busy
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'فعال‌سازی',
+                          style: TextStyle(fontSize: 16),
+                        ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _openBot,
+                  icon: const Icon(Icons.telegram, size: 20),
+                  label: const Text('دریافت لایسنس از ربات تلگرام'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFB388FF),
+                    side: BorderSide(
+                      color: const Color(0xFFB388FF).withOpacity(0.6),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
         body: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
@@ -273,6 +363,10 @@ class _LicenseScreenState extends State<LicenseScreen> {
                           textAlign: TextAlign.center,
                         ),
                       ],
+                      if (_deviceId.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        _deviceIdRow(),
+                      ],
                       const SizedBox(height: 20),
                       Directionality(
                         textDirection: TextDirection.ltr,
@@ -322,48 +416,7 @@ class _LicenseScreenState extends State<LicenseScreen> {
                         ),
                       ],
                       const SizedBox(height: 20),
-                      ElevatedButton(
-                        onPressed: _busy ? null : _activate,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF7C4DFF),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: _busy
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Text(
-                                'فعال‌سازی',
-                                style: TextStyle(fontSize: 16),
-                              ),
-                      ),
-                      const SizedBox(height: 12),
                       _pricingCard(),
-                      const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: _openBot,
-                        icon: const Icon(Icons.telegram, size: 20),
-                        label: const Text('دریافت لایسنس از ربات تلگرام'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFB388FF),
-                          side: BorderSide(
-                            color: const Color(0xFFB388FF).withOpacity(0.6),
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
                       if (widget.onBack != null) ...[
                         const SizedBox(height: 8),
                         TextButton(
