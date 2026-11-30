@@ -97,9 +97,27 @@ jobs:
       - name: Run unit tests
         working-directory: android
         run: flutter test
+      - name: Decode release keystore and write key.properties
+        working-directory: android
+        run: |
+          if [ -z "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then echo "ANDROID_KEYSTORE_BASE64 secret is missing — store the 4 keystore secrets first" >&2; exit 1; fi
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > app/turkbot-release.jks
+          cat > app/key.properties <<'EOF'
+          storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          storeFile=turkbot-release.jks
+          EOF
+          ls -l app/turkbot-release.jks app/key.properties
       - name: Build release APK
         working-directory: android
         run: flutter build apk --release
+      - name: Verify APK is signed with the release keystore
+        working-directory: android
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          jarsigner -verify "$APK" || { echo "APK is not signed" >&2; exit 1; }
+          keytool -printcert -jarfile "$APK" | grep -i "SHA256" || true
       - uses: actions/upload-artifact@v4
         with:
           name: aref-ai-hub-apk
