@@ -415,6 +415,15 @@ String providerUrlFor(AgentAccount account) {
   return providerUrls[account.providerSlug] ?? '';
 }
 
+/// Finding 56: fallback for an unknown custom provider slug.
+/// Returns the account's typed URL when it has one; otherwise
+/// null, so the caller must ASK the user for the site's address
+/// (dialog) instead of dead-ending with NO_URL.
+String? providerUrlOrNull(AgentAccount account) {
+  final url = providerUrlFor(account);
+  return url.isEmpty ? null : url;
+}
+
 /// Provider status, computed from the user's REAL accounts —
 /// never a hardcoded status.
 ///

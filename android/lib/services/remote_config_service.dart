@@ -108,17 +108,23 @@ class RemoteConfigService {
   static Map<String, String> _fallbackPrices() =>
       Map<String, String>.from(LicenseService.licensePrices);
 
-  /// Announcement cache (L5/D40): one network fetch per 24h at
-  /// most — the dashboard used to fetch it twice at startup and
-  /// again on every account change. Offline, the stale copy is
-  /// returned (its [Announcement.date] labels it downstream)
-  /// instead of silently dropping the brief row.
+  /// Announcement cache (L5/D40): one network fetch per 1h at
+  /// most (finding 53: was 24h — a day-old promo is stale) — the
+  /// dashboard used to fetch it twice at startup and again on
+  /// every account change. Offline, the stale copy is returned
+  /// (its [Announcement.date] labels it downstream) instead of
+  /// silently dropping the brief row.
   static const _announcementCacheKey = 'turkbot_announcement_cache';
   static const _announcementCacheAtKey = 'turkbot_announcement_cache_at';
-  static const _announcementTtl = Duration(hours: 24);
+  static const _announcementTtl = Duration(hours: 1);
   static const _storage = FlutterSecureStorage();
   static Announcement? _cachedAnnouncement;
   static DateTime? _cachedAnnouncementAt;
+
+  /// When the cached announcement was last refreshed (finding
+  /// 53) — the announcements screen shows it as "آخرین
+  /// به‌روزرسانی: <time>".
+  static DateTime? get lastAnnouncementUpdated => _cachedAnnouncementAt;
 
   /// True when the last fetchAnnouncement() returned a stale
   /// cached copy (fetch failed). The brief labels it with its date.
@@ -158,10 +164,15 @@ class RemoteConfigService {
   /// Fetch the active promo announcement. Returns null when there
   /// is no active announcement (empty id). On any failure returns
   /// the stale cached copy when one exists (D40).
-  static Future<Announcement?> fetchAnnouncement() async {
+  ///
+  /// Finding 53: [force] skips the cache and fetches live (the
+  /// manual refresh in the announcements screen).
+  static Future<Announcement?> fetchAnnouncement(
+      {bool force = false}) async {
     lastAnnouncementStale = false;
     final cached = await _readCachedAnnouncement();
-    if (cached != null &&
+    if (!force &&
+        cached != null &&
         _cachedAnnouncementAt != null &&
         DateTime.now().difference(_cachedAnnouncementAt!) <
             _announcementTtl) {
@@ -197,5 +208,16 @@ class RemoteConfigService {
       lastAnnouncementStale = cached != null;
       return cached;
     }
+  }
+
+  /// Finding 53: manual refresh — clears the in-memory cache and
+  /// re-fetches live. Returns the (possibly stale) announcement,
+  /// or null when there is none.
+  static Future<Announcement?> refresh({bool force = false}) async {
+    if (force) {
+      _cachedAnnouncement = null;
+      _cachedAnnouncementAt = null;
+    }
+    return fetchAnnouncement(force: force);
   }
 }

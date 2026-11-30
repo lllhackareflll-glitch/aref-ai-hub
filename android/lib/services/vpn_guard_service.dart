@@ -67,6 +67,12 @@ class VpnStatus {
   bool get safe => vpnTransport && ipInfo != null && !ipInfo!.isIran;
 }
 
+/// Three-way VPN check result (finding 40): `unknown` means the
+/// check itself could not decide (Android transport fast-fail, or
+/// every IP lookup failed) — it is NOT a confirmed failure, and
+/// the caller retries instead of blocking.
+enum VpnCheck { ok, failed, unknown }
+
 class VpnGuardService {
   /// Three independent free IP-lookup services (no key needed).
   /// Tried in parallel; the first success wins.
@@ -219,6 +225,29 @@ class VpnGuardService {
     final info = await fetchIpInfo();
     if (info == null) return _proxyIsUp();
     return !info.isIran;
+  }
+
+  /// Three-way check for the mid-session re-check (finding 40).
+  /// Unlike [isVpnActive] (fail-closed bool, used as the gate
+  /// BEFORE any page loads), this distinguishes "confirmed no VPN"
+  /// from "could not tell": an Android transport fast-fail, or an
+  /// IP lookup that failed everywhere, is `unknown` — the caller
+  /// shows "در حال بررسی VPN…" and retries in 5s instead of
+  /// blocking the page on an unconfirmed failure.
+  Future<VpnCheck> checkVpn() async {
+    final vpnTransport = await _vpnTransportActive();
+    final isWindows = defaultTargetPlatform == TargetPlatform.windows;
+    if (!vpnTransport && !isWindows) {
+      // Android transport fast-fail: the VPN may still be up (or
+      // the lookup may just be slow) — unknown, not failed.
+      return VpnCheck.unknown;
+    }
+    final info = await fetchIpInfo();
+    if (info == null) {
+      if (await _proxyIsUp()) return VpnCheck.ok;
+      return VpnCheck.unknown;
+    }
+    return info.isIran ? VpnCheck.failed : VpnCheck.ok;
   }
 
   /// True only when the user enabled a proxy AND something is

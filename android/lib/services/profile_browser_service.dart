@@ -24,22 +24,58 @@ class ProfileBrowserService {
   static bool? _namedProfilesSupported;
   static bool? _webViewAvailable;
 
+  /// Capability result, non-nullable with false defaults
+  /// (finding 25): a failed probe yields "nothing supported"
+  /// instead of a dynamic/null that crashes a caller.
+  static const _noCaps = (
+    canClose: false,
+    relatedControllers: false,
+    namedProfiles: false,
+    sharedMode: false,
+  );
+
   /// ONE shared capability probe (L3): [webViewAvailable] and
   /// [namedProfilesSupported] used to run getCapabilities() twice
-  /// (15s each) back to back. The shared future is cleared on
-  /// failure so a later retry re-probes instead of replaying the
-  /// error (extra (d)).
-  static Future<dynamic>? _probe;
+  /// (15s each) back to back. The shared future is memoised for
+  /// the session (finding 26): a failed probe is KEPT (all-false
+  /// caps), never cleared and re-probed immediately — the Retry
+  /// button (via [clearCapabilityCache]) is the only re-probe.
+  /// The probe gets a 5s timeout (finding 26).
+  static Future<
+      ({
+        bool canClose,
+        bool relatedControllers,
+        bool namedProfiles,
+        bool sharedMode,
+      })>? _probe;
 
-  static Future<dynamic> _sharedProbe() {
+  static Future<
+      ({
+        bool canClose,
+        bool relatedControllers,
+        bool namedProfiles,
+        bool sharedMode,
+      })> _sharedProbe() {
     final probe = _probe ??= WebViewSession.getCapabilities()
-        .timeout(const Duration(seconds: 15));
-    return probe.catchError((Object e) {
-      // Only clear when THIS future is still the cached one, so a
-      // concurrent re-probe is not wiped.
-      if (identical(_probe, probe)) _probe = null;
-      throw e;
-    });
+        .timeout(const Duration(seconds: 5))
+        .then<({
+          bool canClose,
+          bool relatedControllers,
+          bool namedProfiles,
+          bool sharedMode,
+        })>((dynamic caps) {
+      try {
+        return (
+          canClose: caps.canClose == true,
+          relatedControllers: caps.relatedControllers == true,
+          namedProfiles: caps.namedProfiles == true,
+          sharedMode: caps.supports(WebViewSessionMode.shared) == true,
+        );
+      } catch (_) {
+        return _noCaps;
+      }
+    }).catchError((Object _) => _noCaps);
+    return probe;
   }
 
   /// Forget every cached capability result, so the next open
@@ -60,17 +96,20 @@ class ProfileBrowserService {
   /// must then show an "install WebView2" screen instead of creating
   /// a WebViewController — creating one crashes the app with
   /// "Null check operator used on a null value".
+  ///
+  /// Non-nullable (finding 25): a failed probe reports all-false
+  /// caps, so "available" is false rather than a crash. Any
+  /// capability answering true means a WebView exists.
   static Future<bool> get webViewAvailable async {
     final cached = _webViewAvailable;
     if (cached != null) return cached;
-    try {
-      await _sharedProbe();
-      _webViewAvailable = true;
-      return true;
-    } catch (_) {
-      _webViewAvailable = false;
-      return false;
-    }
+    final caps = await _sharedProbe();
+    final ok = caps.canClose ||
+        caps.relatedControllers ||
+        caps.namedProfiles ||
+        caps.sharedMode;
+    _webViewAvailable = ok;
+    return ok;
   }
 
   /// True when this device can run isolated named profiles.
@@ -83,18 +122,13 @@ class ProfileBrowserService {
   static Future<bool> get namedProfilesSupported async {
     final cached = _namedProfilesSupported;
     if (cached != null) return cached;
-    try {
-      final caps = await _sharedProbe();
-      final ok = caps.canClose &&
-          caps.relatedControllers &&
-          caps.namedProfiles &&
-          caps.supports(WebViewSessionMode.shared);
-      _namedProfilesSupported = ok;
-      return ok;
-    } catch (_) {
-      _namedProfilesSupported = false;
-      return false;
-    }
+    final caps = await _sharedProbe();
+    final ok = caps.canClose &&
+        caps.relatedControllers &&
+        caps.namedProfiles &&
+        caps.sharedMode;
+    _namedProfilesSupported = ok;
+    return ok;
   }
 
   /// Opens (or reopens) the persistent profile with this name.

@@ -62,6 +62,13 @@ class AppSettings {
   /// New accounts get the VPN kill switch on by default.
   final bool defaultRequireVpn;
 
+  /// §2 — conference auto-send (user override 2026-11-30 19:11):
+  /// when a message is sent in a conference, the app sends it to
+  /// each member's site automatically (one member at a time,
+  /// visibly). Default ON. Off = the manual per-member workspace
+  /// flow only. Never applies to the single-agent chat.
+  final bool autoSendToMembers;
+
   const AppSettings({
     this.browserChoice = 'chrome',
     this.defaultRegion = 'US-TX',
@@ -77,6 +84,7 @@ class AppSettings {
     this.userName = 'طاها',
     this.showAnnouncements = true,
     this.defaultRequireVpn = false,
+    this.autoSendToMembers = true,
   });
 
   Map<String, dynamic> toJson() => {
@@ -94,6 +102,7 @@ class AppSettings {
         'user_name': userName,
         'show_announcements': showAnnouncements,
         'default_require_vpn': defaultRequireVpn,
+        'auto_send_to_members': autoSendToMembers,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) {
@@ -117,6 +126,7 @@ class AppSettings {
       userName: (j['user_name'] as Object?)?.toString() ?? 'طاها',
       showAnnouncements: _asBool(j['show_announcements'], true),
       defaultRequireVpn: _asBool(j['default_require_vpn'], false),
+      autoSendToMembers: _asBool(j['auto_send_to_members'], true),
     );
   }
 
@@ -142,6 +152,7 @@ class AppSettings {
     String? userName,
     bool? showAnnouncements,
     bool? defaultRequireVpn,
+    bool? autoSendToMembers,
     bool clearSidebarImage = false,
     bool clearDefaultModel = false,
   }) =>
@@ -164,6 +175,7 @@ class AppSettings {
         userName: userName ?? this.userName,
         showAnnouncements: showAnnouncements ?? this.showAnnouncements,
         defaultRequireVpn: defaultRequireVpn ?? this.defaultRequireVpn,
+        autoSendToMembers: autoSendToMembers ?? this.autoSendToMembers,
       );
 }
 
@@ -182,6 +194,7 @@ class AppSettingsStore {
   static const _userNameKey = 'turkbot_user_name';
   static const _showAnnouncementsKey = 'turkbot_show_announcements';
   static const _defaultRequireVpnKey = 'turkbot_default_require_vpn';
+  static const _autoSendToMembersKey = 'turkbot_auto_send_to_members';
   static const _storage = FlutterSecureStorage();
 
   /// Single-blob key (L10). New saves write ONE JSON blob here;
@@ -228,6 +241,7 @@ class AppSettingsStore {
       _readTimed(_userNameKey),
       _readTimed(_showAnnouncementsKey),
       _readTimed(_defaultRequireVpnKey),
+      _readTimed(_autoSendToMembersKey),
     ]);
     final browser = values[0] ?? 'chrome';
     final region = values[1] ?? 'US-TX';
@@ -243,6 +257,7 @@ class AppSettingsStore {
     final userName = values[11];
     final showAnnouncements = values[12];
     final defaultRequireVpn = values[13];
+    final autoSendToMembers = values[14];
     return AppSettings(
       browserChoice:
           (browser == 'kiwi' || browser == 'firefox') ? browser : 'chrome',
@@ -264,6 +279,8 @@ class AppSettingsStore {
           (userName == null || userName.trim().isEmpty) ? 'طاها' : userName,
       showAnnouncements: showAnnouncements != 'false',
       defaultRequireVpn: defaultRequireVpn == 'true',
+      // §2: default ON — a legacy install never stored the key.
+      autoSendToMembers: autoSendToMembers != 'false',
     );
   }
 
@@ -273,13 +290,20 @@ class AppSettingsStore {
   /// old 14-write save could). Legacy keys are ALSO written (best
   /// effort, in parallel) so an older build reading this device
   /// still sees the new values; load() prefers the blob.
-  Future<void> save(AppSettings s) async {
+  /// Returns false (never throws for a storage failure) when the
+  /// blob cannot be written, so callers can show an error instead
+  /// of a false success (#46).
+  Future<bool> save(AppSettings s) async {
     final blob = jsonEncode(s.toJson());
-    final previous = await _readTimed(_blobKey);
-    if (previous != null && previous.isNotEmpty) {
-      await _storage.write(key: _blobBackupKey, value: previous);
+    try {
+      final previous = await _readTimed(_blobKey);
+      if (previous != null && previous.isNotEmpty) {
+        await _storage.write(key: _blobBackupKey, value: previous);
+      }
+      await _storage.write(key: _blobKey, value: blob);
+    } catch (_) {
+      return false;
     }
-    await _storage.write(key: _blobKey, value: blob);
     try {
       await Future.wait([
         _storage.write(key: _browserKey, value: s.browserChoice),
@@ -309,9 +333,12 @@ class AppSettingsStore {
             value: s.showAnnouncements ? 'true' : 'false'),
         _storage.write(key: _defaultRequireVpnKey,
             value: s.defaultRequireVpn ? 'true' : 'false'),
+        _storage.write(key: _autoSendToMembersKey,
+            value: s.autoSendToMembers ? 'true' : 'false'),
       ]);
     } catch (_) {
       // Legacy mirror is best-effort; the blob already saved.
     }
+    return true;
   }
 }

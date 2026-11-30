@@ -1,8 +1,6 @@
-import 'dart:io';
-
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'device_id_service.dart';
 import 'license_service.dart';
 
 /// Daily free plan: 30 minutes of free use every day, with a
@@ -30,12 +28,12 @@ import 'license_service.dart';
 /// (`AndroidDeviceInfo.id`); Windows uses the machine device ID
 /// (`WindowsDeviceInfo.deviceId`). Both are stable per device and
 /// survive clearing app data (they are system/hardware IDs, not
-/// app data). If the platform ID is unavailable, there is no
-/// free plan and no device-bound key (fail-closed — see the
-/// comment in [getDeviceId]).
+/// app data). If the platform ID is unavailable, DeviceIdService
+/// falls back to a UUID generated once and stored in secure
+/// storage — weaker (lost on full app-data clear), but never ''.
+/// See DeviceIdService (SHARED D).
 class TrialService {
   static const _trialStartKey = 'turkbot_trial_start';
-  static const _deviceIdKey = 'turkbot_device_id';
   static const _usedDateKey = 'turkbot_trial_used_date';
   static const _storage = FlutterSecureStorage();
 
@@ -51,52 +49,19 @@ class TrialService {
   /// Free plan length per day: 30 minutes.
   static const Duration trialDuration = Duration(minutes: 30);
 
-  static String? _cachedDeviceId;
-
-  /// Stable per-device identifier.
-  ///
-  /// Android: the Android ID (Settings.Secure.ANDROID_ID) — stable
-  /// for this app on this device, survives clearing app data.
-  /// Windows: the machine device ID — hardware-based, also survives
-  /// clearing app data. Fallback (only when the platform ID is
-  /// unavailable): a random UUID stored in secure storage, which
-  /// does NOT survive clearing app data.
-  static Future<String> getDeviceId() async {
-    final cached = _cachedDeviceId;
-    if (cached != null && cached.isNotEmpty) return cached;
-    try {
-      final info = DeviceInfoPlugin();
-      if (Platform.isAndroid) {
-        final android = await info.androidInfo;
-        if (android.id.isNotEmpty) {
-          _cachedDeviceId = android.id;
-          return android.id;
-        }
-      } else if (Platform.isWindows) {
-        final windows = await info.windowsInfo;
-        if (windows.deviceId.isNotEmpty) {
-          _cachedDeviceId = windows.deviceId;
-          return windows.deviceId;
-        }
-      }
-    } catch (_) {
-      // Platform ID unavailable: fall through to fail-closed below.
-    }
-    // FAIL CLOSED (D32): the old fallback minted a random UUID in
-    // secure storage, which clear-data erases — a new device id +
-    // a new free trial on every wipe, and a phone-bound key that
-    // stops validating. With no platform id there is no trial and
-    // no device-bound key: callers treat '' as "unknown device".
-    _cachedDeviceId = '';
-    return '';
-  }
+  /// Stable per-device identifier — the same id LicenseService
+  /// uses. Delegates to DeviceIdService (SHARED D): hardware id
+  /// first (Android ID / Windows deviceId, survives clearing app
+  /// data), then a once-generated UUID persisted in secure storage.
+  /// Never returns ''.
+  static Future<String> getDeviceId({bool forceRefresh = false}) =>
+      DeviceIdService.getDeviceId(forceRefresh: forceRefresh);
 
   /// Record the free-plan start time, only the first time. Does
   /// nothing when a start time is already recorded (so the plan
-  /// never restarts on app relaunch). FAIL CLOSED (D32): with no
-  /// platform device id there is no free plan to start — the user
-  /// is sent to the license screen with a "could not read device
-  /// id" state instead of getting a resettable free plan.
+  /// never restarts on app relaunch). The device id is always
+  /// available now (DeviceIdService never returns ''), so the
+  /// trial always starts on first use without a license.
   static Future<void> startTrialIfNeeded() async {
     final deviceId = await getDeviceId();
     if (deviceId.isEmpty) return;

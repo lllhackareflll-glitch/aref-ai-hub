@@ -69,9 +69,18 @@ class GeoSpoofStore {
     return GeoSpoofSettings(enabled: enabled, latitude: lat, longitude: lng);
   }
 
-  Future<void> save(GeoSpoofSettings s) async {
-    await _storage.write(key: _enabledKey, value: s.enabled ? 'true' : 'false');
-    await _storage.write(key: _latKey, value: s.latitude.toString());
-    await _storage.write(key: _lngKey, value: s.longitude.toString());
+  /// Returns false (never throws for a storage failure) when the
+  /// geo settings cannot be written (#46, same class as
+  /// AppSettingsStore.save).
+  Future<bool> save(GeoSpoofSettings s) async {
+    try {
+      await _storage.write(
+          key: _enabledKey, value: s.enabled ? 'true' : 'false');
+      await _storage.write(key: _latKey, value: s.latitude.toString());
+      await _storage.write(key: _lngKey, value: s.longitude.toString());
+    } catch (_) {
+      return false;
+    }
+    return true;
   }
 }

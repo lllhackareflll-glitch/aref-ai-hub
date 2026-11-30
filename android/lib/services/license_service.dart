@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'device_id_service.dart';
 
 /// Offline license system for TurkBot — DEVICE-BOUND, single-use keys.
 ///
@@ -62,54 +62,18 @@ class LicenseService {
   static String get _secret =>
       utf8.decode(base64Decode('VHVya0JvdC1MaWNlbnNlLVZQTjVHLTIwMjY='));
 
-  /// Storage key for the fallback device id (shared with
-  /// TrialService.getDeviceId, so both return the same id when the
-  /// platform id is unavailable).
-  static const _deviceIdKey = 'turkbot_device_id';
-
-  static String? _cachedDeviceId;
-
   /// Stable per-device identifier — the same id TrialService uses.
-  /// Duplicated here (instead of importing TrialService) because
-  /// TrialService imports LicenseService; a circular import would
-  /// break the build.
-  ///
-  /// Android: the Android ID (Settings.Secure.ANDROID_ID); Windows:
-  /// the machine device ID. Both are stable per device and survive
-  /// clearing app data. Fallback (only when the platform id is
-  /// unavailable): a random UUID stored in secure storage, which
-  /// does NOT survive clearing app data.
-  static Future<String> _deviceId() async {
-    final cached = _cachedDeviceId;
-    if (cached != null && cached.isNotEmpty) return cached;
-    try {
-      final info = DeviceInfoPlugin();
-      if (Platform.isAndroid) {
-        final android = await info.androidInfo;
-        if (android.id.isNotEmpty) {
-          _cachedDeviceId = android.id;
-          return android.id;
-        }
-      } else if (Platform.isWindows) {
-        final windows = await info.windowsInfo;
-        if (windows.deviceId.isNotEmpty) {
-          _cachedDeviceId = windows.deviceId;
-          return windows.deviceId;
-        }
-      }
-    } catch (_) {
-      // Platform ID unavailable: fall through to fail-closed below.
-    }
-    // FAIL CLOSED (D32): no random-UUID fallback (see
-    // TrialService.getDeviceId). '' means "unknown device": keys
-    // never validate against it and no trial starts for it.
-    _cachedDeviceId = '';
-    return '';
-  }
+  /// Delegates to DeviceIdService (SHARED D): hardware id first
+  /// (Android ID / Windows deviceId, survives clearing app data),
+  /// then a once-generated UUID persisted in secure storage under
+  /// `turkbot_device_id`. Never returns ''.
+  static Future<String> _deviceId({bool forceRefresh = false}) =>
+      DeviceIdService.getDeviceId(forceRefresh: forceRefresh);
 
   /// This device's stable id, for the UI (LicenseScreen shows it so
   /// the user can copy it to the bot) and for callers that need it.
-  static Future<String> deviceId() => _deviceId();
+  static Future<String> deviceId({bool forceRefresh = false}) =>
+      _deviceId(forceRefresh: forceRefresh);
 
   /// Base32 alphabet (RFC 4648): A-Z plus 2-7.
   static const _base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -257,6 +221,16 @@ class LicenseService {
       );
     }
     final deviceId = await _deviceId();
+    if (deviceId.isEmpty) {
+      // DeviceIdService never returns '' in practice; this is the
+      // safety net so a validation can never fail with the generic
+      // "wrong code" message when the real problem is the device
+      // id could not be read at all.
+      return const LicenseResult(
+        valid: false,
+        error: 'شناسه دستگاه خوانده نشد — دوباره تلاش کنید',
+      );
+    }
     if (_checksumHex(payload, deviceId) != checksum) {
       if (_legacyChecksumHex(payload) == checksum) {
         return const LicenseResult(
