@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/license_screen.dart';
 import 'services/license_service.dart';
+import 'services/trial_service.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
 /// silent black window: widget errors render a readable error view,
@@ -50,10 +51,16 @@ class ArefAiHubApp extends StatelessWidget {
   }
 }
 
-/// App root: shows the license activation screen until the user
-/// has a valid license (bought from the Telegram bot VPN5G_IRBOT),
-/// then the dashboard. The license is checked from secure storage;
-/// no network is needed.
+/// App root: license or 5-minute free trial, then the dashboard.
+///
+/// - Valid license (from the Telegram bot) → Dashboard.
+/// - No license but the 5-minute trial still has time → Dashboard
+///   in trial mode (with a countdown banner; the trial is 5 minutes
+///   from first launch, one per device).
+/// - No license and the trial is over → License screen.
+/// The trial start is recorded on first launch without a license;
+/// the bot (which receives the device ID) is the authority for
+/// one-trial-per-device — see TrialService.
 class _RootGate extends StatefulWidget {
   const _RootGate();
   @override
@@ -63,6 +70,8 @@ class _RootGate extends StatefulWidget {
 class _RootGateState extends State<_RootGate> {
   final _license = LicenseService();
   bool? _licensed; // null = still checking
+  bool _trialActive = false;
+  bool _showLicense = false; // user tapped "get license" in the trial banner
 
   @override
   void initState() {
@@ -71,8 +80,19 @@ class _RootGateState extends State<_RootGate> {
   }
 
   Future<void> _check() async {
-    final ok = await _license.hasValidLicense();
-    if (mounted) setState(() => _licensed = ok);
+    final licensed = await _license.hasValidLicense();
+    bool trial = false;
+    if (!licensed) {
+      await TrialService.startTrialIfNeeded();
+      trial = await TrialService.isTrialActive();
+    }
+    if (mounted) {
+      setState(() {
+        _licensed = licensed;
+        _trialActive = trial;
+        _showLicense = false;
+      });
+    }
   }
 
   @override
@@ -83,10 +103,25 @@ class _RootGateState extends State<_RootGate> {
         body: Center(child: CircularProgressIndicator()),
       );
     }
-    if (!licensed) {
-      return LicenseScreen(onActivated: _check);
+    if (licensed == true) {
+      return const DashboardScreen();
     }
-    return const DashboardScreen();
+    if (_trialActive && !_showLicense) {
+      return DashboardScreen(
+        trialMode: true,
+        onTrialExpired: _check,
+        onGoToLicense: () => setState(() => _showLicense = true),
+      );
+    }
+    return LicenseScreen(
+      onActivated: _check,
+      // A trial user who opened the license screen from the banner
+      // can go back to use the remaining trial time; a user whose
+      // trial is over has no way back without a license.
+      onBack: _trialActive
+          ? () => setState(() => _showLicense = false)
+          : null,
+    );
   }
 }
 
