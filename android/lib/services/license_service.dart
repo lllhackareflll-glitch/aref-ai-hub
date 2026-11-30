@@ -33,11 +33,15 @@ class LicenseService {
   static const _storageKey = 'turkbot_license_key';
   static const _storage = FlutterSecureStorage();
 
-  /// Shared secret for the checksum. The Telegram bot must use the
-  /// exact same string. It is NOT a password and NOT a key-encryption
-  /// key — it only makes the checksum unforgeable without knowing it.
-  /// Keep it in this one place.
-  static const _secret = 'TurkBot-License-VPN5G-2026';
+  /// Shared secret for the checksum, stored obfuscated (base64) so
+  /// it is not a plain readable string in the source. ONLY the
+  /// Telegram bot (VPN5G_IRBOT) generates keys; the app only
+  /// validates them. The bot holds the plain secret privately.
+  /// Note: offline validation cannot hide the secret completely —
+  /// a determined decompiler can recover it. For bot-only
+  /// enforcement the app must check each key online (future step).
+  static String get _secret =>
+      utf8.decode(base64Decode('VHVya0JvdC1MaWNlbnNlLVZQTjVHLTIwMjY='));
 
   /// Base32 alphabet (RFC 4648): A-Z plus 2-7.
   static const _base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -57,16 +61,18 @@ class LicenseService {
     '9': null,
   };
 
-  /// Prices, set by the Telegram bot (VPN5G_IRBOT). The app only
-  /// displays them — it never invents a price. A value of '—'
-  /// means "ask the bot". The parent fills in real prices when the
-  /// user provides them. Key = plan code.
+  /// Prices, set by the Telegram bot (VPN5G_IRBOT) and kept in
+  /// sync with prices.json in the repo root (online prices).
+  /// This map is the OFFLINE FALLBACK: it is shown while the
+  /// online prices load and whenever the fetch fails, so it must
+  /// always hold the same approved prices as prices.json.
+  /// Approved 2026-11-30 (Toman). Key = plan code.
   static const Map<String, String> licensePrices = {
-    '1': '—',
-    '2': '—',
-    '6': '—',
-    '3': '—',
-    '9': '—',
+    '1': '۱۵۰٬۰۰۰ تومان',
+    '2': '۳۵۰٬۰۰۰ تومان',
+    '6': '۶۰۰٬۰۰۰ تومان',
+    '3': '۱٬۰۰۰٬۰۰۰ تومان',
+    '9': '۲٬۵۰۰٬۰۰۰ تومان',
   };
 
   /// Plan codes in the order the pricing table shows them.
