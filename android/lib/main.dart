@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'screens/dashboard_screen.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
@@ -100,6 +101,13 @@ class _StartupErrorApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // On Windows a "Null check operator used on a null value" at
+    // startup almost always means the WebView2 Runtime is missing
+    // or broken: the in-app browser cannot be created at all. Say
+    // so plainly and offer the download, instead of a cryptic
+    // null error with no way forward.
+    final isWebView2Error = error.toString().contains('Null check operator') ||
+        error.toString().contains('WebView2');
     return MaterialApp(
       title: 'TurkBot',
       debugShowCheckedModeBanner: false,
@@ -141,12 +149,24 @@ class _StartupErrorApp extends StatelessWidget {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 8),
-                const Text(
-                  'اگر این خطا درباره WebView2 است، Microsoft Edge WebView2 Runtime را نصب کنید و دوباره تلاش کنید.',
-                  style: TextStyle(color: Colors.grey),
+                Text(
+                  isWebView2Error
+                      ? 'مرورگر داخلی باز نشد — Microsoft Edge WebView2 Runtime روی کامپیوتر نصب نیست یا خراب است. آن را نصب کنید و دوباره تلاش کنید.'
+                      : 'اگر این خطا درباره WebView2 است، Microsoft Edge WebView2 Runtime را نصب کنید و دوباره تلاش کنید.',
+                  style: const TextStyle(color: Colors.grey),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
+                if (isWebView2Error) ...[
+                  ElevatedButton(
+                    onPressed: () => launchUrl(
+                        Uri.parse(
+                            'https://go.microsoft.com/fwlink/p/?LinkId=2124703'),
+                        mode: LaunchMode.externalApplication),
+                    child: const Text('دانلود WebView2 Runtime'),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 ElevatedButton(
                   onPressed: () => runApp(const ArefAiHubApp()),
                   child: const Text('تلاش دوباره'),
