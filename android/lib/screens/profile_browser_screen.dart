@@ -465,7 +465,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
 
   /// Mid-session VPN re-check (D6): the kill switch used to be
   /// checked once at open and never again.
-  Timer? _vpnRecheckTimer;
+  /// (The field is declared once near the top of this State;
+  /// a duplicate declaration here broke the build.)
   /// Finding 40: grace/debounce — consecutive confirmed failures
   /// before the page is blocked.
   int _vpnFailCount = 0;
