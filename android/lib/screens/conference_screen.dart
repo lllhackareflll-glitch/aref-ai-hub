@@ -703,8 +703,118 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     );
     if (ok == true) {
       await api.deleteConference(room.id);
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      // §5 (same as the back button above): when embedded in the
+      // messenger pane there is no route to pop — popping here
+      // would pop the messenger route itself. Go Home via the
+      // callback instead; only pop when pushed as its own route.
+      // There is no local _load in this screen: the room list
+      // lives in the messenger, which rebuilds from Home.
+      if (widget.onBack != null) {
+        widget.onBack!();
+      } else {
+        Navigator.pop(context);
+      }
     }
+  }
+
+  /// Rename the room: same dialog shape as the messenger's
+  /// _renameDepartment, saved via the existing copyWith + _saveRoom.
+  Future<void> _renameRoom() async {
+    final nameController = TextEditingController(text: room.title);
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('تغییر نام کنفرانس'),
+          content: TextField(
+            controller: nameController,
+            decoration: const InputDecoration(labelText: 'نام کنفرانس'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('ذخیره'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result != true) return;
+    final name = nameController.text.trim();
+    if (name.isEmpty) return;
+    room = room.copyWith(title: name);
+    await _saveRoom();
+  }
+
+  /// Remove one member from the room (confirm dialog). Reuses the
+  /// existing room model: memberIds minus the member, saved with
+  /// _saveRoom. Roles the member held are cleared, their votes
+  /// (given and received) are dropped, and the selection falls
+  /// back to the first remaining member. The last member cannot
+  /// be removed — delete the whole room instead. Turns stay as
+  /// history; the member's account itself is untouched.
+  Future<void> _removeMember(AgentAccount m) async {
+    if (room.memberIds.length <= 1) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text(
+                  'آخرین عضو را نمی‌توان حذف کرد — برای بستن کنفرانس، خود کنفرانس را حذف کنید.')),
+        );
+      }
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text('حذف «${m.displayName}» از کنفرانس؟'),
+          content: const Text(
+              'این عضو از کنفرانس حذف می‌شود؛ نقش‌ها و رای‌های او هم برداشته می‌شود. حساب او حذف نمی‌شود و پیام‌های ثبت‌شده‌اش باقی می‌ماند.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('حذف عضو'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final kept =
+        room.memberIds.where((id) => id != m.id).toList();
+    final votes = Map<String, String>.from(room.votes)
+      ..removeWhere((voter, candidate) =>
+          voter == m.id || candidate == m.id);
+    _votesDraft.remove(m.id);
+    room = room.copyWith(
+      memberIds: kept,
+      votes: votes,
+      clearExecutor: room.executorId == m.id,
+      clearSupervisor: room.supervisorId == m.id,
+      clearChief: room.chiefId == m.id,
+    );
+    if (!await _saveRoom()) return;
+    if (!mounted) return;
+    setState(() {
+      if (_selectedId == m.id) {
+        _selectedId = kept.isEmpty ? null : kept.first;
+      }
+      if (_turnMemberId == m.id) {
+        _turnMemberId = kept.isEmpty ? null : kept.first;
+      }
+    });
   }
 
   /// A new message for everyone: it becomes a user turn in the current
@@ -1067,6 +1177,27 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     }
   }
 
+  /// "OPEN CONTROL ROOM →" (and the ⋯ menu's control-room item):
+  /// open the member's workspace and, on return, register the
+  /// reply the browser auto-saved into the member's thread (§1)
+  /// as a conference turn — the same pattern as the per-member
+  /// "فضای کاری" button and _startExecution. The old button was
+  /// fire-and-forget (no await, no register, no refresh), so the
+  /// reply never appeared in the room.
+  Future<void> _openControlRoom(AgentAccount m) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+          builder: (_) => ProfileBrowserScreen(
+                account: m,
+                initialMessage: _pendingConferenceMessage,
+              )),
+    );
+    if (!mounted) return;
+    await _autoRegisterFromThread(m.id);
+    if (mounted) setState(() {});
+  }
+
   Future<void> _startExecution() async {
     final executor =
         room.executorId == null ? null : _account(room.executorId!);
@@ -1157,6 +1288,40 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           ),
           title: Text(room.title),
           actions: [
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert),
+              tooltip: 'گزینه‌ها',
+              onSelected: (value) async {
+                switch (value) {
+                  case 'rename':
+                    await _renameRoom();
+                    break;
+                  case 'control':
+                    final target =
+                        selected ?? (members.isEmpty ? null : members.first);
+                    if (target != null) await _openControlRoom(target);
+                    break;
+                  case 'delete':
+                    await _deleteRoom();
+                    break;
+                }
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'rename',
+                  child: Text('تغییر نام کنفرانس'),
+                ),
+                PopupMenuItem(
+                  value: 'control',
+                  enabled: members.isNotEmpty,
+                  child: const Text('باز کردن اتاق کنترل'),
+                ),
+                const PopupMenuItem(
+                  value: 'delete',
+                  child: Text('حذف کنفرانس'),
+                ),
+              ],
+            ),
             IconButton(
               icon: const Icon(Icons.delete),
               tooltip: 'حذف کنفرانس',
@@ -1191,13 +1356,15 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                   if (constraints.maxWidth < 900) {
                     return DefaultTabController(
                       initialIndex: 1,
-                      length: 3,
+                      length: 5,
                       child: Column(
                         children: [
                           const TabBar(
                             tabs: [
                               Tab(text: 'اعضا'),
                               Tab(text: 'گفت‌وگو'),
+                              Tab(text: 'رای‌ها'),
+                              Tab(text: 'نقش‌ها'),
                               Tab(text: 'اجرا'),
                             ],
                           ),
@@ -1210,15 +1377,30 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                                   textDirection: TextDirection.rtl,
                                   child: ListView(
                                     padding: const EdgeInsets.all(16),
-                                    children:
-                                        _discussionChildren(selected),
+                                    children: _discussionChildren(selected,
+                                        includeVoting: false),
                                   ),
                                 ),
                                 Directionality(
                                   textDirection: TextDirection.rtl,
                                   child: ListView(
                                     padding: const EdgeInsets.all(16),
-                                    children: _executionChildren(),
+                                    children: _votesTabChildren(),
+                                  ),
+                                ),
+                                Directionality(
+                                  textDirection: TextDirection.rtl,
+                                  child: ListView(
+                                    padding: const EdgeInsets.all(16),
+                                    children: [_rolesSection()],
+                                  ),
+                                ),
+                                Directionality(
+                                  textDirection: TextDirection.rtl,
+                                  child: ListView(
+                                    padding: const EdgeInsets.all(16),
+                                    children: _executionChildren(
+                                        includeRoles: false),
                                   ),
                                 ),
                               ],
@@ -1475,6 +1657,11 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                 ],
               ),
             ),
+            IconButton(
+              icon: const Icon(Icons.delete_outline, size: 20),
+              tooltip: 'حذف از کنفرانس',
+              onPressed: () => _removeMember(m),
+            ),
           ],
         ),
       ),
@@ -1501,7 +1688,11 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   }
 
   /// Selected agent + thread + voting half of the right panel.
-  List<Widget> _discussionChildren(AgentAccount? selected) {
+  /// In the narrow layout the votes live in their own "رای‌ها"
+  /// tab instead ([includeVoting] false) — the wide layout keeps
+  /// everything side-by-side (default true).
+  List<Widget> _discussionChildren(AgentAccount? selected,
+      {bool includeVoting = true}) {
     return [
       if (selected == null)
         const Card(
@@ -1523,16 +1714,23 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
       _repliesCard(),
       const SizedBox(height: 16),
       _registerTurnSection(),
-      const SizedBox(height: 16),
-      _votingSection(),
+      if (includeVoting) ...[
+        const SizedBox(height: 16),
+        _votingSection(),
+      ],
     ];
   }
 
   /// Roles + conclusion + execution half of the right panel.
-  List<Widget> _executionChildren() {
+  /// In the narrow layout the roles live in their own "نقش‌ها"
+  /// tab instead ([includeRoles] false) — the wide layout keeps
+  /// everything side-by-side (default true).
+  List<Widget> _executionChildren({bool includeRoles = true}) {
     return [
-      const SizedBox(height: 16),
-      _rolesSection(),
+      if (includeRoles) ...[
+        const SizedBox(height: 16),
+        _rolesSection(),
+      ],
       const SizedBox(height: 16),
       _conclusionSection(),
       const SizedBox(height: 16),
@@ -1542,6 +1740,18 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
         'توضیح: هر عضو پیام را در فضای کاری خودش (مرورگر داخلی با پروفایل جداگانه خودش) تحلیل می‌کند و نتیجه‌اش اینجا جمع می‌شود؛ سرویس‌ها API مستقیمی برای گفت‌وگوی ایجنت‌ها با هم ندارند. وقتی وارد فضای کاری عضوی می‌شوید یا از آن برمی‌گردید، پاسخش به‌صورت خودکار ذخیره می‌شود؛ «ثبت پاسخ عضو» پایین فقط برای وقتی است که بخواهید دستی بچسبانید. در کنفرانس، پیام شما (با روشن بودن «ارسال خودکار به اعضا» در تنظیمات) به‌صورت خودکار در سایت هر عضو ارسال می‌شود؛ هیچ پاسخی به‌صورت خودکار ساخته نمی‌شود.',
         style: TextStyle(color: Colors.grey),
       ),
+    ];
+  }
+
+  /// The narrow "رای‌ها" tab: the existing voting section plus
+  /// the existing votes tally card — re-parented, not rebuilt.
+  List<Widget> _votesTabChildren() {
+    return [
+      _votingSection(),
+      if (room.votes.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        _votesSummaryCard(),
+      ],
     ];
   }
 
@@ -1616,14 +1826,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           SizedBox(
             width: double.infinity,
             child: OutlinedButton(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                    builder: (_) => ProfileBrowserScreen(
-                          account: m,
-                          initialMessage: _pendingConferenceMessage,
-                        )),
-              ),
+              onPressed: () => _openControlRoom(m),
               child: const Text('OPEN CONTROL ROOM →'),
             ),
           ),

@@ -253,8 +253,23 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
             OutlinedButton.icon(
               icon: const Icon(Icons.settings, size: 18),
               label: const Text('باز کردن تنظیمات مربوطه'),
-              onPressed: () => _openSettings(_lastAction!.settingsUri!),
+              // Windows-only: disabled on Android/iOS, like the
+              // «اجرا» buttons — _openSettings always fails there.
+              onPressed: _supported
+                  ? () => _openSettings(_lastAction!.settingsUri!)
+                  : null,
             ),
+            if (!_supported)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'فقط ویندوز',
+                  style: TextStyle(
+                    color: PurpleStyle.warnAmber,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
           ],
         ],
       ),
@@ -432,10 +447,24 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
               OutlinedButton.icon(
                 icon: const Icon(Icons.settings, size: 18),
                 label: const Text('باز کردن تنظیمات ویندوز'),
-                onPressed: _running
+                // Windows-only: disabled on Android/iOS, like the
+                // «اجرا» buttons — _openSettings always fails there.
+                onPressed: (_running || !_supported)
                     ? null
                     : () => _openSettings('ms-settings:'),
               ),
+              if (!_supported)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    'فقط ویندوز — این دکمه فقط در نسخه ویندوز کار می‌کند.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: PurpleStyle.warnAmber,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
               _resultArea(),
               const SizedBox(height: 12),
               const Text(
@@ -501,7 +530,10 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
   }
 
   Widget _settingsPageCard(SettingsPage page) {
-    return Container(
+    final windowsOnly = !_supported;
+    return Opacity(
+      opacity: windowsOnly ? 0.55 : 1.0,
+      child: Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: PurpleStyle.glass(radius: 16),
       child: ListTile(
@@ -514,7 +546,7 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
           ),
         ),
         subtitle: Text(
-          page.description,
+          windowsOnly ? '${page.description} — فقط ویندوز' : page.description,
           style: const TextStyle(color: Colors.white70, fontSize: 12),
         ),
         trailing: const Icon(
@@ -522,10 +554,11 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
           color: PurpleStyle.labelText,
           size: 20,
         ),
-        // On Android the tap shows the same "Windows only"
-        // SnackBar — no fake success.
+        // On Android/iOS the row is disabled (greyed out, see
+        // above) — no tap, no fake success.
         onTap: (_running || !_supported) ? null : () => _openSettings(page.uri),
       ),
+    ),
     );
   }
 }

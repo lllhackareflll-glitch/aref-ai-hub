@@ -997,7 +997,11 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
             ),
           ),
           const SizedBox(width: 8),
+          // Header-overflow fix: the account name keeps 2/3 of the
+          // flexible space so the model chip below cannot squeeze
+          // it to nothing on a ~360px phone.
           Expanded(
+            flex: 2,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1023,28 +1027,42 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
             ),
           ),
           if (_settings.advancedMode)
-            InkWell(
-              onTap: _pickModel,
-              borderRadius: BorderRadius.circular(16),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF26262B),
+            // Header-overflow fix: the model chip is Flexible (and
+            // capped at 160px) so a long model name truncates
+            // instead of pushing the ⋯ menu off-screen on a ~360px
+            // phone. The ⋯ (PopupMenuButton) is a fixed child, so
+            // it is always laid out. Tap behaviour unchanged.
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 160),
+                child: InkWell(
+                  onTap: _pickModel,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.white.withOpacity(0.10)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _effectiveModel,
-                      style:
-                          const TextStyle(color: Colors.white, fontSize: 12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF26262B),
+                      borderRadius: BorderRadius.circular(16),
+                      border:
+                          Border.all(color: Colors.white.withOpacity(0.10)),
                     ),
-                    const Icon(Icons.arrow_drop_down,
-                        size: 16, color: Colors.white70),
-                  ],
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _effectiveModel,
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 12),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const Icon(Icons.arrow_drop_down,
+                            size: 16, color: Colors.white70),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),

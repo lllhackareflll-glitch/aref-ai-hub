@@ -1558,18 +1558,12 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                 tooltip: 'جلو در صفحه',
                 onPressed: _canGoForward ? _goForwardInPage : null,
               ),
-              IconButton(
-                icon: const Icon(Icons.logout),
-                tooltip: _profileMode
-                    ? 'خروج از این حساب'
-                    : 'خروج از همه حساب‌ها (مرورگر مشترک)',
-                onPressed: _freshLogin,
-              ),
-              IconButton(
-                icon: const Icon(Icons.open_in_browser),
-                tooltip: 'باز کردن در مرورگر خارجی',
-                onPressed: _openExternal,
-              ),
+              // Header-overflow fix: the logout and "open in external
+              // browser" actions moved into the ⋯ menu below (same
+              // handlers) — with the prefill icon shown there were
+              // 7 icons + home (~392px) and the ⋯ menu was clipped
+              // off-screen on a ~360px phone. Now at most 5 actions
+              // remain in the AppBar, so the ⋯ menu always fits.
               IconButton(
                 icon: const Icon(Icons.refresh),
                 tooltip: 'بارگذاری دوباره',
@@ -1582,16 +1576,30 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                     _clearThisProfile();
                   } else if (value == 'info') {
                     _showProfileInfo();
+                  } else if (value == 'open_external') {
+                    _openExternal();
+                  } else if (value == 'fresh_login') {
+                    _freshLogin();
                   }
                 },
-                itemBuilder: (context) => const [
-                  PopupMenuItem(
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
                     value: 'clear',
                     child: Text('پاک کردن داده‌های این حساب'),
                   ),
-                  PopupMenuItem(
+                  const PopupMenuItem(
                     value: 'info',
                     child: Text('درباره پروفایل این حساب'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'open_external',
+                    child: Text('باز کردن در مرورگر خارجی'),
+                  ),
+                  PopupMenuItem(
+                    value: 'fresh_login',
+                    child: Text(_profileMode
+                        ? 'خروج از این حساب'
+                        : 'خروج از همه حساب‌ها (مرورگر مشترک)'),
                   ),
                 ],
               ),

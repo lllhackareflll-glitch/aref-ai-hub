@@ -385,14 +385,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (ok != true) return;
     final accounts = await _api.listAccounts();
+    var deleted = 0;
+    var failed = 0;
+    final failedNames = <String>[];
     for (final a in accounts) {
-      await _api.deleteAccount(a.id);
+      try {
+        // Profile FIRST (same order as _ProviderAccountsScreen._delete,
+        // D17): on profile-delete failure the account stays, so no
+        // browser profile is orphaned and no account is lost.
+        final profile =
+            await ProfileBrowserService.deleteProfile(a.profileName);
+        if (!profile.deleted) {
+          failed++;
+          failedNames.add('${a.displayName} (${profile.status})');
+          continue;
+        }
+        await _api.deleteAccount(a.id);
+        deleted++;
+      } catch (e) {
+        failed++;
+        failedNames.add('${a.displayName}: $e');
+      }
     }
     await _loadAccounts();
     await _loadCounts();
-    if (mounted) {
+    if (!mounted) return;
+    if (accounts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('حسابی برای حذف نبود.')),
+      );
+    } else if (failed == 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('همه حساب‌ها حذف شدند.')),
+      );
+    } else if (deleted == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'حذف حساب‌ها انجام نشد: ${failedNames.join('؛ ')}',
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '$deleted حساب حذف شد؛ $failed حساب حذف نشد: ${failedNames.join('؛ ')}',
+          ),
+        ),
       );
     }
   }
@@ -419,19 +459,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (ok != true) return;
     settings = const AppSettings();
     final saved = await _settingsStore.save(settings);
-    if (!saved && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('بازنشانی تنظیمات ذخیره نشد — دوباره تلاش کنید.')),
-      );
+    if (!saved) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content:
+                  Text('بازنشانی تنظیمات ذخیره نشد — دوباره تلاش کنید.')),
+        );
+      }
+      return;
     }
     final geoSavedReset = await GeoSpoofStore().save(const GeoSpoofSettings());
-    if (!geoSavedReset && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text(
-                'بازنشانی موقعیت جغرافیایی ذخیره نشد — دوباره تلاش کنید.')),
-      );
+    if (!geoSavedReset) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text(
+                  'بازنشانی موقعیت جغرافیایی ذخیره نشد — دوباره تلاش کنید.')),
+        );
+      }
+      return;
     }
     await _load();
     if (mounted) {

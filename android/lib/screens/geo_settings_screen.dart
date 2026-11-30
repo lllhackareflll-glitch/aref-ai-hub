@@ -142,13 +142,32 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
     }
   }
 
+  /// Build the proxy settings from what is CURRENTLY typed in the
+  /// host/port fields (plus the current enabled/type, unless the
+  /// caller overrides one). Returns null when the typed host/port
+  /// are invalid — the same validation `_saveProxy` uses — so no
+  /// caller can silently save the stale values loaded when this
+  /// screen opened, and no caller can save an invalid address.
+  ProxySettings? _currentProxy({bool? enabled, String? type}) {
+    final host = _proxyHostController.text.trim();
+    final port = int.tryParse(_proxyPortController.text.trim());
+    if (host.isEmpty || port == null || port < 1 || port > 65535) {
+      return null;
+    }
+    return _proxy.copyWith(
+      enabled: enabled ?? _proxy.enabled,
+      host: host,
+      port: port,
+      type: type ?? _proxy.type,
+    );
+  }
+
   /// Save the proxy fields (host/port/type + enabled flag). The
   /// proxy only takes effect after an app restart (WebView2 reads
   /// it at startup), so the caller tells the user that.
   Future<bool> _saveProxy({bool showMessage = true}) async {
-    final host = _proxyHostController.text.trim();
-    final port = int.tryParse(_proxyPortController.text.trim());
-    if (host.isEmpty || port == null || port < 1 || port > 65535) {
+    final next = _currentProxy();
+    if (next == null) {
       if (showMessage && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -157,7 +176,7 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
       }
       return false;
     }
-    _proxy = _proxy.copyWith(host: host, port: port);
+    _proxy = next;
     await ProxyService.save(_proxy);
     if (showMessage && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -436,7 +455,24 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
                         'وقتی روشن است، مرورگر داخلی از پروکسی زیر استفاده می‌کند.'),
                     value: _proxy.enabled,
                     onChanged: (v) async {
-                      _proxy = _proxy.copyWith(enabled: v);
+                      // Read the host/port the user just typed, not
+                      // the stale values loaded when the screen
+                      // opened. Invalid typing is rejected with a
+                      // message and the toggle reverts (_proxy is
+                      // unchanged, so setState redraws the old value).
+                      final next = _currentProxy(enabled: v);
+                      if (next == null) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'آدرس پروکسی درست نیست (میزبان و پورت ۱ تا ۶۵۵۳۵).')),
+                          );
+                        }
+                        setState(() {});
+                        return;
+                      }
+                      _proxy = next;
                       await ProxyService.save(_proxy);
                       setState(() {});
                     },
@@ -477,7 +513,22 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
                     ],
                     onChanged: (v) async {
                       if (v == null) return;
-                      _proxy = _proxy.copyWith(type: v);
+                      // Same as the proxy switch: save the host/port
+                      // currently typed, together with the new type —
+                      // never re-save the stale loaded values.
+                      final next = _currentProxy(type: v);
+                      if (next == null) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'آدرس پروکسی درست نیست (میزبان و پورت ۱ تا ۶۵۵۳۵).')),
+                          );
+                        }
+                        setState(() {});
+                        return;
+                      }
+                      _proxy = next;
                       await ProxyService.save(_proxy);
                       setState(() {});
                     },
