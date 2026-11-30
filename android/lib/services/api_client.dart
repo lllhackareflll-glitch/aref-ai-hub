@@ -115,6 +115,24 @@ class ApiClient {
     return true;
   }
 
+  /// Create-or-update by id: replaces the stored account with the
+  /// same id, or appends it when it is missing. Used when a mark
+  /// (e.g. "I logged in") must never be silently lost because the
+  /// stored list and the in-memory object drifted apart — the user
+  /// reported "وارد شدم اما ثبت نمیشه" (I logged in but it does
+  /// not register): updateAccount returned false and the refresh
+  /// that followed reverted the status to needs_login.
+  Future<void> upsertAccount(AgentAccount account) async {
+    final accounts = await _listLocalAccounts();
+    final i = accounts.indexWhere((a) => a.id == account.id);
+    if (i >= 0) {
+      accounts[i] = account;
+    } else {
+      accounts.add(account);
+    }
+    await _writeAccounts(accounts);
+  }
+
   Future<void> deleteAccount(String id) async {
     // No backend configured (emulator default): skip the 3s
     // dead-backend attempt entirely (L20).
