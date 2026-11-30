@@ -35,6 +35,7 @@ dependencies:
   # browser cannot return a real file path for an upload (e.g. an
   # attachment in Gmail). Needs Dart >= 3.4 (CI uses 3.35).
   file_picker: ^8.1.0
+  path_provider: ^2.1.0
   flutter_custom_tabs: ^2.0.0
   permission_handler: ^11.3.0
   android_intent_plus: ^4.0.0
