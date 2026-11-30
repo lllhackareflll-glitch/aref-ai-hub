@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/geo_spoof_service.dart';
+import '../services/proxy_service.dart';
 import '../services/vpn_guard_service.dart';
 
 /// Manual geo-spoof controls: on/off, latitude, longitude, presets.
@@ -22,6 +23,16 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
   bool _checkingIp = false;
   bool _ipChecked = false;
 
+  // VPN local proxy (ProxyService): for VPNs that have neither a
+  // System Proxy mode nor TUN mode — the app uses the VPN's local
+  // proxy when the VPN is on, so the user does not have to change
+  // the VPN. Applied at next launch (WebView2 reads it at startup).
+  ProxySettings _proxy = const ProxySettings();
+  final _proxyHostController = TextEditingController();
+  final _proxyPortController = TextEditingController();
+  bool _proxyTesting = false;
+  bool? _proxyTestOk;
+
   @override
   void initState() {
     super.initState();
@@ -33,6 +44,9 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
     settings = await store.load();
     _latController.text = settings.latitude.toString();
     _lngController.text = settings.longitude.toString();
+    _proxy = await ProxyService.load();
+    _proxyHostController.text = _proxy.host;
+    _proxyPortController.text = _proxy.port.toString();
     if (mounted) setState(() => _loaded = true);
   }
 
@@ -40,6 +54,8 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
   void dispose() {
     _latController.dispose();
     _lngController.dispose();
+    _proxyHostController.dispose();
+    _proxyPortController.dispose();
     super.dispose();
   }
 
@@ -94,11 +110,73 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
       longitude: lng,
     );
     await store.save(settings);
+    await _saveProxy(showMessage: false);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('موقعیت ذخیره شد.')),
       );
       setState(() {});
+    }
+  }
+
+  /// Save the proxy fields (host/port/type + enabled flag). The
+  /// proxy only takes effect after an app restart (WebView2 reads
+  /// it at startup), so the caller tells the user that.
+  Future<bool> _saveProxy({bool showMessage = true}) async {
+    final host = _proxyHostController.text.trim();
+    final port = int.tryParse(_proxyPortController.text.trim());
+    if (host.isEmpty || port == null || port < 1 || port > 65535) {
+      if (showMessage && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('آدرس پروکسی درست نیست (میزبان و پورت ۱ تا ۶۵۵۳۵).')),
+        );
+      }
+      return false;
+    }
+    _proxy = _proxy.copyWith(host: host, port: port);
+    await ProxyService.save(_proxy);
+    if (showMessage && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('پروکسی ذخیره شد — برای اعمال، برنامه را ببندید و دوباره باز کنید.')),
+      );
+      setState(() {});
+    }
+    return true;
+  }
+
+  /// Check whether the VPN's proxy is reachable at the entered
+  /// address (a plain TCP connect). Tells the user if the VPN is
+  /// actually up on that port.
+  Future<void> _testProxy() async {
+    final host = _proxyHostController.text.trim();
+    final port = int.tryParse(_proxyPortController.text.trim());
+    if (host.isEmpty || port == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('اول آدرس و پورت پروکسی را وارد کنید.')),
+        );
+      }
+      return;
+    }
+    setState(() {
+      _proxyTesting = true;
+      _proxyTestOk = null;
+    });
+    final ok = await ProxyService.testProxy(host, port);
+    if (mounted) {
+      setState(() {
+        _proxyTesting = false;
+        _proxyTestOk = ok;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ok
+              ? 'پروکسی در دسترس است — فیلترشکن روی این آدرس روشن است.'
+              : 'پروکسی در دسترس نیست — فیلترشکن را روشن کنید یا آدرس/پورت را چک کنید.'),
+        ),
+      );
     }
   }
 
@@ -301,6 +379,92 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
                   const SizedBox(height: 8),
                   const Text(
                     'توضیح: این جعل موقعیت فقط در مرورگر داخلی اپ کار می‌کند. در تب کروم یا کروم کامپیوتر، از افزونه واقعی Geo Spoof کروم استفاده کنید.',
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                  const SizedBox(height: 24),
+                  const Text('پروکسی فیلترشکن:',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'اگر فیلترشکن شما حالت System Proxy یا TUN ندارد، آدرس پروکسی محلی آن را اینجا وارد کنید — با روشن بودن فیلترشکن، مرورگر داخلی اپ از همین پروکسی استفاده می‌کند و لازم نیست فیلترشکن را عوض کنید. (فقط ویندوز؛ در گوشی، فیلترشکن واقعی همه ترافیک اپ را خودش می‌برد.)',
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    title: const Text('استفاده از پروکسی فیلترشکن'),
+                    subtitle: const Text(
+                        'وقتی روشن است، مرورگر داخلی از پروکسی زیر استفاده می‌کند.'),
+                    value: _proxy.enabled,
+                    onChanged: (v) async {
+                      _proxy = _proxy.copyWith(enabled: v);
+                      await ProxyService.save(_proxy);
+                      setState(() {});
+                    },
+                  ),
+                  TextField(
+                    controller: _proxyHostController,
+                    decoration: const InputDecoration(
+                      labelText: 'میزبان پروکسی',
+                      hintText: '127.0.0.1',
+                    ),
+                    textDirection: TextDirection.ltr,
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _proxyPortController,
+                    decoration: const InputDecoration(
+                      labelText: 'پورت پروکسی',
+                      hintText: '1080',
+                    ),
+                    keyboardType: TextInputType.number,
+                    textDirection: TextDirection.ltr,
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: _proxy.type,
+                    decoration: const InputDecoration(
+                      labelText: 'نوع پروکسی',
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'socks5',
+                        child: Text('SOCKS5 (معمول V2Ray/Xray)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'http',
+                        child: Text('HTTP (معمول Clash)'),
+                      ),
+                    ],
+                    onChanged: (v) async {
+                      if (v == null) return;
+                      _proxy = _proxy.copyWith(type: v);
+                      await ProxyService.save(_proxy);
+                      setState(() {});
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    onPressed: _proxyTesting ? null : _testProxy,
+                    child: Text(_proxyTesting
+                        ? 'در حال تست…'
+                        : 'تست پروکسی'),
+                  ),
+                  if (_proxyTestOk != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _proxyTestOk!
+                          ? 'پروکسی در دسترس است.'
+                          : 'پروکسی در دسترس نیست.',
+                      style: TextStyle(
+                        color: _proxyTestOk!
+                            ? Colors.green
+                            : Colors.red,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  const Text(
+                    'توجه: تغییر پروکسی بعد از بستن و باز کردن دوباره برنامه اعمال می‌شود.',
                     style: TextStyle(color: Colors.grey),
                   ),
                 ],
