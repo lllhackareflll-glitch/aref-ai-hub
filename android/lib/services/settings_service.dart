@@ -69,7 +69,7 @@ class AppSettings {
     this.defaultModel,
     this.density = 'comfortable',
     this.textScale = 1.0,
-    this.askBeforeOpeningWorkspace = true,
+    this.askBeforeOpeningWorkspace = false,
     this.userName = 'طاها',
     this.showAnnouncements = true,
     this.defaultRequireVpn = false,
