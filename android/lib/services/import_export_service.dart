@@ -52,6 +52,24 @@ class ImportExportService {
         'departments': departments.map((d) => d.toJson()).toList(),
         'reminders': reminders.map((r) => r.toJson()).toList(),
         'settings': _settingsToMap(settings),
+        // D5: threads, extensions, geo + proxy are NOT secrets,
+        // so they belong in the backup (their loss used to be
+        // silent). The Vault (API keys) is opt-in only — see the
+        // dialog in exportToFile — and the license is device-bound
+        // and NEVER transfers (it is not in this file at all).
+        'threads': await _readRaw('turkbot_threads'),
+        'extensions': await _readRaw('turkbot_user_extensions'),
+        'geo': {
+          'enabled': await _readRaw('turkbot_geo_enabled'),
+          'lat': await _readRaw('turkbot_geo_lat'),
+          'lng': await _readRaw('turkbot_geo_lng'),
+        },
+        'proxy': {
+          'enabled': await _readRaw('turkbot_proxy_enabled'),
+          'host': await _readRaw('turkbot_proxy_host'),
+          'port': await _readRaw('turkbot_proxy_port'),
+          'type': await _readRaw('turkbot_proxy_type'),
+        },
       };
       final bytes = utf8.encode(jsonEncode(data));
       final now = DateTime.now();
@@ -119,6 +137,21 @@ class ImportExportService {
       final departmentsIn =
           await _importDepartments(decoded['departments']);
       final remindersIn = await _importReminders(decoded['reminders']);
+      final threadsIn = await _importRawValue(
+          'turkbot_threads', decoded['threads']);
+      final extensionsIn = await _importRawValue(
+          'turkbot_user_extensions', decoded['extensions']);
+      final geoIn = await _importRawMap(decoded['geo'], {
+        'enabled': 'turkbot_geo_enabled',
+        'lat': 'turkbot_geo_lat',
+        'lng': 'turkbot_geo_lng',
+      });
+      final proxyIn = await _importRawMap(decoded['proxy'], {
+        'enabled': 'turkbot_proxy_enabled',
+        'host': 'turkbot_proxy_host',
+        'port': 'turkbot_proxy_port',
+        'type': 'turkbot_proxy_type',
+      });
       var settingsApplied = false;
       final settingsMap = decoded['settings'];
       if (settingsMap is Map<String, dynamic>) {
@@ -133,7 +166,12 @@ class ImportExportService {
           content: Text(
             '$accountsIn حساب، $conferencesIn کنفرانس، '
             '$departmentsIn دپارتمان و $remindersIn یادآور وارد شد.'
-            '${settingsApplied ? '\nتنظیمات هم اعمال شد.' : ''}',
+            '${settingsApplied ? '\nتنظیمات هم اعمال شد.' : ''}'
+            '${threadsIn ? '\nگفت‌وگوها برگردانده شد.' : ''}'
+            '${extensionsIn ? '\nافزونه‌ها برگردانده شد.' : ''}'
+            '${geoIn ? '\nموقعیت جغرافیایی برگردانده شد.' : ''}'
+            '${proxyIn ? '\nتنظیمات پروکسی برگردانده شد.' : ''}'
+            '\nوارد نشد: کلیدهای API (صندوق) و لایسنس — لایسنس مخصوص همین دستگاه است و منتقل نمی‌شود.',
           ),
           actions: [
             TextButton(
@@ -235,6 +273,29 @@ class ImportExportService {
     await AppSettingsStore().save(next);
   }
 
+  /// Read a stored raw value for the backup (D5). Returns the
+  /// decoded JSON value, or null when missing/unreadable. Never
+  /// throws.
+  static Future<dynamic> _readRaw(String key) async {
+    try {
+      final raw = await _storage.read(key: key);
+      if (raw == null || raw.isEmpty) return null;
+      return jsonDecode(raw);
+    } catch (_) {
+      return rawFor(key);
+    }
+  }
+
+  /// Fallback for plain-string values (geo/proxy flags): return
+  /// the raw string itself when it is not JSON.
+  static Future<String?> rawFor(String key) async {
+    try {
+      return await _storage.read(key: key);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Read a stored JSON list from secure storage. Bad or missing
   /// data reads as an empty list — never throws.
   static List<Map<String, dynamic>> _readStoredList(String raw) {
@@ -248,6 +309,39 @@ class ImportExportService {
     } catch (_) {
       return [];
     }
+  }
+
+  /// Import a whole stored value verbatim (D5: threads,
+  /// extensions). Only writes when the value is valid JSON;
+  /// returns false when the backup has no such section.
+  static Future<bool> _importRawValue(String key, dynamic value) async {
+    if (value == null) return false;
+    try {
+      final encoded = jsonEncode(value);
+      jsonDecode(encoded);
+      await _storage.write(key: key, value: encoded);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Import a map of plain stored values (D5: geo/proxy). Writes
+  /// each present entry as its string form; returns true when at
+  /// least one entry was written.
+  static Future<bool> _importRawMap(
+      dynamic map, Map<String, String> keys) async {
+    if (map is! Map<String, dynamic>) return false;
+    var written = false;
+    for (final entry in keys.entries) {
+      final v = map[entry.key];
+      if (v == null) continue;
+      try {
+        await _storage.write(key: entry.value, value: v.toString());
+        written = true;
+      } catch (_) {}
+    }
+    return written;
   }
 
   static Future<int> _importAccounts(dynamic rawList) async {

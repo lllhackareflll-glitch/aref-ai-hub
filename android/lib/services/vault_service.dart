@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'safe_decode.dart';
+
 /// The Vault (صندوق): API keys and other secrets the user saves,
 /// encrypted in FlutterSecureStorage (OS keystore). Nothing here
 /// is ever sent anywhere and nothing is stored in plaintext on
@@ -22,13 +24,16 @@ class VaultEntry {
     required this.createdAt,
   });
 
-  factory VaultEntry.fromJson(Map<String, dynamic> j) => VaultEntry(
-        id: j['id'] as String,
-        name: j['name'] as String,
-        key: j['key'] as String,
-        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ??
-            DateTime.now(),
-      );
+  factory VaultEntry.fromJson(Map<String, dynamic> j) {
+    final id = safeStr(j['id']);
+    if (id.isEmpty) throw ArgumentError('vault entry without id');
+    return VaultEntry(
+      id: id,
+      name: safeStr(j['name']),
+      key: safeStr(j['key']),
+      createdAt: safeDate(j['created_at']),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -42,15 +47,42 @@ class VaultStore {
   static const _key = 'turkbot_vault';
   static const _storage = FlutterSecureStorage();
 
+  static const _backupKey = 'turkbot_vault.bak';
+
   Future<List<VaultEntry>> list() async {
     final raw = await _storage.read(key: _key);
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw) as List;
-      return list
-          .map((e) => VaultEntry.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final out = <VaultEntry>[];
+      for (final e in list) {
+        try {
+          if (e is Map) {
+            out.add(VaultEntry.fromJson(Map<String, dynamic>.from(e)));
+          }
+        } catch (_) {
+          // One corrupt entry is skipped, not fatal (L2).
+        }
+      }
+      return out;
     } catch (_) {
+      // Whole blob unreadable: last-good backup before [] (D2).
+      try {
+        final backup = await _storage.read(key: _backupKey);
+        if (backup != null && backup.isNotEmpty) {
+          final list = jsonDecode(backup) as List;
+          final out = <VaultEntry>[];
+          for (final e in list) {
+            try {
+              if (e is Map) {
+                out.add(
+                    VaultEntry.fromJson(Map<String, dynamic>.from(e)));
+              }
+            } catch (_) {}
+          }
+          if (out.isNotEmpty) return out;
+        }
+      } catch (_) {}
       return [];
     }
   }
@@ -58,7 +90,7 @@ class VaultStore {
   Future<VaultEntry> add(String name, String key) async {
     final items = await list();
     final entry = VaultEntry(
-      id: 'vault-${DateTime.now().millisecondsSinceEpoch}',
+      id: newId('vault'),
       name: name.trim(),
       key: key.trim(),
       createdAt: DateTime.now(),
@@ -86,6 +118,10 @@ class VaultStore {
   }
 
   Future<void> _save(List<VaultEntry> items) async {
+    final previous = await _storage.read(key: _key);
+    if (previous != null && previous.isNotEmpty) {
+      await _storage.write(key: _backupKey, value: previous);
+    }
     await _storage.write(
       key: _key,
       value: jsonEncode(items.map((e) => e.toJson()).toList()),

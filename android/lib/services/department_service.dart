@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'api_client.dart';
+import 'safe_decode.dart';
+
 /// A department: a real grouping of agents in the sidebar roster
 /// (MausBot-style). Agents are assigned to a department in agent
 /// settings; the sidebar groups by department; a department can be
@@ -18,11 +21,15 @@ class Department {
     this.color = 0xFF8B5CF6,
   });
 
-  factory Department.fromJson(Map<String, dynamic> j) => Department(
-        id: j['id'] as String,
-        name: j['name'] as String,
-        color: (j['color'] as num?)?.toInt() ?? 0xFF8B5CF6,
-      );
+  factory Department.fromJson(Map<String, dynamic> j) {
+    final id = safeStr(j['id']);
+    if (id.isEmpty) throw ArgumentError('department without id');
+    return Department(
+      id: id,
+      name: safeStr(j['name']),
+      color: safeInt(j['color'], 0xFF8B5CF6),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -35,15 +42,43 @@ class DepartmentStore {
   static const _key = 'turkbot_departments';
   static const _storage = FlutterSecureStorage();
 
+  static const _backupKey = 'turkbot_departments.bak';
+
   Future<List<Department>> list() async {
     final raw = await _storage.read(key: _key);
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw) as List;
-      return list
-          .map((e) => Department.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final out = <Department>[];
+      for (final e in list) {
+        try {
+          if (e is Map) {
+            out.add(
+                Department.fromJson(Map<String, dynamic>.from(e)));
+          }
+        } catch (_) {
+          // One corrupt department is skipped, not fatal (L2).
+        }
+      }
+      return out;
     } catch (_) {
+      // Whole blob unreadable: last-good backup before [] (D2).
+      try {
+        final backup = await _storage.read(key: _backupKey);
+        if (backup != null && backup.isNotEmpty) {
+          final list = jsonDecode(backup) as List;
+          final out = <Department>[];
+          for (final e in list) {
+            try {
+              if (e is Map) {
+                out.add(Department.fromJson(
+                    Map<String, dynamic>.from(e)));
+              }
+            } catch (_) {}
+          }
+          if (out.isNotEmpty) return out;
+        }
+      } catch (_) {}
       return [];
     }
   }
@@ -51,13 +86,33 @@ class DepartmentStore {
   Future<Department> create(String name, {int color = 0xFF8B5CF6}) async {
     final departments = await list();
     final d = Department(
-      id: 'dep-${DateTime.now().millisecondsSinceEpoch}',
+      id: newId('dep'),
       name: name.trim(),
       color: color,
     );
     departments.add(d);
     await _save(departments);
     return d;
+  }
+
+  /// Creates many departments with ONE storage write (E22/L19):
+  /// the old per-item creates each did a full list()+save round-trip.
+  Future<List<Department>> createMany(
+    List<(String, int)> items,
+  ) async {
+    final departments = await list();
+    final created = items
+        .map(
+          (item) => Department(
+            id: newId('dep'),
+            name: item.$1.trim(),
+            color: item.$2,
+          ),
+        )
+        .toList();
+    departments.addAll(created);
+    await _save(departments);
+    return created;
   }
 
   Future<void> rename(String id, String name) async {
@@ -88,10 +143,19 @@ class DepartmentStore {
   /// belonged to it keep their departmentId value; every reader
   /// treats a missing department as "ungrouped" (see
   /// [DepartmentStore.exists]), and agent settings can reassign
-  /// them. Callers that hold the account list should also clear
-  /// the stale departmentId via ApiClient.updateAccount when they
-  /// can — but it is never required for correctness.
-  Future<void> delete(String id) async {
+  /// them. When [api] is passed, members are ungrouped FIRST via
+  /// ApiClient.updateAccount (D31) so a throw mid-loop cannot
+  /// leave half the members grouped; without [api] the caller
+  /// must ungroup first itself (departments_screen does).
+  Future<void> delete(String id, {ApiClient? api}) async {
+    if (api != null) {
+      final accounts = await api.listAccounts();
+      for (final a in accounts) {
+        if (a.departmentId == id) {
+          await api.updateAccount(a.copyWith(clearDepartment: true));
+        }
+      }
+    }
     final departments = await list();
     departments.removeWhere((d) => d.id == id);
     await _save(departments);
@@ -103,6 +167,10 @@ class DepartmentStore {
   }
 
   Future<void> _save(List<Department> departments) async {
+    final previous = await _storage.read(key: _key);
+    if (previous != null && previous.isNotEmpty) {
+      await _storage.write(key: _backupKey, value: previous);
+    }
     await _storage.write(
       key: _key,
       value: jsonEncode(departments.map((d) => d.toJson()).toList()),

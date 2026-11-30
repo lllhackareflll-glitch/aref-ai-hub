@@ -24,6 +24,34 @@ class ProfileBrowserService {
   static bool? _namedProfilesSupported;
   static bool? _webViewAvailable;
 
+  /// ONE shared capability probe (L3): [webViewAvailable] and
+  /// [namedProfilesSupported] used to run getCapabilities() twice
+  /// (15s each) back to back. The shared future is cleared on
+  /// failure so a later retry re-probes instead of replaying the
+  /// error (extra (d)).
+  static Future<dynamic>? _probe;
+
+  static Future<dynamic> _sharedProbe() {
+    final probe = _probe ??= WebViewSession.getCapabilities()
+        .timeout(const Duration(seconds: 15));
+    return probe.catchError((Object e) {
+      // Only clear when THIS future is still the cached one, so a
+      // concurrent re-probe is not wiped.
+      if (identical(_probe, probe)) _probe = null;
+      throw e;
+    });
+  }
+
+  /// Forget every cached capability result, so the next open
+  /// re-probes (extra (d)). Call it from Retry and on app resume:
+  /// installing WebView2 after a failed first probe must not
+  /// report "unavailable" until restart.
+  static void clearCapabilityCache() {
+    _probe = null;
+    _webViewAvailable = null;
+    _namedProfilesSupported = null;
+  }
+
   /// True when the platform WebView itself is usable at all.
   ///
   /// Distinct from [namedProfilesSupported]: a missing or broken
@@ -36,8 +64,7 @@ class ProfileBrowserService {
     final cached = _webViewAvailable;
     if (cached != null) return cached;
     try {
-      await WebViewSession.getCapabilities()
-          .timeout(const Duration(seconds: 15));
+      await _sharedProbe();
       _webViewAvailable = true;
       return true;
     } catch (_) {
@@ -57,8 +84,7 @@ class ProfileBrowserService {
     final cached = _namedProfilesSupported;
     if (cached != null) return cached;
     try {
-      final caps = await WebViewSession.getCapabilities()
-          .timeout(const Duration(seconds: 15));
+      final caps = await _sharedProbe();
       final ok = caps.canClose &&
           caps.relatedControllers &&
           caps.namedProfiles &&

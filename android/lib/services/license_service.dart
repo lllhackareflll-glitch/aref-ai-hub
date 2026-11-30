@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -99,21 +98,13 @@ class LicenseService {
         }
       }
     } catch (_) {
-      // Platform ID unavailable: fall through to the stored UUID.
+      // Platform ID unavailable: fall through to fail-closed below.
     }
-    var stored = await _storage.read(key: _deviceIdKey);
-    if (stored == null || stored.isEmpty) {
-      stored = _randomId();
-      await _storage.write(key: _deviceIdKey, value: stored);
-    }
-    _cachedDeviceId = stored;
-    return stored;
-  }
-
-  static String _randomId() {
-    final r = Random.secure();
-    final bytes = List<int>.generate(16, (_) => r.nextInt(256));
-    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    // FAIL CLOSED (D32): no random-UUID fallback (see
+    // TrialService.getDeviceId). '' means "unknown device": keys
+    // never validate against it and no trial starts for it.
+    _cachedDeviceId = '';
+    return '';
   }
 
   /// This device's stable id, for the UI (LicenseScreen shows it so

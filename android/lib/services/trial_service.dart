@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -72,27 +71,26 @@ class TrialService {
         }
       }
     } catch (_) {
-      // Platform ID unavailable: fall through to the stored UUID.
+      // Platform ID unavailable: fall through to fail-closed below.
     }
-    var stored = await _storage.read(key: _deviceIdKey);
-    if (stored == null || stored.isEmpty) {
-      stored = _randomId();
-      await _storage.write(key: _deviceIdKey, value: stored);
-    }
-    _cachedDeviceId = stored;
-    return stored;
-  }
-
-  static String _randomId() {
-    final r = Random.secure();
-    final bytes = List<int>.generate(16, (_) => r.nextInt(256));
-    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    // FAIL CLOSED (D32): the old fallback minted a random UUID in
+    // secure storage, which clear-data erases — a new device id +
+    // a new free trial on every wipe, and a phone-bound key that
+    // stops validating. With no platform id there is no trial and
+    // no device-bound key: callers treat '' as "unknown device".
+    _cachedDeviceId = '';
+    return '';
   }
 
   /// Record the trial start time, only the first time. Does
   /// nothing when a start time is already recorded (so the trial
-  /// never restarts on app relaunch).
+  /// never restarts on app relaunch). FAIL CLOSED (D32): with no
+  /// platform device id there is no trial to start — the user is
+  /// sent to the license screen with a "could not read device id"
+  /// state instead of getting a resettable free trial.
   static Future<void> startTrialIfNeeded() async {
+    final deviceId = await getDeviceId();
+    if (deviceId.isEmpty) return;
     final existing = await _storage.read(key: _trialStartKey);
     if (existing == null || existing.isEmpty) {
       await _storage.write(
@@ -108,13 +106,44 @@ class TrialService {
     return DateTime.tryParse(raw);
   }
 
+  /// Foreground-use accumulator (D33): seconds the app has
+  /// actually been open in trial mode. The wall-clock start
+  /// ([_trialStartKey]) is kept only for [hasUsedTrial].
+  static const _usedKey = 'turkbot_trial_used_seconds';
+
+  /// Seconds of trial used so far (foreground only). 0 when the
+  /// trial has never been used.
+  static Future<int> usedSeconds() async {
+    try {
+      final raw = await _storage.read(key: _usedKey);
+      final n = int.tryParse(raw ?? '');
+      return (n == null || n < 0) ? 0 : n;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Record [seconds] more foreground trial use. Never throws.
+  static Future<void> addUsedSeconds(int seconds) async {
+    if (seconds <= 0) return;
+    try {
+      final used = await usedSeconds();
+      await _storage.write(
+          key: _usedKey, value: (used + seconds).toString());
+    } catch (_) {
+      // Best-effort; the wall-clock start still bounds the trial.
+    }
+  }
+
   /// Seconds of trial remaining. Full 300 when the trial has never
   /// been started (it is still available); 0 when it expired.
+  /// Counts FOREGROUND USE (D33): opening once and returning 10
+  /// minutes later no longer finds the trial expired.
   static Future<int> trialRemainingSeconds() async {
     final start = await _trialStart();
     if (start == null) return trialDuration.inSeconds;
-    final elapsed = DateTime.now().toUtc().difference(start).inSeconds;
-    final remaining = trialDuration.inSeconds - elapsed;
+    final used = await usedSeconds();
+    final remaining = trialDuration.inSeconds - used;
     return remaining > 0 ? remaining : 0;
   }
 
@@ -128,9 +157,13 @@ class TrialService {
   /// True when the user has NO valid license AND the 5-minute
   /// trial still has time left. The trial is started on first
   /// launch (see [startTrialIfNeeded]); this only reads the timer.
-  static Future<bool> isTrialActive() async {
-    final licensed = await LicenseService().hasValidLicense();
-    if (licensed) return false;
+  /// Pass [licensed] when the caller already evaluated the
+  /// license (main.dart _check does), so the license + device id
+  /// are not checked twice per start (L7).
+  static Future<bool> isTrialActive({bool? licensed}) async {
+    final isLicensed =
+        licensed ?? await LicenseService().hasValidLicense();
+    if (isLicensed) return false;
     return await trialRemainingSeconds() > 0;
   }
 }

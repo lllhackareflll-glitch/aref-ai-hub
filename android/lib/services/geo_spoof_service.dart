@@ -9,6 +9,13 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// load in the workspace. The user controls every option by hand:
 /// on/off, latitude, longitude, and a preset city.
 ///
+/// HONEST SCOPE (D18): this overrides GPS COORDINATES ONLY.
+/// Location still leaks via IP and timezone, and it is NOT "100%
+/// US location". The WebRTC block in ProfileBrowserScreen is
+/// best-effort (a race with page scripts) and disables voice/video
+/// calls inside the browser — that tradeoff must stay visible in
+/// the UI, not buried here.
+///
 /// This applies to the in-app WebView only. In a Chrome Custom Tab
 /// (or on the computer, in real Chrome) the user can use a real
 /// geo-spoof extension instead — the app cannot inject scripts there.

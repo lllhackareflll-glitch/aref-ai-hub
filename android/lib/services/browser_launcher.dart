@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show File, Platform, Process;
 
 import 'package:android_intent_plus/android_intent.dart';
@@ -9,6 +10,7 @@ import '../models/account.dart';
 import 'browser_choice.dart';
 import 'provider_urls.dart';
 import 'settings_service.dart';
+import 'vpn_guard_service.dart';
 
 /// Opens the URL in Kiwi Browser (Android), the mobile browser that
 /// installs real Chrome extensions — phone Chrome itself does not.
@@ -113,6 +115,52 @@ Future<bool> openExternalForAccount(
       );
     }
     return false;
+  }
+  // VPN kill switch (D1): an account marked "only with VPN" must
+  // never open in an external browser — Chrome/Kiwi/Firefox show
+  // the REAL IP, have no WebRTC block and no geo spoof, and an
+  // Android Custom Tab shares cookies across accounts.
+  if (account.requireVpn) {
+    bool vpnOk = false;
+    try {
+      vpnOk = await VpnGuardService()
+          .isVpnActive()
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {
+      vpnOk = false;
+    }
+    if (!vpnOk && context.mounted) {
+      final action = await showDialog<String>(
+        context: context,
+        builder: (context) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('فیلترشکن وصل نیست'),
+            content: const Text(
+              'این حساب فقط با فیلترشکن باز می‌شود. باز کردن در مرورگر '
+              'خارجی آی‌پی واقعی شما را نشان می‌دهد و قفل فیلترشکن را دور می‌زند.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'cancel'),
+                child: const Text('لغو'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'inapp'),
+                child: const Text('باز کردن درون اپ'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, 'anyway'),
+                child: const Text('باز کردن خارجی با اطلاع از لو رفتن آی‌پی'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (action == 'cancel' || action == null) return false;
+      if (action == 'inapp') return false;
+      // 'anyway': deliberate override — the user was warned.
+    }
   }
   final settings = await AppSettingsStore().load();
   final choice = resolveExternalBrowser(

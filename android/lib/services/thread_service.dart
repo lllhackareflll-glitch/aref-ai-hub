@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'safe_decode.dart';
 
 /// One message in an agent's local chat thread.
 ///
@@ -19,9 +22,13 @@ class ChatMessage {
   final DateTime createdAt;
 
   /// Name of an attached file (from the file picker), if any.
-  /// The file itself is NOT copied into storage — only its name
-  /// is recorded; the file stays where the user picked it.
   final String? attachmentName;
+
+  /// Local copy of the attached file (D34): the picked file is
+  /// copied into the app's documents directory at send time, so
+  /// the attachment survives the original file being moved or
+  /// deleted. Null = no attachment, or a legacy name-only message.
+  final String? attachmentPath;
 
   const ChatMessage({
     required this.id,
@@ -30,17 +37,22 @@ class ChatMessage {
     required this.text,
     required this.createdAt,
     this.attachmentName,
+    this.attachmentPath,
   });
 
-  factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
-        id: j['id'] as String,
-        agentId: j['agent_id'] as String,
-        role: j['role'] as String,
-        text: j['text'] as String,
-        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ??
-            DateTime.now(),
-        attachmentName: j['attachment_name'] as String?,
-      );
+  factory ChatMessage.fromJson(Map<String, dynamic> j) {
+    final id = safeStr(j['id']);
+    if (id.isEmpty) throw ArgumentError('message without id');
+    return ChatMessage(
+      id: id,
+      agentId: safeStr(j['agent_id']),
+      role: safeStr(j['role'], 'user'),
+      text: safeStr(j['text']),
+      createdAt: safeDate(j['created_at']),
+      attachmentName: safeStrOrNull(j['attachment_name']),
+      attachmentPath: safeStrOrNull(j['attachment_path']),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -49,6 +61,7 @@ class ChatMessage {
         'text': text,
         'created_at': createdAt.toIso8601String(),
         'attachment_name': attachmentName,
+        'attachment_path': attachmentPath,
       };
 }
 
@@ -65,23 +78,65 @@ class ThreadStore {
   /// Max messages kept per thread (oldest are dropped first).
   static const maxMessagesPerThread = 200;
 
+  /// Last-good backup of the threads blob (see [_writeAll]): a
+  /// corrupt main blob never wipes the threads — the backup is
+  /// returned instead, and the next write heals the main blob.
+  static const _threadsBackupKey = 'turkbot_threads.bak';
+
   Future<Map<String, List<ChatMessage>>> _readAll() async {
     final raw = await _storage.read(key: _threadsKey);
     if (raw == null || raw.isEmpty) return {};
+    final parsed = _parseThreads(raw);
+    if (parsed != null) return parsed;
+    // Corrupt main blob: try the last-good backup instead of
+    // returning {} (which the next write would save over the file,
+    // deleting every thread — D2). A null backup means real loss;
+    // returning {} then is the only option, and it is logged.
+    final backup = await _storage.read(key: _threadsBackupKey);
+    if (backup != null && backup.isNotEmpty) {
+      final fromBackup = _parseThreads(backup);
+      if (fromBackup != null) {
+        debugPrint('ThreadStore: main blob corrupt, restored from backup');
+        return fromBackup;
+      }
+    }
+    debugPrint('ThreadStore: threads blob corrupt and no usable backup');
+    return {};
+  }
+
+  /// Lenient parse: one bad message is skipped, never the whole
+  /// thread (L2). Returns null only when the blob itself is not a
+  /// JSON map at all.
+  Map<String, List<ChatMessage>>? _parseThreads(String raw) {
     try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      return decoded.map((agentId, list) => MapEntry(
-            agentId,
-            (list as List)
-                .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))
-                .toList(),
-          ));
+      final out = <String, List<ChatMessage>>{};
+      decoded.forEach((agentId, list) {
+        if (list is! List) return;
+        final messages = <ChatMessage>[];
+        for (final e in list) {
+          try {
+            if (e is Map) {
+              messages.add(ChatMessage.fromJson(
+                  Map<String, dynamic>.from(e)));
+            }
+          } catch (_) {
+            // One corrupt message is skipped, not fatal.
+          }
+        }
+        out[agentId] = messages;
+      });
+      return out;
     } catch (_) {
-      return {};
+      return null;
     }
   }
 
   Future<void> _writeAll(Map<String, List<ChatMessage>> all) async {
+    final previous = await _storage.read(key: _threadsKey);
+    if (previous != null && previous.isNotEmpty) {
+      await _storage.write(key: _threadsBackupKey, value: previous);
+    }
     await _storage.write(
       key: _threadsKey,
       value: jsonEncode(all.map((k, v) =>
@@ -101,21 +156,32 @@ class ThreadStore {
     return messages.isEmpty ? null : messages.last;
   }
 
+  /// One bulk read of the whole threads blob, then the newest
+  /// message per agent in memory (L8/L9). Replaces N
+  /// [lastMessage] calls that each re-read + re-parse the blob.
+  Future<Map<String, ChatMessage?>> lastMessagesForAll() async {
+    final all = await _readAll();
+    return all.map((id, messages) =>
+        MapEntry(id, messages.isEmpty ? null : messages.last));
+  }
+
   Future<ChatMessage> addMessage({
     required String agentId,
     required String role,
     required String text,
     String? attachmentName,
+    String? attachmentPath,
   }) async {
     final all = await _readAll();
     final messages = all[agentId] ?? [];
     final m = ChatMessage(
-      id: 'msg-${DateTime.now().millisecondsSinceEpoch}',
+      id: newId('msg'),
       agentId: agentId,
       role: role,
       text: text,
       createdAt: DateTime.now(),
       attachmentName: attachmentName,
+      attachmentPath: attachmentPath,
     );
     messages.add(m);
     // Cap the thread so storage never grows without bound.

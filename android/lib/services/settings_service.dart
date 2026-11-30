@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'safe_io.dart';
 
 /// App-wide settings the user controls from the menu.
 ///
@@ -75,6 +79,54 @@ class AppSettings {
     this.defaultRequireVpn = false,
   });
 
+  Map<String, dynamic> toJson() => {
+        'browser_choice': browserChoice,
+        'default_region': defaultRegion,
+        'advanced_mode': advancedMode,
+        'sidebar_color': sidebarColor,
+        'sidebar_image_path': sidebarImagePath,
+        'show_helper_agent': showHelperAgent,
+        'default_provider': defaultProvider,
+        'default_model': defaultModel,
+        'density': density,
+        'text_scale': textScale,
+        'ask_before_opening_workspace': askBeforeOpeningWorkspace,
+        'user_name': userName,
+        'show_announcements': showAnnouncements,
+        'default_require_vpn': defaultRequireVpn,
+      };
+
+  factory AppSettings.fromJson(Map<String, dynamic> j) {
+    final textScaleRaw = j['text_scale'];
+    final textScale = textScaleRaw is num ? textScaleRaw.toDouble() : 1.0;
+    return AppSettings(
+      browserChoice: (j['browser_choice'] as Object?)?.toString() ?? 'chrome',
+      defaultRegion: (j['default_region'] as Object?)?.toString() ?? 'US-TX',
+      advancedMode: _asBool(j['advanced_mode'], false),
+      sidebarColor: (j['sidebar_color'] as num?)?.toInt() ?? 0xFF2B1752,
+      sidebarImagePath: (j['sidebar_image_path'] as Object?)?.toString(),
+      showHelperAgent: _asBool(j['show_helper_agent'], true),
+      defaultProvider:
+          (j['default_provider'] as Object?)?.toString() ?? 'muse',
+      defaultModel: (j['default_model'] as Object?)?.toString(),
+      density: (j['density'] as Object?)?.toString() ?? 'comfortable',
+      textScale:
+          (textScale < 0.85 || textScale > 1.3) ? 1.0 : textScale,
+      askBeforeOpeningWorkspace: _asBool(
+          j['ask_before_opening_workspace'], false),
+      userName: (j['user_name'] as Object?)?.toString() ?? 'طاها',
+      showAnnouncements: _asBool(j['show_announcements'], true),
+      defaultRequireVpn: _asBool(j['default_require_vpn'], false),
+    );
+  }
+
+  static bool _asBool(Object? v, bool fallback) {
+    if (v is bool) return v;
+    if (v is String) return v.toLowerCase() == 'true';
+    if (v is num) return v != 0;
+    return fallback;
+  }
+
   AppSettings copyWith({
     String? browserChoice,
     String? defaultRegion,
@@ -132,24 +184,65 @@ class AppSettingsStore {
   static const _defaultRequireVpnKey = 'turkbot_default_require_vpn';
   static const _storage = FlutterSecureStorage();
 
+  /// Single-blob key (L10). New saves write ONE JSON blob here;
+  /// the 14 legacy keys stay as a read fallback until the blob
+  /// has been verified written, then they are left stale (never
+  /// deleted — deleting them before the blob is proven would risk
+  /// losing settings on a failed write).
+  static const _blobKey = 'turkbot_settings_blob';
+  static const _blobBackupKey = 'turkbot_settings_blob.bak';
+
+  Future<String?> _readTimed(String key) => withTimeout(
+        _storage.read(key: key),
+        timeout: const Duration(seconds: 10),
+        onTimeout: () => null,
+      );
+
   Future<AppSettings> load() async {
-    final browser = await _storage.read(key: _browserKey) ?? 'chrome';
-    final region = await _storage.read(key: _regionKey) ?? 'US-TX';
-    final advanced = await _storage.read(key: _advancedModeKey);
-    final sidebarColor =
-        int.tryParse(await _storage.read(key: _sidebarColorKey) ?? '');
-    final sidebarImage = await _storage.read(key: _sidebarImageKey);
-    final helper = await _storage.read(key: _helperAgentKey);
-    final defaultProvider =
-        await _storage.read(key: _defaultProviderKey) ?? 'muse';
-    final defaultModel = await _storage.read(key: _defaultModelKey);
-    final density = await _storage.read(key: _densityKey) ?? 'comfortable';
-    final textScale =
-        double.tryParse(await _storage.read(key: _textScaleKey) ?? '');
-    final ask = await _storage.read(key: _askBeforeOpenKey);
-    final userName = await _storage.read(key: _userNameKey);
-    final showAnnouncements = await _storage.read(key: _showAnnouncementsKey);
-    final defaultRequireVpn = await _storage.read(key: _defaultRequireVpnKey);
+    // Prefer the single blob (L10).
+    try {
+      final blob = await _readTimed(_blobKey);
+      if (blob != null && blob.isNotEmpty) {
+        final decoded = jsonDecode(blob);
+        if (decoded is Map<String, dynamic>) {
+          return AppSettings.fromJson(decoded);
+        }
+      }
+    } catch (_) {
+      // Fall through to the legacy keys.
+    }
+    // Legacy path: 14 keys in PARALLEL with a timeout each (L10/L17),
+    // never 14 sequential awaits in a critical load chain.
+    final values = await Future.wait([
+      _readTimed(_browserKey),
+      _readTimed(_regionKey),
+      _readTimed(_advancedModeKey),
+      _readTimed(_sidebarColorKey),
+      _readTimed(_sidebarImageKey),
+      _readTimed(_helperAgentKey),
+      _readTimed(_defaultProviderKey),
+      _readTimed(_defaultModelKey),
+      _readTimed(_densityKey),
+      _readTimed(_textScaleKey),
+      _readTimed(_askBeforeOpenKey),
+      _readTimed(_userNameKey),
+      _readTimed(_showAnnouncementsKey),
+      _readTimed(_defaultRequireVpnKey),
+    ]);
+    final browser = values[0] ?? 'chrome';
+    final region = values[1] ?? 'US-TX';
+    final advanced = values[2];
+    final sidebarColor = int.tryParse(values[3] ?? '');
+    final sidebarImage = values[4];
+    final helper = values[5];
+    final defaultProvider = values[6] ?? 'muse';
+    final defaultModel = values[7];
+    final density = values[8] ?? 'comfortable';
+    final textScale = double.tryParse(values[9] ?? '');
+    final ask = values[10];
+    final userName = values[11];
+    final showAnnouncements = values[12];
+    final defaultRequireVpn = values[13];
     return AppSettings(
       browserChoice:
           (browser == 'kiwi' || browser == 'firefox') ? browser : 'chrome',
@@ -174,34 +267,51 @@ class AppSettingsStore {
     );
   }
 
+  /// One atomic-ish write (L10): a single JSON blob under one
+  /// key. The previous blob is kept under .bak first, so a kill
+  /// mid-write cannot leave a mixed old/new settings state (the
+  /// old 14-write save could). Legacy keys are ALSO written (best
+  /// effort, in parallel) so an older build reading this device
+  /// still sees the new values; load() prefers the blob.
   Future<void> save(AppSettings s) async {
-    await _storage.write(key: _browserKey, value: s.browserChoice);
-    await _storage.write(key: _regionKey, value: s.defaultRegion);
-    await _storage.write(
-        key: _advancedModeKey, value: s.advancedMode ? 'true' : 'false');
-    await _storage.write(
-        key: _sidebarColorKey, value: s.sidebarColor.toString());
-    if (s.sidebarImagePath == null) {
-      await _storage.delete(key: _sidebarImageKey);
-    } else {
-      await _storage.write(key: _sidebarImageKey, value: s.sidebarImagePath!);
+    final blob = jsonEncode(s.toJson());
+    final previous = await _readTimed(_blobKey);
+    if (previous != null && previous.isNotEmpty) {
+      await _storage.write(key: _blobBackupKey, value: previous);
     }
-    await _storage.write(
-        key: _helperAgentKey, value: s.showHelperAgent ? 'true' : 'false');
-    await _storage.write(key: _defaultProviderKey, value: s.defaultProvider);
-    if (s.defaultModel == null) {
-      await _storage.delete(key: _defaultModelKey);
-    } else {
-      await _storage.write(key: _defaultModelKey, value: s.defaultModel!);
+    await _storage.write(key: _blobKey, value: blob);
+    try {
+      await Future.wait([
+        _storage.write(key: _browserKey, value: s.browserChoice),
+        _storage.write(key: _regionKey, value: s.defaultRegion),
+        _storage.write(
+            key: _advancedModeKey, value: s.advancedMode ? 'true' : 'false'),
+        _storage.write(
+            key: _sidebarColorKey, value: s.sidebarColor.toString()),
+        if (s.sidebarImagePath == null)
+          _storage.delete(key: _sidebarImageKey)
+        else
+          _storage.write(key: _sidebarImageKey, value: s.sidebarImagePath!),
+        _storage.write(
+            key: _helperAgentKey,
+            value: s.showHelperAgent ? 'true' : 'false'),
+        _storage.write(key: _defaultProviderKey, value: s.defaultProvider),
+        if (s.defaultModel == null)
+          _storage.delete(key: _defaultModelKey)
+        else
+          _storage.write(key: _defaultModelKey, value: s.defaultModel!),
+        _storage.write(key: _densityKey, value: s.density),
+        _storage.write(key: _textScaleKey, value: s.textScale.toString()),
+        _storage.write(key: _askBeforeOpenKey,
+            value: s.askBeforeOpeningWorkspace ? 'true' : 'false'),
+        _storage.write(key: _userNameKey, value: s.userName),
+        _storage.write(key: _showAnnouncementsKey,
+            value: s.showAnnouncements ? 'true' : 'false'),
+        _storage.write(key: _defaultRequireVpnKey,
+            value: s.defaultRequireVpn ? 'true' : 'false'),
+      ]);
+    } catch (_) {
+      // Legacy mirror is best-effort; the blob already saved.
     }
-    await _storage.write(key: _densityKey, value: s.density);
-    await _storage.write(key: _textScaleKey, value: s.textScale.toString());
-    await _storage.write(key: _askBeforeOpenKey,
-        value: s.askBeforeOpeningWorkspace ? 'true' : 'false');
-    await _storage.write(key: _userNameKey, value: s.userName);
-    await _storage.write(key: _showAnnouncementsKey,
-        value: s.showAnnouncements ? 'true' : 'false');
-    await _storage.write(key: _defaultRequireVpnKey,
-        value: s.defaultRequireVpn ? 'true' : 'false');
   }
 }

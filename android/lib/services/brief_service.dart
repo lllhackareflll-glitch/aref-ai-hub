@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'api_client.dart';
 import 'reminder_service.dart';
 import 'remote_config_service.dart';
@@ -88,17 +90,25 @@ class BriefService {
       } catch (_) {}
 
       // Active announcement (null-safe: none active → no item).
+      // A stale cached copy (D40) is shown with its date, never
+      // silently dropped when offline.
       try {
         final announcement = await RemoteConfigService.fetchAnnouncement();
         if (announcement != null) {
+          final stale = RemoteConfigService.lastAnnouncementStale;
           items.add(BriefItem(
             title: announcement.title,
-            subtitle: announcement.body,
+            subtitle: announcement.body +
+                (stale && announcement.date.isNotEmpty
+                    ? ' (${announcement.date})'
+                    : ''),
             kind: 'announcement',
             refId: announcement.id,
           ));
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('BriefService: announcement load failed: $e');
+      }
     } catch (_) {
       // Never throw: return what was collected (possibly []).
     }

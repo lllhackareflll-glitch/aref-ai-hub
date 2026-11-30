@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpClient, Platform;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'proxy_service.dart';
 
 /// VPN / IP-leak guard for the per-account "only with VPN" kill switch.
 ///
@@ -25,7 +27,9 @@ import 'package:http/http.dart' as http;
 ///    -> false (the tunnel exits in Iran, or the "VPN" is not
 ///    routing traffic). Any other country -> true.
 /// 3. The IP lookup itself failed (no network / all services
-///    blocked) -> trust the transport flag alone.
+///    blocked) -> FAIL CLOSED (D6): the account stays blocked,
+///    unless the configured proxy is verified listening (extra
+///    (b)), or the user taps the explicit in-app override.
 ///
 /// Windows exception: connectivity_plus VPN detection on Windows is
 /// unreliable (it reports adapters, and a VPN often shows up as
@@ -107,8 +111,43 @@ class VpnGuardService {
 
   /// One service's lookup. Returns null on any failure (non-200,
   /// bad JSON, missing ip/country). Never throws.
+  /// On Windows, when the user enabled the VPN's local proxy, the
+  /// lookup is routed THROUGH that proxy (extra (b)): the plain
+  /// http.get used to bypass the WebView2 proxy env var and see
+  /// the real Iranian IP, wrongly blocking an account whose
+  /// WebView2 traffic WOULD go through the proxy.
   Future<IpInfo?> _fetchFrom(String url) async {
     try {
+      ProxySettings? proxy;
+      try {
+        proxy = await ProxyService.load().timeout(
+          const Duration(seconds: 5),
+        );
+      } catch (_) {
+        proxy = null;
+      }
+      if (proxy != null && proxy.enabled && Platform.isWindows) {
+        final client = HttpClient();
+        client.findProxy = (uri) =>
+            '${proxy!.type == 'socks5' ? 'SOCKS5' : 'PROXY'} '
+            '${proxy!.host}:${proxy!.port}';
+        client.connectionTimeout = _requestTimeout;
+        try {
+          final request = await client.getUrl(Uri.parse(url));
+          final response =
+              await request.close().timeout(_requestTimeout);
+          final body = await response
+              .transform(utf8.decoder)
+              .join()
+              .timeout(_requestTimeout);
+          if (response.statusCode != 200) return null;
+          final j = jsonDecode(body);
+          if (j is! Map<String, dynamic>) return null;
+          return _parseIpResponse(url, j);
+        } finally {
+          client.close();
+        }
+      }
       final r = await http.get(Uri.parse(url)).timeout(_requestTimeout);
       if (r.statusCode != 200) return null;
       final j = jsonDecode(r.body);
@@ -165,13 +204,35 @@ class VpnGuardService {
   /// is active AND the public exit IP is not Iranian. Never throws.
   /// On Windows the transport flag is unreliable (see the class doc),
   /// so the IP-country check decides there instead of fast-failing.
+  /// FAIL-CLOSED (D6): when the IP lookup itself fails, the old
+  /// code trusted the transport flag alone and let browsing
+  /// continue on an unverified IP. Now it returns false — EXCEPT
+  /// when the configured proxy is verified listening (extra (b)):
+  /// a proxy-only VPN whose IP services are all blocked is still
+  /// evidence the tunnel is up. That path is labelled
+  /// proxy-verified, never IP-verified; the explicit in-app
+  /// override is the escape hatch.
   Future<bool> isVpnActive() async {
     final vpnTransport = await _vpnTransportActive();
     final isWindows = defaultTargetPlatform == TargetPlatform.windows;
     if (!vpnTransport && !isWindows) return false; // fast fail (Android)
     final info = await fetchIpInfo();
-    if (info == null) return vpnTransport; // IP check failed: trust transport.
+    if (info == null) return _proxyIsUp();
     return !info.isIran;
+  }
+
+  /// True only when the user enabled a proxy AND something is
+  /// listening on it. Never throws.
+  Future<bool> _proxyIsUp() async {
+    try {
+      final proxy = await ProxyService.load().timeout(
+        const Duration(seconds: 5),
+      );
+      if (!proxy.enabled) return false;
+      return ProxyService.testProxy(proxy.host, proxy.port);
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Full status for the IP-checker UI: transport flag + public IP

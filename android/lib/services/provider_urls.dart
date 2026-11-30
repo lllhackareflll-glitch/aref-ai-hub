@@ -428,7 +428,9 @@ String providerStatusFor(List<AgentAccount> accounts, String slug,
     {bool hasApiKey = false}) {
   final info = providerInfoFor(slug);
   if (info != null && info.kind == 'api') {
-    return hasApiKey ? 'ready' : 'not_set_up';
+    // A stored key is NOT proof it works (D35): the app never
+    // calls any provider API. 'api_key' = key saved, not verified.
+    return hasApiKey ? 'api_key' : 'not_set_up';
   }
   final mine = accounts.where((a) => a.providerSlug == slug).toList();
   if (mine.any((a) => a.status == 'connected')) return 'ready';
@@ -445,7 +447,7 @@ String providerStatusLabel(String status) {
     case 'needs_attention':
       return 'نیاز به توجه';
     case 'api_key':
-      return 'نیاز به کلید API';
+      return 'کلید ذخیره شده (تایید نشده)';
     default:
       return 'تنظیم نشده';
   }

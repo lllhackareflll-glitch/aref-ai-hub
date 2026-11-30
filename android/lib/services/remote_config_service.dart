@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'license_service.dart';
@@ -7,6 +8,14 @@ import 'license_service.dart';
 /// Online prices + promo announcements, fetched from the GitHub
 /// repo so the Telegram bot (VPN5G_IRBOT) can change them and the
 /// app picks the new values up automatically — no app rebuild.
+///
+/// WARNING (D9): the repo is currently PRIVATE, so the
+/// unauthenticated raw.githubusercontent.com fetch below is ALWAYS
+/// 404 and the fallback prices are ALWAYS shown. Until the repo
+/// (or just prices.json / announcements.json) is made public, the
+/// fetch is authenticated, or the files move to a public host the
+/// bot can update, "the bot changes prices, the app picks them
+/// up" does NOT work — do not claim it in the UI or docs.
 ///
 /// Source files (repo root, branch main):
 /// - prices.json — plan code -> price string
@@ -29,6 +38,22 @@ class Announcement {
     required this.link,
     required this.date,
   });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'body': body,
+        'link': link,
+        'date': date,
+      };
+
+  factory Announcement.fromJson(Map<String, dynamic> j) => Announcement(
+        id: (j['id'] as Object?)?.toString() ?? '',
+        title: (j['title'] as Object?)?.toString() ?? '',
+        body: (j['body'] as Object?)?.toString() ?? '',
+        link: (j['link'] as Object?)?.toString() ?? '',
+        date: (j['date'] as Object?)?.toString() ?? '',
+      );
 }
 
 class RemoteConfigService {
@@ -83,29 +108,94 @@ class RemoteConfigService {
   static Map<String, String> _fallbackPrices() =>
       Map<String, String>.from(LicenseService.licensePrices);
 
+  /// Announcement cache (L5/D40): one network fetch per 24h at
+  /// most — the dashboard used to fetch it twice at startup and
+  /// again on every account change. Offline, the stale copy is
+  /// returned (its [Announcement.date] labels it downstream)
+  /// instead of silently dropping the brief row.
+  static const _announcementCacheKey = 'turkbot_announcement_cache';
+  static const _announcementCacheAtKey = 'turkbot_announcement_cache_at';
+  static const _announcementTtl = Duration(hours: 24);
+  static const _storage = FlutterSecureStorage();
+  static Announcement? _cachedAnnouncement;
+  static DateTime? _cachedAnnouncementAt;
+
+  /// True when the last fetchAnnouncement() returned a stale
+  /// cached copy (fetch failed). The brief labels it with its date.
+  static bool lastAnnouncementStale = false;
+
+  static Future<Announcement?> _readCachedAnnouncement() async {
+    if (_cachedAnnouncement != null) return _cachedAnnouncement;
+    try {
+      final raw = await _storage.read(key: _announcementCacheKey);
+      final atRaw = await _storage.read(key: _announcementCacheAtKey);
+      if (raw == null || raw.isEmpty) return null;
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic>) return null;
+      _cachedAnnouncement = Announcement.fromJson(data);
+      _cachedAnnouncementAt = DateTime.tryParse(atRaw ?? '');
+      return _cachedAnnouncement;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _writeCachedAnnouncement(
+      Announcement a) async {
+    _cachedAnnouncement = a;
+    _cachedAnnouncementAt = DateTime.now();
+    try {
+      await _storage.write(
+          key: _announcementCacheKey, value: jsonEncode(a.toJson()));
+      await _storage.write(
+          key: _announcementCacheAtKey,
+          value: DateTime.now().toIso8601String());
+    } catch (_) {
+      // Cache is best-effort; the live value was already returned.
+    }
+  }
+
   /// Fetch the active promo announcement. Returns null when there
-  /// is no active announcement (empty id) or on any failure.
+  /// is no active announcement (empty id). On any failure returns
+  /// the stale cached copy when one exists (D40).
   static Future<Announcement?> fetchAnnouncement() async {
+    lastAnnouncementStale = false;
+    final cached = await _readCachedAnnouncement();
+    if (cached != null &&
+        _cachedAnnouncementAt != null &&
+        DateTime.now().difference(_cachedAnnouncementAt!) <
+            _announcementTtl) {
+      return cached;
+    }
     try {
       final url = '$_announcementsUrl?t='
           '${DateTime.now().millisecondsSinceEpoch}';
       final res = await http
           .get(Uri.parse(url))
           .timeout(_timeout);
-      if (res.statusCode != 200) return null;
+      if (res.statusCode != 200) {
+        lastAnnouncementStale = cached != null;
+        return cached;
+      }
       final data = jsonDecode(res.body);
-      if (data is! Map) return null;
+      if (data is! Map) {
+        lastAnnouncementStale = cached != null;
+        return cached;
+      }
       final id = (data['id'] ?? '').toString().trim();
       if (id.isEmpty) return null;
-      return Announcement(
+      final announcement = Announcement(
         id: id,
         title: (data['title'] ?? '').toString(),
         body: (data['body'] ?? '').toString(),
         link: (data['link'] ?? '').toString(),
         date: (data['date'] ?? '').toString(),
       );
+      await _writeCachedAnnouncement(announcement);
+      return announcement;
     } catch (_) {
-      return null;
+      lastAnnouncementStale = cached != null;
+      return cached;
     }
   }
 }

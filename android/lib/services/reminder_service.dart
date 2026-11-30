@@ -2,13 +2,18 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'safe_decode.dart';
+
 /// One reminder: the app's real time-based automation.
 ///
 /// When the reminder's time arrives (and the app is open), it
 /// appears in "خلاصه روزت" (Your brief) and in the Automations
-/// screen. Nothing runs while the app is closed — there is no
-/// background service — and no agent is ever run automatically:
-/// a reminder is a note to the USER, shown at the right time.
+/// screen. NOTHING runs while the app is closed — there is no
+/// background service — so a due reminder while the app is closed
+/// simply never appears (D21). The Automations screen must say
+/// this next to the reminder list (label edit, same wording).
+/// No agent is ever run automatically: a reminder is a note to
+/// the USER, shown at the right time.
 class Reminder {
   final String id;
   final String title;
@@ -26,15 +31,18 @@ class Reminder {
     this.done = false,
   });
 
-  factory Reminder.fromJson(Map<String, dynamic> j) => Reminder(
-        id: j['id'] as String,
-        title: j['title'] as String,
-        message: j['message'] as String? ?? '',
-        agentId: j['agent_id'] as String?,
-        time: DateTime.tryParse(j['time'] as String? ?? '') ??
-            DateTime.now(),
-        done: j['done'] as bool? ?? false,
-      );
+  factory Reminder.fromJson(Map<String, dynamic> j) {
+    final id = safeStr(j['id']);
+    if (id.isEmpty) throw ArgumentError('reminder without id');
+    return Reminder(
+      id: id,
+      title: safeStr(j['title']),
+      message: safeStr(j['message']),
+      agentId: safeStrOrNull(j['agent_id']),
+      time: safeDate(j['time']),
+      done: safeBool(j['done']),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -50,17 +58,43 @@ class ReminderStore {
   static const _key = 'turkbot_reminders';
   static const _storage = FlutterSecureStorage();
 
+  static const _backupKey = 'turkbot_reminders.bak';
+
   Future<List<Reminder>> list() async {
     final raw = await _storage.read(key: _key);
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw) as List;
-      final items = list
-          .map((e) => Reminder.fromJson(e as Map<String, dynamic>))
-          .toList();
+      final items = <Reminder>[];
+      for (final e in list) {
+        try {
+          if (e is Map) {
+            items.add(Reminder.fromJson(Map<String, dynamic>.from(e)));
+          }
+        } catch (_) {
+          // One corrupt reminder is skipped, not fatal (L2).
+        }
+      }
       items.sort((a, b) => a.time.compareTo(b.time));
       return items;
     } catch (_) {
+      // Whole blob unreadable: last-good backup before [] (D2).
+      try {
+        final backup = await _storage.read(key: _backupKey);
+        if (backup != null && backup.isNotEmpty) {
+          final list = jsonDecode(backup) as List;
+          final items = <Reminder>[];
+          for (final e in list) {
+            try {
+              if (e is Map) {
+                items.add(
+                    Reminder.fromJson(Map<String, dynamic>.from(e)));
+              }
+            } catch (_) {}
+          }
+          if (items.isNotEmpty) return items;
+        }
+      } catch (_) {}
       return [];
     }
   }
@@ -73,7 +107,7 @@ class ReminderStore {
   }) async {
     final items = await list();
     final r = Reminder(
-      id: 'rem-${DateTime.now().millisecondsSinceEpoch}',
+      id: newId('rem'),
       title: title.trim(),
       message: message.trim(),
       agentId: agentId,
@@ -116,6 +150,10 @@ class ReminderStore {
   }
 
   Future<void> _save(List<Reminder> items) async {
+    final previous = await _storage.read(key: _key);
+    if (previous != null && previous.isNotEmpty) {
+      await _storage.write(key: _backupKey, value: previous);
+    }
     await _storage.write(
       key: _key,
       value: jsonEncode(items.map((r) => r.toJson()).toList()),

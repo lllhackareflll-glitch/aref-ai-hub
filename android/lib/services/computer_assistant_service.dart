@@ -969,15 +969,16 @@ class ComputerAssistantService {
   /// nothing matches — the UI then says so honestly and shows
   /// the catalog.
   static ComputerAction? matchCommand(String text) {
-    final t = text.trim();
+    final t = text.trim().toLowerCase();
     if (t.isEmpty) return null;
     ComputerAction? best;
     var bestLen = 0;
     for (final a in computerActions) {
       for (final k in a.keywords) {
-        if (t.contains(k) && k.length > bestLen) {
+        final keyword = k.toLowerCase();
+        if (t.contains(keyword) && keyword.length > bestLen) {
           best = a;
-          bestLen = k.length;
+          bestLen = keyword.length;
         }
       }
     }
@@ -989,15 +990,16 @@ class ComputerAssistantService {
   /// when nothing matches — the UI then says so honestly and
   /// shows the catalog.
   static SettingsPage? matchSettingsPage(String text) {
-    final t = text.trim();
+    final t = text.trim().toLowerCase();
     if (t.isEmpty) return null;
     SettingsPage? best;
     var bestLen = 0;
     for (final p in settingsPages) {
       for (final k in p.keywords) {
-        if (t.contains(k) && k.length > bestLen) {
+        final keyword = k.toLowerCase();
+        if (t.contains(keyword) && keyword.length > bestLen) {
           best = p;
-          bestLen = k.length;
+          bestLen = keyword.length;
         }
       }
     }
