@@ -111,6 +111,13 @@ class _MessengerScreenState extends State<MessengerScreen> {
   String _query = '';
   String? _selectedAgentId;
   String? _selectedConferenceId;
+
+  /// Narrow (phone) only: when true the home view (stats) is shown
+  /// instead of the agent list. The wide layout always shows the
+  /// sidebar + main pane, so the home view is reachable there via
+  /// _mainPane; on a phone the narrow build used to always show
+  /// _sidebar(), so tapping "خانه" did nothing visible.
+  bool _showHome = false;
   bool _showHiddenAgents = false;
   final Set<String> _expandedSections = {
     'agents',
@@ -580,19 +587,53 @@ class _MessengerScreenState extends State<MessengerScreen> {
         _selectedConferenceId = null;
       });
     } else {
-      // Narrow: go back to the EXISTING home route instead of
-      // pushing a fresh copy (D26 — every Home tap used to add a
-      // route, and Android back then walked duplicate homes).
-      // Already home: just clear the selection.
-      if (Navigator.of(context).canPop()) {
-        Navigator.of(context).popUntil((route) => route.isFirst);
-      } else {
-        setState(() {
-          _selectedAgentId = null;
-          _selectedConferenceId = null;
-        });
-      }
+      // Narrow (phone): the home view (stats) is NOT the sidebar —
+      // the narrow build used to always show _sidebar(), so tapping
+      // "خانه" only cleared the selection and nothing changed on
+      // screen. Show the home view instead (with its own back
+      // button to return to the list).
+      setState(() {
+        _selectedAgentId = null;
+        _selectedConferenceId = null;
+        _showHome = true;
+      });
     }
+  }
+
+  /// Narrow home view: the stats/brief page with a back button to
+  /// return to the agent list. (Wide shows it in the main pane.)
+  Widget _narrowHomeView() {
+    return Column(
+      children: [
+        Container(
+          height: 56,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: Colors.white.withOpacity(0.08)),
+            ),
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.arrow_back, color: Colors.white),
+                tooltip: 'بازگشت',
+                onPressed: () => setState(() => _showHome = false),
+              ),
+              const Text(
+                'خانه',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(child: _homeView()),
+      ],
+    );
   }
 
   Future<void> _selectAgent(AgentAccount a) async {
@@ -621,6 +662,9 @@ class _MessengerScreenState extends State<MessengerScreen> {
         _selectedConferenceId = null;
       });
     } else {
+      // Narrow: opening a chat leaves the home view (if it was
+      // showing) so that coming back shows the agent list.
+      setState(() => _showHome = false);
       await Navigator.push(
         context,
         MaterialPageRoute(
@@ -649,6 +693,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
         _selectedAgentId = null;
       });
     } else {
+      setState(() => _showHome = false);
       await Navigator.push(
         context,
         MaterialPageRoute(
@@ -2211,6 +2256,9 @@ class _MessengerScreenState extends State<MessengerScreen> {
                   _query = '';
                   _searchController.clear();
                   _expandedSections.add('agents');
+                  // Narrow: the sections live in the list, so
+                  // leave the home view to show them.
+                  _showHome = false;
                 });
               },
             ),
@@ -2224,6 +2272,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
                   _query = '';
                   _searchController.clear();
                   _expandedSections.add('groups');
+                  _showHome = false;
                 });
               },
             ),
@@ -2241,6 +2290,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
                   _query = '';
                   _searchController.clear();
                   _expandedSections.add('groups');
+                  _showHome = false;
                 });
               },
             ),
@@ -2761,7 +2811,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
                         Expanded(child: _mainPane()),
                       ],
                     )
-                  : _sidebar(),
+                  : (_showHome ? _narrowHomeView() : _sidebar()),
             ),
           ),
         ),
