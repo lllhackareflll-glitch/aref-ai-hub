@@ -1,12 +1,24 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// Offline license system for TurkBot.
+/// Offline license system for TurkBot — DEVICE-BOUND, single-use keys.
 ///
 /// A user buys a license key from the Telegram bot VPN5G_IRBOT
 /// (https://t.me/VPN5G_IRBOT). The bot is the ONLY issuer; validation
 /// is fully offline — no server, no network, no new dependency.
+///
+/// A key works on ONE device only. The bot generates the key for a
+/// specific device id (the app sends its device id to the bot via the
+/// deep link `t.me/VPN5G_IRBOT?start=<deviceId>`), and the checksum
+/// binds the key to that device: FNV-1a over
+/// `secret + payload + deviceId`. The app recomputes the checksum
+/// with its OWN device id; a key made for another device does not
+/// match and is rejected. Sharing a key therefore does not work —
+/// each device needs its own key from the bot.
 ///
 /// Key format: `TB-XXXX-XXXX-XXXX` — 12 characters after the `TB-`
 /// prefix, in 3 groups of 4. The first 8 characters are the payload
@@ -17,10 +29,18 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// number of days from 2026-01-01 to the expiry date.
 ///
 /// Checksum: FNV-1a 32-bit over the UTF-8 bytes of
-/// `secret + payload`, where secret is [_secret] (the bot must use
-/// the SAME secret). The low 16 bits are rendered as 4 uppercase
-/// hex characters. A single mistyped character breaks the checksum,
-/// so typos are caught without any server round-trip.
+/// `secret + payload + deviceId`, where secret is [_secret] (the bot
+/// must use the SAME secret and the SAME device id). The low 16 bits
+/// are rendered as 4 uppercase hex characters. A single mistyped
+/// character breaks the checksum, so typos are caught without any
+/// server round-trip.
+///
+/// Legacy keys (generated before device binding, e.g. the test keys
+/// TB-AAAA-JFU2-735D and TB-AAAA-SKOB-3595) no longer activate: their
+/// checksum was computed WITHOUT a device id, so they fail the
+/// device-bound check and are rejected with the "not issued for your
+/// device" message. New device-bound test keys must be issued by the
+/// bot for the user's own device id.
 ///
 /// Plans: 1 = 30 days, 2 = 90 days, 6 = 180 days (6 months, the
 /// standard/real license), 3 = 365 days, 9 = lifetime
@@ -42,6 +62,63 @@ class LicenseService {
   /// enforcement the app must check each key online (future step).
   static String get _secret =>
       utf8.decode(base64Decode('VHVya0JvdC1MaWNlbnNlLVZQTjVHLTIwMjY='));
+
+  /// Storage key for the fallback device id (shared with
+  /// TrialService.getDeviceId, so both return the same id when the
+  /// platform id is unavailable).
+  static const _deviceIdKey = 'turkbot_device_id';
+
+  static String? _cachedDeviceId;
+
+  /// Stable per-device identifier — the same id TrialService uses.
+  /// Duplicated here (instead of importing TrialService) because
+  /// TrialService imports LicenseService; a circular import would
+  /// break the build.
+  ///
+  /// Android: the Android ID (Settings.Secure.ANDROID_ID); Windows:
+  /// the machine device ID. Both are stable per device and survive
+  /// clearing app data. Fallback (only when the platform id is
+  /// unavailable): a random UUID stored in secure storage, which
+  /// does NOT survive clearing app data.
+  static Future<String> _deviceId() async {
+    final cached = _cachedDeviceId;
+    if (cached != null && cached.isNotEmpty) return cached;
+    try {
+      final info = DeviceInfoPlugin();
+      if (Platform.isAndroid) {
+        final android = await info.androidInfo;
+        if (android.id.isNotEmpty) {
+          _cachedDeviceId = android.id;
+          return android.id;
+        }
+      } else if (Platform.isWindows) {
+        final windows = await info.windowsInfo;
+        if (windows.deviceId.isNotEmpty) {
+          _cachedDeviceId = windows.deviceId;
+          return windows.deviceId;
+        }
+      }
+    } catch (_) {
+      // Platform ID unavailable: fall through to the stored UUID.
+    }
+    var stored = await _storage.read(key: _deviceIdKey);
+    if (stored == null || stored.isEmpty) {
+      stored = _randomId();
+      await _storage.write(key: _deviceIdKey, value: stored);
+    }
+    _cachedDeviceId = stored;
+    return stored;
+  }
+
+  static String _randomId() {
+    final r = Random.secure();
+    final bytes = List<int>.generate(16, (_) => r.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  /// This device's stable id, for the UI (LicenseScreen shows it so
+  /// the user can copy it to the bot) and for callers that need it.
+  static Future<String> deviceId() => _deviceId();
 
   /// Base32 alphabet (RFC 4648): A-Z plus 2-7.
   static const _base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -108,9 +185,24 @@ class LicenseService {
     return hash;
   }
 
-  /// Checksum for a payload: low 16 bits of FNV-1a(secret + payload),
-  /// as 4 uppercase hex characters, zero-padded.
-  static String _checksumHex(String payload) {
+  /// Device-bound checksum for a payload: low 16 bits of
+  /// FNV-1a(secret + payload + deviceId), as 4 uppercase hex
+  /// characters, zero-padded. The device id binds the key to one
+  /// device: the bot must generate the key with the SAME device id
+  /// (it receives it from the deep link), and the app recomputes
+  /// the checksum with its own device id. Same formula as the
+  /// bot's bot_license_generator.checksum_hex (Python).
+  static String _checksumHex(String payload, String deviceId) {
+    final hash = _fnv1a32(_secret + payload + deviceId);
+    return (hash & 0xFFFF).toRadixString(16).padLeft(4, '0').toUpperCase();
+  }
+
+  /// Legacy checksum (before device binding): FNV-1a(secret +
+  /// payload) only. Used ONLY to recognise a real-but-legacy key
+  /// (or a key bound to another device) so validate() can give the
+  /// specific "not issued for your device" message instead of the
+  /// generic "wrong code" error. A legacy match is still REJECTED.
+  static String _legacyChecksumHex(String payload) {
     final hash = _fnv1a32(_secret + payload);
     return (hash & 0xFFFF).toRadixString(16).padLeft(4, '0').toUpperCase();
   }
@@ -143,6 +235,14 @@ class LicenseService {
   }
 
   /// Validate a key string. Never throws.
+  ///
+  /// Device-bound: the checksum must match FNV-1a(secret + payload
+  /// + this device's id). When the device-bound check fails, the
+  /// legacy checksum (secret + payload, no device) is also tried:
+  /// if THAT matches, the key is real but was issued for another
+  /// device (or is a pre-device-binding legacy key) — it is still
+  /// REJECTED, only the message tells the user to get a key made
+  /// for their own device from the bot.
   Future<LicenseResult> validate(String key) async {
     final norm = normalise(key);
     if (norm.length != 12) {
@@ -165,7 +265,15 @@ class LicenseService {
         error: 'فرمت لایسنس درست نیست. کلید باید به شکل TB-XXXX-XXXX-XXXX باشد.',
       );
     }
-    if (_checksumHex(payload) != checksum) {
+    final deviceId = await _deviceId();
+    if (_checksumHex(payload, deviceId) != checksum) {
+      if (_legacyChecksumHex(payload) == checksum) {
+        return const LicenseResult(
+          valid: false,
+          error:
+              'این لایسنس برای دستگاه شما صادر نشده است. از ربات یک لایسنس مخصوص دستگاه خود بگیرید.',
+        );
+      }
       return const LicenseResult(
         valid: false,
         error: 'لایسنس معتبر نیست — کد اشتباه است. کلید را دوباره بررسی کنید.',

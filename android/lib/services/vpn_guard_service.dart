@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -16,12 +17,15 @@ import 'package:http/http.dart' as http;
 /// Check order in [isVpnActive]:
 /// 1. connectivity_plus: is a `vpn` transport in the active list?
 ///    No -> false immediately, no network call spent (Android).
-/// 2. VPN transport up -> look up the public IP country (ipapi.co,
-///    free, no key, 6s timeout). Country IR -> false (the tunnel
-///    exits in Iran, or the "VPN" is not routing traffic).
-///    Any other country -> true.
-/// 3. The IP lookup itself failed (no network / API blocked) ->
-///    trust the transport flag alone.
+/// 2. VPN transport up -> look up the public IP country. The lookup
+///    tries three free services IN PARALLEL (ipapi.co, ip-api.com,
+///    ipinfo.io) and takes the FIRST success, so one blocked or
+///    rate-limited service can no longer fail the whole check
+///    (the old single ipapi.co lookup did exactly that). Country IR
+///    -> false (the tunnel exits in Iran, or the "VPN" is not
+///    routing traffic). Any other country -> true.
+/// 3. The IP lookup itself failed (no network / all services
+///    blocked) -> trust the transport flag alone.
 ///
 /// Windows exception: connectivity_plus VPN detection on Windows is
 /// unreliable (it reports adapters, and a VPN often shows up as
@@ -60,27 +64,90 @@ class VpnStatus {
 }
 
 class VpnGuardService {
-  static const _ipApiUrl = 'https://ipapi.co/json/';
-  static const _timeout = Duration(seconds: 6);
+  /// Three independent free IP-lookup services (no key needed).
+  /// Tried in parallel; the first success wins.
+  static const _ipServiceUrls = <String>[
+    'https://ipapi.co/json/',
+    'https://ip-api.com/json/',
+    'https://ipinfo.io/json',
+  ];
 
-  /// Current public IP + country, or null when the lookup fails.
+  /// Per-service request timeout.
+  static const _requestTimeout = Duration(seconds: 10);
+
+  /// Overall timeout for the whole parallel lookup.
+  static const _overallTimeout = Duration(seconds: 12);
+
+  /// Current public IP + country, or null when EVERY lookup fails.
+  /// Tries all three services in parallel and returns the FIRST
+  /// success, so one blocked/rate-limited service can no longer
+  /// leave the user with "آی‌پی خوانده نشد." while the VPN is on.
   /// Never throws.
   Future<IpInfo?> fetchIpInfo() async {
+    final completer = Completer<IpInfo?>();
+    var pending = _ipServiceUrls.length;
+    void done(IpInfo? info) {
+      if (completer.isCompleted) return;
+      if (info != null) {
+        completer.complete(info);
+        return;
+      }
+      pending--;
+      if (pending <= 0) completer.complete(null);
+    }
+
+    for (final url in _ipServiceUrls) {
+      _fetchFrom(url).then(done, onError: (_) => done(null));
+    }
+    return completer.future.timeout(
+      _overallTimeout,
+      onTimeout: () => null,
+    );
+  }
+
+  /// One service's lookup. Returns null on any failure (non-200,
+  /// bad JSON, missing ip/country). Never throws.
+  Future<IpInfo?> _fetchFrom(String url) async {
     try {
-      final r = await http.get(Uri.parse(_ipApiUrl)).timeout(_timeout);
+      final r = await http.get(Uri.parse(url)).timeout(_requestTimeout);
       if (r.statusCode != 200) return null;
-      final j = jsonDecode(r.body) as Map<String, dynamic>;
-      final ip = (j['ip'] as String?)?.trim() ?? '';
-      final cc = (j['country_code'] as String?)?.trim() ?? '';
-      if (ip.isEmpty || cc.isEmpty) return null;
-      return IpInfo(
-        ip: ip,
-        countryCode: cc.toUpperCase(),
-        countryName: (j['country_name'] as String?)?.trim() ?? cc,
-      );
+      final j = jsonDecode(r.body);
+      if (j is! Map<String, dynamic>) return null;
+      return _parseIpResponse(url, j);
     } catch (_) {
       return null;
     }
+  }
+
+  /// Parse one service's JSON into an IpInfo, or null when the
+  /// response is missing the ip or the country code.
+  /// - ipapi.co:   {ip, country_code, country_name}
+  /// - ip-api.com: {query (the IP), countryCode, country (name)}
+  /// - ipinfo.io:  {ip, country (2-letter CODE, no name)} — the code
+  ///   is used for both countryCode and countryName.
+  static IpInfo? _parseIpResponse(String url, Map<String, dynamic> j) {
+    String ip = '';
+    String cc = '';
+    String name = '';
+    if (url.contains('ip-api.com')) {
+      ip = (j['query'] as String?)?.trim() ?? '';
+      cc = (j['countryCode'] as String?)?.trim() ?? '';
+      name = (j['country'] as String?)?.trim() ?? '';
+    } else if (url.contains('ipinfo.io')) {
+      ip = (j['ip'] as String?)?.trim() ?? '';
+      cc = (j['country'] as String?)?.trim() ?? '';
+      name = cc;
+    } else {
+      ip = (j['ip'] as String?)?.trim() ?? '';
+      cc = (j['country_code'] as String?)?.trim() ?? '';
+      name = (j['country_name'] as String?)?.trim() ?? '';
+    }
+    if (ip.isEmpty || cc.isEmpty) return null;
+    return IpInfo(
+      ip: ip,
+      countryCode: cc.toUpperCase(),
+      countryName: name.isEmpty ? cc.toUpperCase() : name,
+    );
   }
 
   Future<bool> _vpnTransportActive() async {
