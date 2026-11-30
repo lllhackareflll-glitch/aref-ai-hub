@@ -22,7 +22,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// hex characters. A single mistyped character breaks the checksum,
 /// so typos are caught without any server round-trip.
 ///
-/// Plans: 1 = 30 days, 2 = 90 days, 3 = 365 days, 9 = lifetime
+/// Plans: 1 = 30 days, 2 = 90 days, 6 = 180 days (6 months, the
+/// standard/real license), 3 = 365 days, 9 = lifetime
 /// (expiry 2099-12-31, never expires).
 ///
 /// The app stores only the user's own activated key, in encrypted
@@ -51,9 +52,26 @@ class LicenseService {
   static const Map<String, int?> planDurations = {
     '1': 30,
     '2': 90,
+    '6': 180,
     '3': 365,
     '9': null,
   };
+
+  /// Prices, set by the Telegram bot (VPN5G_IRBOT). The app only
+  /// displays them — it never invents a price. A value of '—'
+  /// means "ask the bot". The parent fills in real prices when the
+  /// user provides them. Key = plan code.
+  static const Map<String, String> licensePrices = {
+    '1': '—',
+    '2': '—',
+    '6': '—',
+    '3': '—',
+    '9': '—',
+  };
+
+  /// Plan codes in the order the pricing table shows them.
+  /// Plan 6 (6 months) is the standard/real license.
+  static const List<String> planOrder = ['1', '2', '6', '3', '9'];
 
   /// Persian display name for a plan code.
   static String planDisplayName(String code) {
@@ -62,6 +80,8 @@ class LicenseService {
         return '۳۰ روزه';
       case '2':
         return '۹۰ روزه';
+      case '6':
+        return '۶ ماهه';
       case '3':
         return '۱ ساله (۳۶۵ روز)';
       case '9':
@@ -89,19 +109,6 @@ class LicenseService {
     return (hash & 0xFFFF).toRadixString(16).padLeft(4, '0').toUpperCase();
   }
 
-  /// Encode a non-negative integer as base32, left-padded with 'A'
-  /// (value 0) to [length] characters.
-  static String _base32Encode(int value, int length) {
-    if (value == 0) return 'A' * length;
-    final chars = <String>[];
-    var v = value;
-    while (v > 0) {
-      chars.add(_base32Alphabet[v % 32]);
-      v ~/= 32;
-    }
-    return chars.reversed.join().padLeft(length, 'A');
-  }
-
   /// Decode a base32 string (RFC 4648 alphabet) to an integer.
   /// Returns -1 when a character is not in the alphabet.
   static int _base32Decode(String s) {
@@ -112,13 +119,6 @@ class LicenseService {
       value = value * 32 + index;
     }
     return value;
-  }
-
-  /// The payload string for a (plan, expiry) pair: 8 base32 chars.
-  static String _payloadFor(String planCode, DateTime expiry) {
-    final expiryDays = expiry.difference(_epoch).inDays;
-    final value = int.parse(planCode) * 100000 + expiryDays;
-    return _base32Encode(value, 8);
   }
 
   /// Normalise a user-typed key: uppercase, strip spaces and dashes.
