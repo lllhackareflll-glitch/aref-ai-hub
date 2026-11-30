@@ -139,6 +139,22 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     } catch (_) {
       _injectJs = '';
     }
+    // If the platform WebView itself is unusable (WebView2 missing
+    // or broken on Windows), do NOT create a controller — creating
+    // one crashes the whole app with "Null check operator used on a
+    // null value". Show the blocked view with the WebView2 message
+    // instead, so the user can install it and retry.
+    if (!await ProfileBrowserService.webViewAvailable) {
+      if (mounted) {
+        setState(() {
+          _initializing = false;
+          _blocked = true;
+          _loading = false;
+          _errorText = 'WebView2 missing';
+        });
+      }
+      return;
+    }
     WebViewController? controller;
     try {
       // Try the isolated profile first. Every step has a timeout: a
@@ -720,8 +736,15 @@ class _BlockedView extends StatelessWidget {
             errorText.contains('ERR_NAME_NOT_RESOLVED') ||
             errorText.contains('ERR_INTERNET_DISCONNECTED') ||
             errorText.contains('ERR_CONNECTION'));
+    // WebView2 itself is missing or broken on this PC: no in-app
+    // browser can work at all. This must say so plainly (and offer
+    // the download) instead of claiming the service blocked it.
+    final isWebView2Missing = errorText.contains('WebView2');
     final String headline;
-    if (isCacheMiss) {
+    if (isWebView2Missing) {
+      headline =
+          'مرورگر داخلی باز نشد — Microsoft Edge WebView2 Runtime روی کامپیوتر نصب نیست یا خراب است. آن را نصب کنید و «تلاش دوباره» را بزنید.';
+    } else if (isCacheMiss) {
       headline =
           'صفحه باز نشد. «تلاش دوباره» را بزنید یا در مرورگر خارجی باز کنید.';
     } else if (isNetworkTimeout) {
@@ -763,6 +786,16 @@ class _BlockedView extends StatelessWidget {
                 onPressed: onRetry,
                 child: const Text('تلاش دوباره'),
               ),
+              if (isWebView2Missing) ...[
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  onPressed: () => launchUrl(
+                      Uri.parse(
+                          'https://go.microsoft.com/fwlink/p/?LinkId=2124703'),
+                      mode: LaunchMode.externalApplication),
+                  child: const Text('دانلود WebView2 Runtime'),
+                ),
+              ],
               const SizedBox(height: 12),
               ElevatedButton(
                 onPressed: () => openExternalForAccount(context, account),
