@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'screens/dashboard_screen.dart';
 import 'screens/license_screen.dart';
+import 'screens/messenger_screen.dart';
 import 'services/license_service.dart';
 import 'services/trial_service.dart';
 
@@ -104,10 +104,10 @@ class _RootGateState extends State<_RootGate> {
       );
     }
     if (licensed == true) {
-      return const DashboardScreen();
+      return const MessengerScreen();
     }
     if (_trialActive && !_showLicense) {
-      return DashboardScreen(
+      return MessengerScreen(
         trialMode: true,
         onTrialExpired: _check,
         onGoToLicense: () => setState(() => _showLicense = true),
