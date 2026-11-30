@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'screens/license_screen.dart';
 import 'screens/messenger_screen.dart';
@@ -119,9 +120,22 @@ class _RootGate extends StatefulWidget {
 
 class _RootGateState extends State<_RootGate> {
   final _license = LicenseService();
+  static const _storage = FlutterSecureStorage();
+  /// Finding 30: cached trial flag, written whenever the trial
+  /// status is positively known. On a timeout the gate falls back
+  /// to this instead of showing the license wall on no evidence.
+  static const _cachedTrialKey = 'turkbot_trial_active_cached';
   bool? _licensed; // null = still checking
   bool _trialActive = false;
   bool _showLicense = false; // user tapped "get license" in the trial banner
+  /// Finding 30: the trial was entered from the cached flag after
+  /// a timeout — show a non-blocking "در حال بررسی…" state with a
+  /// Retry button instead of pretending the check succeeded.
+  bool _checkingTimedOut = false;
+  /// Finding 30: the check timed out with no cached trial to fall
+  /// back on — show a checking screen with Retry, never the
+  /// license wall on a timeout alone.
+  bool _checkTimedOut = false;
 
   @override
   void initState() {
@@ -138,8 +152,18 @@ class _RootGateState extends State<_RootGate> {
     // to spin forever too — catch only handles throws (L7). The
     // whole check gets a 10s budget with one retry; on timeout the
     // license screen shows instead of a spinner.
+    //
+    // Finding 30: a timeout is NOT evidence of "no license, no
+    // trial". Only a check that positively returns licensed=false
+    // and trial=false shows the license wall. On timeout the gate
+    // falls back to the cached trial flag (written whenever the
+    // trial status was positively known); a cached active trial
+    // enters trial mode with a "در حال بررسی…" state + Retry, and
+    // a timeout with no cache shows a checking screen with Retry.
     bool licensed = false;
     bool trial = false;
+    bool timedOut = false;
+    bool positiveResult = false;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         licensed = await _license.hasValidLicense().timeout(
@@ -156,23 +180,38 @@ class _RootGateState extends State<_RootGate> {
           trial = await TrialService.isTrialActive(licensed: licensed)
               .timeout(const Duration(seconds: 10));
         }
+        positiveResult = true;
         break;
       } on TimeoutException {
         licensed = false;
         trial = false;
+        timedOut = true;
         // Retry once; the next pass is the last chance before
-        // falling through to the license screen.
+        // falling back to the cached trial flag.
       } catch (_) {
         licensed = false;
         trial = false;
         break;
       }
     }
+    if (positiveResult) {
+      try {
+        await _storage.write(
+            key: _cachedTrialKey, value: trial ? 'true' : 'false');
+      } catch (_) {}
+    } else if (timedOut) {
+      try {
+        final cached = await _storage.read(key: _cachedTrialKey);
+        if (cached == 'true') trial = true;
+      } catch (_) {}
+    }
     if (mounted) {
       setState(() {
         _licensed = licensed;
         _trialActive = trial;
         _showLicense = false;
+        _checkingTimedOut = timedOut && trial;
+        _checkTimedOut = timedOut && !positiveResult && !trial;
       });
     }
   }
@@ -185,14 +224,85 @@ class _RootGateState extends State<_RootGate> {
         body: Center(child: CircularProgressIndicator()),
       );
     }
+    // Finding 30: timed out with nothing cached — a checking
+    // screen with Retry, never the license wall on a timeout.
+    if (_checkTimedOut) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                const Text(
+                  'در حال بررسی وضعیت لایسنس…',
+                  style: TextStyle(fontSize: 16),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'بررسی طول کشید؛ هنوز مشخص نیست لایسنس دارید یا نه.',
+                  style: TextStyle(color: Colors.grey),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: _check,
+                  child: const Text('تلاش دوباره'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     if (licensed == true) {
       return const MessengerScreen();
     }
     if (_trialActive && !_showLicense) {
-      return MessengerScreen(
+      final messenger = MessengerScreen(
         trialMode: true,
         onTrialExpired: _check,
         onGoToLicense: () => setState(() => _showLicense = true),
+      );
+      if (!_checkingTimedOut) return messenger;
+      // Trial entered from the cached flag after a timeout:
+      // non-blocking "checking…" banner with Retry on top.
+      return Scaffold(
+        body: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              color: const Color(0xFF4A3600),
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child:
+                        CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'در حال بررسی وضعیت لایسنس…',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _check,
+                    child: const Text('تلاش دوباره'),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(child: messenger),
+          ],
+        ),
       );
     }
     return LicenseScreen(
@@ -259,7 +369,14 @@ class _StartupErrorView extends StatelessWidget {
               ],
               const SizedBox(height: 16),
               ElevatedButton(
-                onPressed: () => runApp(const ArefAiHubApp()),
+                // Finding 23: a retry is a fresh startup — reset
+                // the flag first so a second startup error is
+                // again treated as a startup error (error screen),
+                // not as a post-startup SnackBar.
+                onPressed: () {
+                  _startupComplete = false;
+                  runApp(const ArefAiHubApp());
+                },
                 child: const Text('تلاش دوباره'),
               ),
             ],
@@ -376,7 +493,12 @@ class _StartupErrorApp extends StatelessWidget {
                   const SizedBox(height: 12),
                 ],
                 ElevatedButton(
-                  onPressed: () => runApp(const ArefAiHubApp()),
+                  // Finding 23: a retry is a fresh startup — reset
+                  // the flag first (see _StartupErrorView).
+                  onPressed: () {
+                    _startupComplete = false;
+                    runApp(const ArefAiHubApp());
+                  },
                   child: const Text('تلاش دوباره'),
                 ),
               ],
