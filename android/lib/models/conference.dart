@@ -20,12 +20,17 @@ class DiscussionTurn {
     required this.createdAt,
   });
 
-  factory DiscussionTurn.fromJson(Map<String, dynamic> j) => DiscussionTurn(
-        id: j['id'] as String,
-        accountId: j['account_id'] as String,
+  /// Lenient decode: wrong-typed fields fall back to defaults
+  /// instead of throwing, so one bad stored turn cannot kill a
+  /// whole room (see ConferenceRoom.fromJson, which skips bad turns).
+  factory DiscussionTurn.fromJson(Map<String, dynamic> j) =>
+      DiscussionTurn(
+        id: (j['id'] as Object?)?.toString() ?? '',
+        accountId: (j['account_id'] as Object?)?.toString() ?? 'user',
         round: (j['round'] as num?)?.toInt() ?? 1,
-        text: j['text'] as String,
-        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ??
+        text: (j['text'] as Object?)?.toString() ?? '',
+        createdAt: DateTime.tryParse(
+                (j['created_at'] as Object?)?.toString() ?? '') ??
             DateTime.now(),
       );
 
@@ -125,26 +130,44 @@ class ConferenceRoom {
         currentRound: currentRound ?? this.currentRound,
       );
 
-  factory ConferenceRoom.fromJson(Map<String, dynamic> j) => ConferenceRoom(
-        id: j['id'] as String,
-        title: j['title'] as String,
-        brief: j['brief'] as String,
-        memberIds: (j['member_ids'] as List).map((e) => e as String).toList(),
-        conclusions: (j['conclusions'] as Map<String, dynamic>? ?? {})
-            .map((k, v) => MapEntry(k, v as String)),
-        executorId: j['executor_id'] as String?,
-        supervisorId: j['supervisor_id'] as String?,
-        chiefId: j['chief_id'] as String?,
-        status: j['status'] as String? ?? 'open',
-        stage: j['stage'] as String? ?? 'discussion',
-        turns: (j['turns'] as List? ?? [])
-            .map((e) => DiscussionTurn.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        votes: (j['votes'] as Map<String, dynamic>? ?? {})
-            .map((k, v) => MapEntry(k, v as String)),
-        finalConclusion: j['final_conclusion'] as String?,
-        currentRound: (j['current_round'] as num?)?.toInt() ?? 1,
-      );
+  /// Lenient decode: wrong-typed or missing optional fields fall
+  /// back to defaults; a malformed turn is skipped, not fatal.
+  /// Only a missing/empty id is truly unusable and throws —
+  /// decodeList skips such an entry instead of failing the list.
+  factory ConferenceRoom.fromJson(Map<String, dynamic> j) {
+    final id = (j['id'] as Object?)?.toString() ?? '';
+    if (id.isEmpty) throw ArgumentError('room without id');
+    final turns = <DiscussionTurn>[];
+    for (final e in (j['turns'] as List? ?? [])) {
+      try {
+        if (e is Map) {
+          turns.add(
+              DiscussionTurn.fromJson(Map<String, dynamic>.from(e)));
+        }
+      } catch (_) {
+        // One bad stored turn is skipped, not fatal.
+      }
+    }
+    return ConferenceRoom(
+      id: id,
+      title: (j['title'] as Object?)?.toString() ?? '',
+      brief: (j['brief'] as Object?)?.toString() ?? '',
+      memberIds:
+          (j['member_ids'] as List? ?? []).map((e) => e.toString()).toList(),
+      conclusions: (j['conclusions'] as Map? ?? {})
+          .map((k, v) => MapEntry(k.toString(), v.toString())),
+      executorId: (j['executor_id'] as Object?)?.toString(),
+      supervisorId: (j['supervisor_id'] as Object?)?.toString(),
+      chiefId: (j['chief_id'] as Object?)?.toString(),
+      status: (j['status'] as Object?)?.toString() ?? 'open',
+      stage: (j['stage'] as Object?)?.toString() ?? 'discussion',
+      turns: turns,
+      votes: (j['votes'] as Map? ?? {})
+          .map((k, v) => MapEntry(k.toString(), v.toString())),
+      finalConclusion: (j['final_conclusion'] as Object?)?.toString(),
+      currentRound: (j['current_round'] as num?)?.toInt() ?? 1,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -168,7 +191,25 @@ class ConferenceRoom {
 
   static List<ConferenceRoom> decodeList(String raw) {
     if (raw.isEmpty) return [];
-    final list = jsonDecode(raw) as List;
-    return list.map((e) => ConferenceRoom.fromJson(e)).toList();
+    // A corrupt stored list (or one bad room) must not kill the
+    // whole conference list: skip bad entries, return [] if the
+    // list itself is unreadable.
+    try {
+      final list = jsonDecode(raw) as List;
+      final out = <ConferenceRoom>[];
+      for (final e in list) {
+        try {
+          if (e is Map) {
+            out.add(
+                ConferenceRoom.fromJson(Map<String, dynamic>.from(e)));
+          }
+        } catch (_) {
+          // One corrupt stored room is skipped, not fatal.
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
   }
 }

@@ -155,23 +155,32 @@ class AgentAccount {
             clearInstructions ? null : (instructions ?? this.instructions),
       );
 
-  factory AgentAccount.fromJson(Map<String, dynamic> j) => AgentAccount(
-        id: j['id'] as String,
-        providerSlug: j['provider_slug'] as String,
-        displayName: j['display_name'] as String,
-        status: j['status'] as String? ?? 'needs_login',
-        region: j['region'] as String? ?? 'US-TX',
-        websiteUrl: j['website_url'] as String?,
-        browser: j['browser'] as String? ?? 'auto',
-        requireVpn: j['require_vpn'] as bool? ?? false,
-        model: j['model'] as String?,
-        departmentId: j['department_id'] as String?,
-        pinned: j['pinned'] as bool? ?? false,
-        hidden: j['hidden'] as bool? ?? false,
-        unread: j['unread'] as bool? ?? false,
-        avatarColor: (j['avatar_color'] as num?)?.toInt(),
-        instructions: j['instructions'] as String?,
-      );
+  /// Lenient decode: wrong-typed or missing optional fields fall
+  /// back to defaults instead of throwing. Only a missing/empty id
+  /// is truly unusable and throws — callers skip such an entry
+  /// (see ApiClient) instead of failing the whole list.
+  factory AgentAccount.fromJson(Map<String, dynamic> j) {
+    final id = (j['id'] as Object?)?.toString() ?? '';
+    if (id.isEmpty) throw ArgumentError('account without id');
+    return AgentAccount(
+      id: id,
+      providerSlug:
+          (j['provider_slug'] as Object?)?.toString() ?? 'generic',
+      displayName: (j['display_name'] as Object?)?.toString() ?? '',
+      status: (j['status'] as Object?)?.toString() ?? 'needs_login',
+      region: (j['region'] as Object?)?.toString() ?? 'US-TX',
+      websiteUrl: (j['website_url'] as Object?)?.toString(),
+      browser: (j['browser'] as Object?)?.toString() ?? 'auto',
+      requireVpn: j['require_vpn'] as bool? ?? false,
+      model: (j['model'] as Object?)?.toString(),
+      departmentId: (j['department_id'] as Object?)?.toString(),
+      pinned: j['pinned'] as bool? ?? false,
+      hidden: j['hidden'] as bool? ?? false,
+      unread: j['unread'] as bool? ?? false,
+      avatarColor: (j['avatar_color'] as num?)?.toInt(),
+      instructions: (j['instructions'] as Object?)?.toString(),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
