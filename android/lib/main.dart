@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -13,20 +14,55 @@ import 'services/trial_service.dart';
 /// silent black window: widget errors render a readable error view,
 /// and uncaught async errors fall back to a startup error screen
 /// with the error text and a retry button.
-void main() {
+
+/// True once the app has rendered its first frame. The zone
+/// handler (D3) only replaces the whole app with the startup
+/// error screen BEFORE this flips; afterwards errors are logged
+/// + shown as a SnackBar instead.
+bool _startupComplete = false;
+
+/// Root navigator, so the zone handler can show a SnackBar for a
+/// post-startup uncaught error without a BuildContext (D3).
+final _rootNavigatorKey = GlobalKey<NavigatorState>();
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
   // If the user enabled the VPN's local proxy (Settings →
   // پروکسی فیلترشکن), hand it to WebView2 before any WebView is
   // created, so the in-app browser uses the VPN even when the VPN
-  // has no System Proxy / TUN mode. Never throws and never blocks
-  // startup: a failure only means the proxy is not applied.
-  ProxyService.applyToWebView2();
+  // has no System Proxy / TUN mode. This used to be fire-and-
+  // forget: the first WebView could be created before the env var
+  // landed and run WITHOUT the proxy until restart (L14). Await
+  // it now, capped at 5s — a timeout only means the proxy is not
+  // applied, never a blocked startup.
+  try {
+    await ProxyService.applyToWebView2().timeout(
+      const Duration(seconds: 5),
+    );
+  } catch (_) {
+    // Proxy not applied; the app keeps its previous behaviour.
+  }
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return _StartupErrorView(details: details);
   };
   runZonedGuarded(
     () => runApp(const ArefAiHubApp()),
     (Object error, StackTrace stack) {
-      runApp(_StartupErrorApp(error: error, stack: stack));
+      // Startup-only fallback (D3): an uncaught error AFTER the
+      // app has started used to replace the WHOLE app with the
+      // startup error screen. After startup, log + show a
+      // SnackBar instead; only a pre-startup error rebuilds the
+      // error app.
+      if (!_startupComplete) {
+        runApp(_StartupErrorApp(error: error, stack: stack));
+        return;
+      }
+      debugPrint('Uncaught async error: $error\n$stack');
+      final context = _rootNavigatorKey.currentContext;
+      if (context != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('خطایی رخ داد: $error')),
+        );
+      }
     },
   );
 }
@@ -36,7 +72,13 @@ class ArefAiHubApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Mark startup complete after the first frame, so the zone
+    // handler (D3) stops replacing the whole app on later errors.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _startupComplete = true;
+    });
     return MaterialApp(
+      navigatorKey: _rootNavigatorKey,
       title: 'TurkBot',
       debugShowCheckedModeBanner: false,
       locale: const Locale('fa'),
@@ -91,17 +133,39 @@ class _RootGateState extends State<_RootGate> {
     // loading spinner forever (_licensed stays null -> spinner).
     // On ANY error, fall through to the License screen: the user
     // can proceed and enter a key.
+    // A HUNG platform channel (DeviceInfo / secure storage) used
+    // to spin forever too — catch only handles throws (L7). The
+    // whole check gets a 10s budget with one retry; on timeout the
+    // license screen shows instead of a spinner.
     bool licensed = false;
     bool trial = false;
-    try {
-      licensed = await _license.hasValidLicense();
-      if (!licensed) {
-        await TrialService.startTrialIfNeeded();
-        trial = await TrialService.isTrialActive();
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        licensed = await _license.hasValidLicense().timeout(
+              const Duration(seconds: 10),
+              onTimeout: () => throw TimeoutException('license check'),
+            );
+        if (!licensed) {
+          await TrialService.startTrialIfNeeded().timeout(
+                const Duration(seconds: 10),
+              );
+          // Single license evaluation per start: pass the result
+          // in instead of isTrialActive() calling
+          // hasValidLicense() a second time (L7).
+          trial = await TrialService.isTrialActive(licensed: licensed)
+              .timeout(const Duration(seconds: 10));
+        }
+        break;
+      } on TimeoutException {
+        licensed = false;
+        trial = false;
+        // Retry once; the next pass is the last chance before
+        // falling through to the license screen.
+      } catch (_) {
+        licensed = false;
+        trial = false;
+        break;
       }
-    } catch (_) {
-      licensed = false;
-      trial = false;
     }
     if (mounted) {
       setState(() {
