@@ -26,6 +26,15 @@ dependencies:
   # (as ?start=<deviceId>) so the bot can enforce one trial per
   # device. Needs Flutter >= 3.22 (CI uses 3.35).
   device_info_plus: ^11.0.0
+  # connectivity_plus: detect whether a VPN transport is active, for
+  # the per-account "only with VPN" kill switch (VpnGuardService).
+  # Needs Flutter >= 3.22 (CI uses 3.35).
+  connectivity_plus: ^6.1.0
+  # file_picker: the system file picker behind the in-app browser's
+  # <input type="file"> (WebView file selector). Without it the
+  # browser cannot return a real file path for an upload (e.g. an
+  # attachment in Gmail). Needs Dart >= 3.4 (CI uses 3.35).
+  file_picker: ^8.1.0
   flutter_custom_tabs: ^2.0.0
   permission_handler: ^11.3.0
   android_intent_plus: ^4.0.0
