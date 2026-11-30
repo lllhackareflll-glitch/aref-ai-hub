@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -1395,7 +1396,15 @@ class _MessengerScreenState extends State<MessengerScreen> {
     return null;
   }
 
-  /// Sidebar header: the "این کامپیوتر ▾" menu and the gold "+".
+  /// True on Android/iOS — the device label is «این گوشی» there,
+  /// «این کامپیوتر» on Windows (same rule as Settings).
+  bool get _isMobile =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
+  String get _deviceLabel => _isMobile ? 'این گوشی' : 'این کامپیوتر';
+
+  /// Sidebar header: the "این گوشی / این کامپیوتر ▾" menu and the gold "+".
   Widget _sidebarHeader() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
@@ -1403,34 +1412,34 @@ class _MessengerScreenState extends State<MessengerScreen> {
         children: [
           Expanded(
             child: PopupMenuButton<String>(
-              tooltip: 'این کامپیوتر',
+              tooltip: _deviceLabel,
               onSelected: _onComputerSelected,
-              itemBuilder: (context) => const [
-                PopupMenuItem(
+              itemBuilder: (context) => [
+                const PopupMenuItem(
                   value: 'computer_assistant',
                   child: Text('دستیار کامپیوتر'),
                 ),
-                PopupMenuItem(
+                const PopupMenuItem(
                   value: 'devices',
                   child: Text('دستگاه‌ها'),
                 ),
                 PopupMenuItem(
                   value: 'computer_settings',
-                  child: Text('تنظیمات این کامپیوتر'),
+                  child: Text('تنظیمات $_deviceLabel'),
                 ),
               ],
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: const [
+                children: [
                   Text(
-                    'این کامپیوتر',
-                    style: TextStyle(
+                    _deviceLabel,
+                    style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.bold,
                       fontSize: 15,
                     ),
                   ),
-                  Icon(Icons.arrow_drop_down,
+                  const Icon(Icons.arrow_drop_down,
                       color: PurpleStyle.labelText),
                 ],
               ),
