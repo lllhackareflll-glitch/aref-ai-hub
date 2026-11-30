@@ -38,6 +38,10 @@ dependencies:
   flutter_custom_tabs: ^2.0.0
   permission_handler: ^11.3.0
   android_intent_plus: ^4.0.0
+  # ffi: set the WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS environment
+  # variable on Windows (ProxyService) so WebView2 uses the user's
+  # VPN local proxy when the VPN has no System Proxy / TUN mode.
+  ffi: ^2.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
