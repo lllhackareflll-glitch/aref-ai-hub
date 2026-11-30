@@ -35,7 +35,10 @@ class ApiClient {
   }
 
   Future<AgentAccount> createAccount(String provider, String name,
-      {String? websiteUrl, String? region, String browser = 'auto'}) async {
+      {String? websiteUrl,
+      String? region,
+      String browser = 'auto',
+      bool requireVpn = false}) async {
     try {
       final r = await http.post(
         Uri.parse('$baseUrl/accounts'),
@@ -45,6 +48,7 @@ class ApiClient {
           'display_name': name,
           if (websiteUrl != null) 'website_url': websiteUrl,
           if (region != null) 'region': region,
+          'require_vpn': requireVpn,
         }),
       );
       if (r.statusCode == 201) {
@@ -54,7 +58,10 @@ class ApiClient {
       // No backend: fall through to local save.
     }
     return _createLocalAccount(provider, name,
-        websiteUrl: websiteUrl, region: region, browser: browser);
+        websiteUrl: websiteUrl,
+        region: region,
+        browser: browser,
+        requireVpn: requireVpn);
   }
 
   Future<void> updateAccount(AgentAccount account) async {
@@ -92,7 +99,10 @@ class ApiClient {
 
   Future<AgentAccount> _createLocalAccount(
       String provider, String name,
-      {String? websiteUrl, String? region, String browser = 'auto'}) async {
+      {String? websiteUrl,
+      String? region,
+      String browser = 'auto',
+      bool requireVpn = false}) async {
     final accounts = await _listLocalAccounts();
     final account = AgentAccount(
       id: 'local-${DateTime.now().millisecondsSinceEpoch}',
@@ -102,6 +112,7 @@ class ApiClient {
       region: region ?? 'US-TX',
       websiteUrl: websiteUrl,
       browser: browser,
+      requireVpn: requireVpn,
     );
     accounts.add(account);
     await _storage.write(
