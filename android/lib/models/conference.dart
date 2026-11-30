@@ -73,6 +73,10 @@ class ConferenceRoom {
   final Map<String, String> votes; // voter accountId -> candidate accountId
   final String? finalConclusion; // the chief's final result
   final int currentRound; // round members reply in
+  /// Finding 17: the in-memory broadcast state, persisted so a
+  /// reopened room keeps collecting replies to the same message.
+  final String? pendingMessage; // last broadcast message text
+  final String? collectSinceIso; // when it was sent (ISO 8601)
 
   const ConferenceRoom({
     required this.id,
@@ -89,6 +93,8 @@ class ConferenceRoom {
     this.votes = const {},
     this.finalConclusion,
     this.currentRound = 1,
+    this.pendingMessage,
+    this.collectSinceIso,
   });
 
   ConferenceRoom copyWith({
@@ -105,6 +111,8 @@ class ConferenceRoom {
     Map<String, String>? votes,
     String? finalConclusion,
     int? currentRound,
+    String? pendingMessage,
+    String? collectSinceIso,
     bool clearExecutor = false,
     bool clearSupervisor = false,
     bool clearChief = false,
@@ -128,6 +136,8 @@ class ConferenceRoom {
             ? null
             : (finalConclusion ?? this.finalConclusion),
         currentRound: currentRound ?? this.currentRound,
+        pendingMessage: pendingMessage ?? this.pendingMessage,
+        collectSinceIso: collectSinceIso ?? this.collectSinceIso,
       );
 
   /// Lenient decode: wrong-typed or missing optional fields fall
@@ -166,6 +176,8 @@ class ConferenceRoom {
           .map((k, v) => MapEntry(k.toString(), v.toString())),
       finalConclusion: (j['final_conclusion'] as Object?)?.toString(),
       currentRound: (j['current_round'] as num?)?.toInt() ?? 1,
+      pendingMessage: (j['pending_message'] as Object?)?.toString(),
+      collectSinceIso: (j['collect_since'] as Object?)?.toString(),
     );
   }
 
@@ -184,6 +196,8 @@ class ConferenceRoom {
         'votes': votes,
         'final_conclusion': finalConclusion,
         'current_round': currentRound,
+        'pending_message': pendingMessage,
+        'collect_since': collectSinceIso,
       };
 
   static String encodeList(List<ConferenceRoom> rooms) =>
