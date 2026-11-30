@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -109,6 +111,14 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   String _errorText = '';
   bool _loading = true;
   int _progress = 0;
+  /// Load watchdog: a page load that never finishes (hung
+  /// connection, stalled server) must NOT spin the loader forever.
+  /// Armed on every page start; if onPageFinished has not fired
+  /// within [_loadTimeout], the spinner is hidden anyway and the
+  /// user can see and use whatever already loaded. The page keeps
+  /// loading in the background — this only unblocks the UI.
+  Timer? _loadTimer;
+  static const _loadTimeout = Duration(seconds: 30);
   bool _canGoBack = false;
   bool _canGoForward = false;
   int _cacheMissRetries = 0;
@@ -128,6 +138,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
 
   @override
   void dispose() {
+    _clearLoadTimer();
     _urlFieldController.dispose();
     _urlFieldFocus.dispose();
     // Remove the widget first, then close the session, then the
@@ -295,9 +306,11 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       },
       onPageStarted: (_) {
         if (mounted) setState(() => _loading = true);
+        _armLoadTimer();
         _injectCustomJs();
       },
       onPageFinished: (_) async {
+        _clearLoadTimer();
         _injectCustomJs();
         if (!mounted) return;
         final url = await controller.currentUrl();
@@ -503,6 +516,26 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   /// fresh profile's cache store, so the navigation has nothing to
   /// read or write and fails with ERR_CACHE_MISS on every first load.
   /// Cache clearing belongs only to the logout / clear-data flows.
+  /// Arm (or re-arm) the load watchdog: hide the loader if the
+  /// page has not finished within [_loadTimeout]. Called on every
+  /// page start and on every fresh load.
+  void _armLoadTimer() {
+    _loadTimer?.cancel();
+    _loadTimer = Timer(_loadTimeout, () {
+      if (!mounted) return;
+      if (_loading) {
+        setState(() => _loading = false);
+      }
+    });
+  }
+
+  /// Stop the load watchdog (page finished, or the screen is going
+  /// away). Safe to call when no timer is running.
+  void _clearLoadTimer() {
+    _loadTimer?.cancel();
+    _loadTimer = null;
+  }
+
   Future<void> _freshLoad() async {
     final controller = _controller;
     if (controller == null) return;
@@ -516,9 +549,11 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       _errorText = '';
       _loading = true;
     });
+    _armLoadTimer();
     try {
       await controller.loadRequest(Uri.parse(_url));
     } catch (e) {
+      _clearLoadTimer();
       if (mounted) {
         setState(() {
           _blocked = true;
@@ -545,9 +580,11 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       _errorText = '';
       _loading = true;
     });
+    _armLoadTimer();
     try {
       await controller.loadRequest(Uri.parse(raw));
     } catch (e) {
+      _clearLoadTimer();
       if (mounted) {
         setState(() {
           _blocked = true;
@@ -801,11 +838,17 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
                     // this widget is in the tree, and retry needs it.
                     if (_controller != null)
                       WebViewWidget(controller: _controller!),
-                    // The spinner must never eat taps: while a page
-                    // is loading the user still has to be able to
-                    // type in the login form. IgnorePointer lets
-                    // touches reach the WebView underneath.
-                    if ((_loading || _initializing) && !_blocked)
+                    // The big centered spinner shows ONLY while the
+                    // screen is initializing (no WebView yet — there
+                    // is nothing else to show). While a PAGE is
+                    // loading, the top progress bar is the only
+                    // indicator: the page stays fully visible and
+                    // the user can type in the login form right
+                    // away, instead of staring at a spinner that
+                    // never goes away when a load stalls. The load
+                    // watchdog (30s) also guarantees _loading can
+                    // never stay true forever.
+                    if (_initializing && !_blocked)
                       const IgnorePointer(
                         child:
                             Center(child: CircularProgressIndicator()),
