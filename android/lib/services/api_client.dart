@@ -23,10 +23,26 @@ class ApiClient {
 
   Future<List<AgentAccount>> listAccounts() async {
     try {
-      final r = await http.get(Uri.parse('$baseUrl/accounts'));
+      // 3s budget: the backend is local-or-absent. A stalled
+      // connection must fall back to local accounts fast instead of
+      // hanging every screen that lists accounts during its load.
+      final r = await http
+          .get(Uri.parse('$baseUrl/accounts'))
+          .timeout(const Duration(seconds: 3));
       if (r.statusCode == 200) {
         final list = jsonDecode(r.body) as List;
-        return list.map((e) => AgentAccount.fromJson(e)).toList();
+        final out = <AgentAccount>[];
+        for (final e in list) {
+          try {
+            if (e is Map) {
+              out.add(
+                  AgentAccount.fromJson(Map<String, dynamic>.from(e)));
+            }
+          } catch (_) {
+            // One malformed backend entry must not kill the list.
+          }
+        }
+        return out;
       }
     } catch (_) {
       // No backend: fall through to local accounts.
@@ -40,17 +56,19 @@ class ApiClient {
       String browser = 'auto',
       bool requireVpn = false}) async {
     try {
-      final r = await http.post(
-        Uri.parse('$baseUrl/accounts'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'provider_slug': provider,
-          'display_name': name,
-          if (websiteUrl != null) 'website_url': websiteUrl,
-          if (region != null) 'region': region,
-          'require_vpn': requireVpn,
-        }),
-      );
+      final r = await http
+          .post(
+            Uri.parse('$baseUrl/accounts'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'provider_slug': provider,
+              'display_name': name,
+              if (websiteUrl != null) 'website_url': websiteUrl,
+              if (region != null) 'region': region,
+              'require_vpn': requireVpn,
+            }),
+          )
+          .timeout(const Duration(seconds: 3));
       if (r.statusCode == 201) {
         return AgentAccount.fromJson(jsonDecode(r.body));
       }
@@ -78,7 +96,11 @@ class ApiClient {
 
   Future<void> deleteAccount(String id) async {
     try {
-      await http.delete(Uri.parse('$baseUrl/accounts/$id'));
+      // 3s budget: a stalled backend must not hold up the local
+      // delete (the local delete below still runs on any failure).
+      await http
+          .delete(Uri.parse('$baseUrl/accounts/$id'))
+          .timeout(const Duration(seconds: 3));
     } catch (_) {
       // No backend: local delete below still runs.
     }
@@ -93,8 +115,25 @@ class ApiClient {
   Future<List<AgentAccount>> _listLocalAccounts() async {
     final raw = await _storage.read(key: _accountsKey);
     if (raw == null || raw.isEmpty) return [];
-    final list = jsonDecode(raw) as List;
-    return list.map((e) => AgentAccount.fromJson(e)).toList();
+    // A corrupt stored list (or one bad entry) must not poison
+    // listAccounts() for every caller: skip bad entries, and
+    // return [] if the whole list is unreadable.
+    try {
+      final list = jsonDecode(raw) as List;
+      final out = <AgentAccount>[];
+      for (final e in list) {
+        try {
+          if (e is Map) {
+            out.add(AgentAccount.fromJson(Map<String, dynamic>.from(e)));
+          }
+        } catch (_) {
+          // One corrupt stored account is skipped, not fatal.
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
   }
 
   Future<AgentAccount> _createLocalAccount(

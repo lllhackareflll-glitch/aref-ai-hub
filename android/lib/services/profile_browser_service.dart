@@ -95,8 +95,13 @@ class ProfileBrowserService {
   static Future<({bool deleted, String status})> deleteProfile(
       String profileName) async {
     try {
-      final result =
-          await WebViewProfileManager().requestDeletion(profileName);
+      // 10s budget: a wedged platform call must not hang the
+      // delete flow (the caller then reports the failure instead
+      // of spinning). The catch below turns a timeout into the
+      // same (false, 'error') the callers already handle.
+      final result = await WebViewProfileManager()
+          .requestDeletion(profileName)
+          .timeout(const Duration(seconds: 10));
       return (deleted: result.isDeleted, status: result.status.name);
     } catch (_) {
       return (deleted: false, status: 'error');
