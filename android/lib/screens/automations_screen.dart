@@ -50,29 +50,50 @@ class _AutomationsScreenState extends State<AutomationsScreen> {
     var hasLicense = false;
     var trialRemaining = 0;
     try {
-      reminders = await _reminders.list();
-    } catch (_) {}
-    try {
-      accounts = await _api.listAccounts();
-    } catch (_) {}
-    try {
-      settings = await _settingsStore.load();
-    } catch (_) {}
-    try {
-      hasLicense = await _license.hasValidLicense();
-    } catch (_) {}
-    try {
-      trialRemaining = await TrialService.trialRemainingSeconds();
-    } catch (_) {}
-    if (mounted) {
-      setState(() {
-        _remindersList = reminders;
-        _accounts = accounts;
-        _settings = settings;
-        _hasLicense = hasLicense;
-        _trialRemaining = trialRemaining;
-        _loading = false;
-      });
+      // Parallel (L18), each branch isolated; the license check
+      // gets a 10s timeout (L17) so a hung platform channel
+      // cannot hold the screen on its spinner.
+      await Future.wait([
+        () async {
+          try {
+            reminders = await _reminders.list();
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            accounts = await _api.listAccounts();
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            settings = await _settingsStore.load();
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            hasLicense = await _license.hasValidLicense().timeout(
+              const Duration(seconds: 10),
+            );
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            trialRemaining =
+                await TrialService.trialRemainingSeconds();
+          } catch (_) {}
+        }(),
+      ]);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _remindersList = reminders;
+          _accounts = accounts;
+          _settings = settings;
+          _hasLicense = hasLicense;
+          _trialRemaining = trialRemaining;
+          _loading = false;
+        });
+      }
     }
   }
 

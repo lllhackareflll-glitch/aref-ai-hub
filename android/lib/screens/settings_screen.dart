@@ -171,10 +171,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
-    // The 8 loads are independent: run them in parallel with
-    // Future.wait so the screen opens fast instead of waiting for
-    // 8 sequential awaits (the slowest were the prices fetch and
-    // the accounts list). Each branch is guarded so one failing
+    // The 9 loads are independent, except _loadCounts: it needs
+    // the account list, and running _loadAccounts + _loadCounts in
+    // parallel used to fire listAccounts twice at once (L8 — two
+    // simultaneous 3s dead-backend attempts). So _loadAccounts
+    // runs first, then the rest in parallel with the loaded
+    // accounts shared. Each branch is guarded so one failing
     // source cannot fail the whole load, and _loaded is ALWAYS set
     // in the finally — the Settings screen can never stay a
     // spinner forever.
@@ -185,6 +187,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
 
     try {
+      await guard(_loadAccounts);
       await Future.wait([
         guard(() async {
           settings = await _settingsStore.load();
@@ -202,9 +205,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         }),
         guard(_loadLicense),
         guard(_loadPrices),
-        guard(_loadAccounts),
         guard(_loadVault),
-        guard(_loadCounts),
+        guard(() => _loadCounts(_accounts)),
       ]);
     } finally {
       if (mounted) setState(() => _loaded = true);
@@ -246,17 +248,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _loadCounts() async {
+  Future<void> _loadCounts(
+      [List<AgentAccount>? sharedAccounts]) async {
     try {
-      final accounts = await _api.listAccounts();
-      final conferences = await _api.listConferences();
-      final departments = await DepartmentStore().list();
-      final reminders = await ReminderStore().list();
+      // Accounts are passed in from _load (L8): never list them
+      // a second time here. The thread count comes from ONE bulk
+      // read (E05) instead of N full thread-JSON reads.
+      final accounts = sharedAccounts ?? await _api.listAccounts();
+      final results = await Future.wait([
+        _api.listConferences(),
+        DepartmentStore().list(),
+        ReminderStore().list(),
+        ThreadStore().lastMessagesForAll(),
+      ]);
+      final conferences = results[0] as List<ConferenceRoom>;
+      final departments = results[1] as List<Department>;
+      final reminders = results[2] as List<Reminder>;
+      final lasts = results[3] as Map<String, ChatMessage?>;
       var threads = 0;
-      final threadStore = ThreadStore();
       for (final a in accounts) {
-        final last = await threadStore.lastMessage(a.id);
-        if (last != null) threads++;
+        if (lasts[a.id] != null) threads++;
       }
       _accountsCount = accounts.length;
       _conferencesCount = conferences.length;
@@ -293,10 +304,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return '';
   }
 
-  Future<void> _updateSettings(AppSettings next) async {
+  /// Saves [next]; returns false (and reverts the in-memory value)
+  /// when the save throws, so the UI never shows a value that
+  /// will revert after restart (D3). Callers show their success
+  /// SnackBar only on true.
+  Future<bool> _updateSettings(AppSettings next) async {
+    final previous = settings;
     settings = next;
-    await _settingsStore.save(settings);
+    try {
+      await _settingsStore.save(settings);
+    } catch (e) {
+      settings = previous;
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ذخیره تنظیمات انجام نشد: $e')),
+        );
+      }
+      return false;
+    }
     if (mounted) setState(() {});
+    return true;
   }
 
   Future<void> _saveRegion() async {
@@ -307,8 +335,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       return;
     }
-    await _updateSettings(settings.copyWith(defaultRegion: region));
-    if (mounted) {
+    final saved =
+        await _updateSettings(settings.copyWith(defaultRegion: region));
+    if (saved && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('تنظیمات ذخیره شد.')),
       );
@@ -323,8 +352,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       return;
     }
-    await _updateSettings(settings.copyWith(userName: name));
-    if (mounted) {
+    final saved = await _updateSettings(settings.copyWith(userName: name));
+    if (saved && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('نام ذخیره شد.')),
       );
@@ -2285,9 +2314,30 @@ class _ProviderAccountsScreenState extends State<_ProviderAccountsScreen> {
       ),
     );
     if (ok != true) return;
-    await _api.deleteAccount(a.id);
-    await ProfileBrowserService.deleteProfile(a.profileName);
-    await _load();
+    try {
+      // Profile FIRST (D17): on profile-delete failure the
+      // account stays, with a retryable warning.
+      final profile =
+          await ProfileBrowserService.deleteProfile(a.profileName);
+      if (!profile.deleted) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(
+                    'داده‌های مرورگر «${a.displayName}» پاک نشد (${profile.status})؛ حساب نگه داشته شد — بعد از بستن کامل مرورگر دوباره تلاش کنید.')),
+          );
+        }
+        return;
+      }
+      await _api.deleteAccount(a.id);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('حذف حساب انجام نشد: $e')),
+        );
+      }
+    }
   }
 
   String _providerLabel(String slug) {

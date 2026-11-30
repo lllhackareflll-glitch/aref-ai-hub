@@ -83,7 +83,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
     return 'دوره رایگان تمام شده است؛ لایسنس لازم است';
   }
 
-  Future<void> _pairNewDevice() async {
+  Future<void> _copyDeviceId() async {
     if (_deviceId.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: _deviceId));
     if (!mounted) return;
@@ -92,9 +92,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
       builder: (context) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: const Text('جفت کردن دستگاه جدید'),
+          title: const Text('شناسه دستگاه'),
           content: const Text(
-            'شناسه دستگاه کپی شد. آن را برای ربات تلگرام یا دستگاه دیگر بفرستید تا دستگاه جدید به حساب شما وصل شود.',
+            'شناسه دستگاه کپی شد. آن را برای ربات تلگرام بفرستید تا برای همین دستگاه لایسنس صادر کند.\n\nجفت کردن دستگاه هنوز پیاده نشده است — هیچ دستگاهی با این کار به حساب شما وصل نمی‌شود.',
           ),
           actions: [
             FilledButton(
@@ -155,9 +155,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             color: PurpleStyle.bgBottom,
             child: FilledButton.icon(
-              onPressed: _deviceId.isEmpty ? null : _pairNewDevice,
+              onPressed: _deviceId.isEmpty ? null : _copyDeviceId,
               icon: const Icon(Icons.devices_other),
-              label: const Text('جفت کردن دستگاه جدید'),
+              label: const Text('کپی شناسه دستگاه'),
               style: FilledButton.styleFrom(
                 backgroundColor: PurpleStyle.accent,
                 foregroundColor: Colors.white,

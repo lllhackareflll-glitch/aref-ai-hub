@@ -125,6 +125,7 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
   }
 
   Future<void> _openSettings(String uri) async {
+    if (_running) return;
     final ok = await ComputerAssistantService.openSettingsPage(uri);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -303,7 +304,7 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
             ),
             const SizedBox(width: 8),
             ElevatedButton(
-              onPressed: _running ? null : () => _run(action),
+              onPressed: (_running || !_supported) ? null : () => _run(action),
               child: const Text('اجرا'),
             ),
           ],
@@ -475,7 +476,7 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
         ),
         // On Android the tap shows the same "Windows only"
         // SnackBar — no fake success.
-        onTap: _running ? null : () => _openSettings(page.uri),
+        onTap: (_running || !_supported) ? null : () => _openSettings(page.uri),
       ),
     );
   }

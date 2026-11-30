@@ -134,7 +134,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                 children: [
                   if (!_isAndroid)
                     const Text(
-                      'روی ویندوز، مجوزهای دستگاه از طریق تنظیمات ویندوز داده می‌شوند؛ اینجا فقط ورود به جیمیل در دسترس است.',
+                      'روی ویندوز، دوربین و میکروفون از تنظیمات ویندوز داده می‌شوند (Settings → Privacy & security → Camera / Microphone)؛ این صفحه فقط ورود به جیمیل را دارد. مجوز دوربین/میکروفون داخل مرورگر، هنگام باز شدن فضای کاری از شما پرسیده می‌شود.',
                       style: TextStyle(color: Colors.grey),
                     ),
                   if (_isAndroid)

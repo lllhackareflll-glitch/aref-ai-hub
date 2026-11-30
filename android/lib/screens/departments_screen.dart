@@ -70,14 +70,17 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
       var departments = results[0] as List<Department>;
       final accounts = results[1] as List<AgentAccount>;
       // Seed the 8 defaults once, only when nothing exists yet.
+      // One bulk write (L19, E22): the old 8 sequential creates
+      // cost 16 storage round-trips on first open.
       if (departments.isEmpty) {
         final seeded = await _storage.read(key: _seededKey);
         if (seeded != '1') {
-          for (final (name, color) in _defaultDepartments) {
-            await _departments.create(name, color: color);
-          }
+          departments = await _departments.createMany(
+            _defaultDepartments
+                .map((d) => (d.$1, d.$2))
+                .toList(),
+          );
           await _storage.write(key: _seededKey, value: '1');
-          departments = await _departments.list();
         }
       }
       if (!mounted) return;

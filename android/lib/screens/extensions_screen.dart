@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/extension_service.dart';
+import '../services/safe_decode.dart';
 
 /// User extensions: small JavaScript snippets the user adds by hand,
 /// toggles on/off, and deletes. Enabled ones run in the in-app WebView
@@ -31,9 +32,21 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _persist() async {
-    await store.save(extensions);
+  /// Returns false when the save throws (D3): the UI must never
+  /// show the new state as if it stuck.
+  Future<bool> _persist() async {
+    try {
+      await store.save(extensions);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ذخیره افزونه‌ها انجام نشد: $e')),
+        );
+      }
+      return false;
+    }
     setState(() {});
+    return true;
   }
 
   Future<void> _addOrEdit({UserExtension? existing}) async {
@@ -93,7 +106,7 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
     }
     if (existing == null) {
       extensions.add(UserExtension(
-        id: 'ext-${DateTime.now().millisecondsSinceEpoch}',
+        id: newId('ext'),
         name: name,
         code: code,
       ));
@@ -185,6 +198,38 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                     Switch(
                       value: ext.enabled,
                       onChanged: (v) async {
+                        if (v) {
+                          // First-enable warning (D7): this code
+                          // runs with full DOM access on every page
+                          // it is scoped to, including logged-in
+                          // pages — only enable code you wrote or
+                          // trust. Login pages are always excluded.
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (context) => Directionality(
+                              textDirection: TextDirection.rtl,
+                              child: AlertDialog(
+                                title: const Text('فعال کردن افزونه؟'),
+                                content: const Text(
+                                  'این کد با دسترسی کامل به صفحه اجرا می‌شود و می‌تواند محتوای صفحه را بخواند. فقط کدی را فعال کنید که خودتان نوشته‌اید یا به آن اعتماد دارید. در صفحه‌های ورود هرگز اجرا نمی‌شود.',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(context, false),
+                                    child: const Text('لغو'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () =>
+                                        Navigator.pop(context, true),
+                                    child: const Text('فعال کردن'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                          if (ok != true) return;
+                        }
                         final i =
                             extensions.indexWhere((e) => e.id == ext.id);
                         if (i >= 0) {

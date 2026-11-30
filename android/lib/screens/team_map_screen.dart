@@ -52,22 +52,36 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
     List<AgentAccount> accounts = [];
     List<ConferenceRoom> conferences = [];
     try {
-      departments = await _departments.list();
-    } catch (_) {}
-    try {
-      accounts = await _api.listAccounts();
-    } catch (_) {}
-    try {
-      conferences = await _api.listConferences();
-    } catch (_) {}
-    if (mounted) {
-      setState(() {
-        _departmentsList = departments;
-        // Hidden agents stay hidden: they do not show in any roster.
-        _accounts = accounts.where((a) => !a.hidden).toList();
-        _conferences = conferences;
-        _loading = false;
-      });
+      // Parallel (L18): 3 sequential awaits used to stack up,
+      // and a hang left the spinner on (only the final setState
+      // cleared _loading). Each branch keeps its own try/catch.
+      await Future.wait([
+        () async {
+          try {
+            departments = await _departments.list();
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            accounts = await _api.listAccounts();
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            conferences = await _api.listConferences();
+          } catch (_) {}
+        }(),
+      ]);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _departmentsList = departments;
+          // Hidden agents stay hidden: they do not show in any roster.
+          _accounts = accounts.where((a) => !a.hidden).toList();
+          _conferences = conferences;
+          _loading = false;
+        });
+      }
     }
   }
 

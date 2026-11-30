@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
@@ -46,10 +47,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     List<ConferenceRoom> conferences = [];
     try {
       accounts = await _api.listAccounts();
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('AnalyticsScreen: accounts load failed: $e');
+    }
     try {
       conferences = await _api.listConferences();
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('AnalyticsScreen: conferences load failed: $e');
+    }
     if (mounted) {
       setState(() {
         _accounts = accounts;

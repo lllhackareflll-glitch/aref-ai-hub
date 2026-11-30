@@ -4,10 +4,11 @@ import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/api_client.dart';
 import '../services/provider_urls.dart';
+import '../services/safe_decode.dart';
 import 'profile_browser_screen.dart';
 
-/// Top-level create-conference dialog, extracted from
-/// [_ConferenceListScreenState._createRoom] so the messenger shell
+/// Top-level create-conference dialog, extracted from the old
+/// conference list screen's _createRoom so the messenger shell
 /// (and any other screen) can open the exact same flow: title +
 /// brief, member checkboxes (min 1), an inline add-account form
 /// (with the URL field for a custom website and the VPN switch),
@@ -312,201 +313,6 @@ Future<bool> showCreateConferenceDialog(
   return true;
 }
 
-/// Conference rooms: several connected AI accounts analyse ONE brief
-/// from the user. The room works like a group chat: the brief is the
-/// first message, each member's conclusion appears as its own message,
-/// and after the discussion the members are voted into roles — one
-/// executor (مجری) runs the work, one supervisor (ناظر) watches it,
-/// one chief (ریس) has the final say.
-///
-/// The agents answer in their own workspaces (each provider's own
-/// chat); the room gathers their conclusions here. No provider offers
-/// an API for agents to talk to each other directly, so nothing here
-/// pretends they do.
-class ConferenceListScreen extends StatefulWidget {
-  const ConferenceListScreen({super.key});
-  @override
-  State<ConferenceListScreen> createState() => _ConferenceListScreenState();
-}
-
-class _ConferenceListScreenState extends State<ConferenceListScreen> {
-  final api = ApiClient();
-  List<ConferenceRoom> rooms = [];
-  List<AgentAccount> accounts = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    // Per-call guard (same as the messenger screen): one failing
-    // source leaves the other list intact and the screen shows,
-    // instead of a throw leaving the lists empty/stale.
-    try {
-      rooms = await api.listConferences();
-    } catch (_) {}
-    try {
-      accounts = await api.listAccounts();
-    } catch (_) {}
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _renameRoom(ConferenceRoom room) async {
-    final nameController = TextEditingController(text: room.title);
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          title: const Text('ویرایش نام کنفرانس'),
-          content: TextField(
-            controller: nameController,
-            decoration: const InputDecoration(labelText: 'نام کنفرانس'),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('لغو'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('ذخیره'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (result != true) return;
-    final name = nameController.text.trim();
-    if (name.isEmpty) return;
-    await api.saveConference(room.copyWith(title: name));
-    _load();
-  }
-
-  Future<void> _deleteRoom(ConferenceRoom room) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('حذف کنفرانس'),
-        content: Text('کنفرانس «${room.title}» حذف شود؟'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('لغو'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('حذف'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await api.deleteConference(room.id);
-      _load();
-    }
-  }
-
-  Future<void> _createRoom() async {
-    final created = await showCreateConferenceDialog(context);
-    if (created) await _load();
-  }
-
-  String _stageLabel(ConferenceRoom r) {
-    switch (r.stage) {
-      case 'voting':
-        return 'رای‌گیری نقش‌ها';
-      case 'running':
-        return 'در حال اجرا';
-      case 'done':
-        return 'انجام شد';
-      default:
-        return 'در حال گفت‌وگو';
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        appBar: AppBar(
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back),
-            tooltip: 'بازگشت',
-            onPressed: () => Navigator.pop(context),
-          ),
-          title: const Text('کنفرانس‌ها'),
-        ),
-        body: rooms.isEmpty
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Text('هنوز کنفرانسی ساخته نشده است.'),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'چند حساب هوش مصنوعی روی یک پیام با هم بحث می‌کنند، یکی نتیجه می‌گیرد و یکی اجرا می‌کند.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  for (final r in rooms)
-                    ListTile(
-                      title: Text(r.title),
-                      subtitle: Text(
-                          '${r.memberIds.length} عضو • ${_stageLabel(r)}'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.edit),
-                            tooltip: 'ویرایش نام',
-                            onPressed: () => _renameRoom(r),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete),
-                            tooltip: 'حذف',
-                            onPressed: () => _deleteRoom(r),
-                          ),
-                          const Icon(Icons.chevron_left),
-                        ],
-                      ),
-                      onTap: () async {
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => ConferenceDetailScreen(
-                              room: r,
-                              accounts: accounts,
-                            ),
-                          ),
-                        );
-                        _load();
-                      },
-                    ),
-                ],
-              ),
-        floatingActionButton: FloatingActionButton(
-          onPressed: _createRoom,
-          tooltip: 'کنفرانس جدید',
-          child: const Icon(Icons.add),
-        ),
-      ),
-    );
-  }
-}
-
 /// Mission Control room: the agents sit in a row on the LEFT, the
 /// selected one is shown LARGE on the RIGHT, and the conference thread
 /// runs below it. Every message the user sends is discussed by ALL
@@ -544,6 +350,10 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   final _turnTextController = TextEditingController();
   late final TextEditingController _finalController;
   final _votesDraft = <String, String?>{};
+  // D13 "send to all": the last message broadcast to every member,
+  // and the moment it was sent — replies are collected only after it.
+  String? _pendingConferenceMessage;
+  DateTime? _collectSince;
 
   @override
   void initState() {
@@ -747,7 +557,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
     final turn = DiscussionTurn(
-      id: 'turn-${DateTime.now().millisecondsSinceEpoch}',
+      id: newId('turn'),
       accountId: _userTurnId,
       round: room.currentRound,
       text: text,
@@ -758,7 +568,26 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
       currentRound: room.currentRound + 1,
     );
     _messageController.clear();
-    await _saveRoom();
+    if (!await _saveRoom()) {
+      // Save failed (_saveRoom already showed the error): take
+      // the turn back off the screen so a message that will not
+      // survive closing the page is not shown as sent (D30).
+      room = room.copyWith(
+        turns: room.turns.where((t) => t.id != turn.id).toList(),
+        currentRound: room.currentRound - 1,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('پیام ذخیره نشد. دوباره تلاش کنید.')),
+        );
+        setState(() {});
+      }
+      return;
+    }
+    // D13: the message was saved — start collecting replies to it.
+    _pendingConferenceMessage = text;
+    _collectSince = DateTime.now();
+    if (mounted) setState(() {});
   }
 
   /// The ONLY way a member turn enters the room: the user pastes the
@@ -780,7 +609,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
       return;
     }
     final turn = DiscussionTurn(
-      id: 'turn-${DateTime.now().millisecondsSinceEpoch}',
+      id: newId('turn'),
       accountId: member.id,
       round: room.currentRound,
       text: text,
@@ -881,7 +710,10 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     await Navigator.push(
       context,
       MaterialPageRoute(
-          builder: (_) => ProfileBrowserScreen(account: executor)),
+          builder: (_) => ProfileBrowserScreen(
+                account: executor,
+                initialMessage: text,
+              )),
     );
   }
 
@@ -1208,6 +1040,8 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           const SizedBox(height: 16),
           _composerSection(),
           const SizedBox(height: 16),
+          _repliesCard(),
+          const SizedBox(height: 16),
           _registerTurnSection(),
           const SizedBox(height: 16),
           _votingSection(),
@@ -1301,7 +1135,10 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                    builder: (_) => ProfileBrowserScreen(account: m)),
+                    builder: (_) => ProfileBrowserScreen(
+                          account: m,
+                          initialMessage: _pendingConferenceMessage,
+                        )),
               ),
               child: const Text('OPEN CONTROL ROOM →'),
             ),
@@ -1460,6 +1297,115 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                         style: TextStyle(color: _gold, fontSize: 12)),
                   ),
               ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// D13 "send to all": a member counts as replied once it has a
+  /// turn created after the last broadcast message was sent.
+  bool _hasRepliedSince(AgentAccount m) {
+    final since = _collectSince;
+    if (since == null) return false;
+    return room.turns
+        .any((t) => t.accountId == m.id && t.createdAt.isAfter(since));
+  }
+
+  /// D13 checklist: which members have answered the last broadcast
+  /// message, with a one-tap workspace button for each member still
+  /// waiting. The workspace opens WITH the message pre-filled; the
+  /// user still taps the site's own Send button, and on return the
+  /// reply they copied is pre-filled into the register-turn field
+  /// below. No auto-send, no auto-read.
+  Widget _repliesCard() {
+    final members = _members();
+    final pending = _pendingConferenceMessage;
+    if (pending == null || pending.isEmpty || members.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final repliedCount = members.where(_hasRepliedSince).length;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _gold.withOpacity(0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text('پاسخ اعضا',
+                  style:
+                      TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const Spacer(),
+              Text('$repliedCount از ${members.length}',
+                  style: const TextStyle(color: _gold)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'پیام: $pending',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.grey),
+          ),
+          const SizedBox(height: 8),
+          for (final m in members)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    _hasRepliedSince(m)
+                        ? Icons.check_circle
+                        : Icons.hourglass_empty,
+                    color:
+                        _hasRepliedSince(m) ? Colors.green : Colors.grey,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      m.displayName,
+                      style: TextStyle(
+                        color: _hasRepliedSince(m) ? Colors.green : null,
+                      ),
+                    ),
+                  ),
+                  if (!_hasRepliedSince(m))
+                    OutlinedButton(
+                      onPressed: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ProfileBrowserScreen(
+                              account: m,
+                              initialMessage: pending,
+                            ),
+                          ),
+                        );
+                        if (!mounted) return;
+                        // The user copied the member's reply from
+                        // its workspace: pre-fill it for one-tap
+                        // registering below.
+                        final clip = await Clipboard.getData(
+                            Clipboard.kTextPlain);
+                        final pasted = clip?.text?.trim() ?? '';
+                        _turnMemberId = m.id;
+                        if (pasted.isNotEmpty) {
+                          _turnTextController.text = pasted;
+                        }
+                        setState(() {});
+                      },
+                      child: const Text('فضای کاری'),
+                    )
+                  else
+                    const Text('✓ پاسخ داد',
+                        style: TextStyle(color: Colors.green)),
+                ],
+              ),
             ),
         ],
       ),

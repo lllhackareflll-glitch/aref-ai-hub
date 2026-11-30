@@ -305,7 +305,9 @@ class _LicenseScreenState extends State<LicenseScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            _pricesOnline ? 'قیمت به‌روز' : 'آفلاین — قیمت ذخیره‌شده',
+            _pricesOnline
+                ? 'قیمت به‌روز'
+                : 'قیمت‌های داخلی (به‌روزرسانی آنلاین فعلاً در دسترس نیست)',
             style: TextStyle(
               color: _pricesOnline
                   ? const Color(0xFF81C784)

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -136,17 +137,38 @@ class _PublishedAppsScreenState extends State<PublishedAppsScreen> {
       bytes: bytes,
     );
     if (path == null) return; // The user cancelled the save dialog.
-    final items = await _readPublished();
-    items.removeWhere((e) => e['fileName'] == fileName);
-    items.insert(0, {
-      'name': name,
-      'kind': kind,
-      'date': DateTime.now().toIso8601String(),
-      'fileName': fileName,
-    });
-    await _savePublished(items);
+    // Verify the file really exists before claiming success
+    // (extra (c)): saveFile(bytes:) does the writing, so a
+    // non-null path alone is weak evidence. On platforms where
+    // the path is not directly readable, the existence check is
+    // skipped and a successful _savePublished is the evidence.
+    var written = false;
+    try {
+      written = await File(path).exists() &&
+          (await File(path).length()) > 0;
+    } catch (_) {
+      written = false;
+    }
+    if (!written) {
+      _snack('ذخیره فایل انجام نشد — منتشر نشد.');
+      return;
+    }
+    try {
+      final items = await _readPublished();
+      items.removeWhere((e) => e['fileName'] == fileName);
+      items.insert(0, {
+        'name': name,
+        'kind': kind,
+        'date': DateTime.now().toIso8601String(),
+        'fileName': fileName,
+      });
+      await _savePublished(items);
+    } catch (_) {
+      _snack('ذخیره فایل انجام شد ولی ثبت آن ناموفق بود.');
+      return;
+    }
     await _load();
-    _snack('منتشر شد: $fileName');
+    _snack('قالب ذخیره شد: $fileName (فقط روی همین دستگاه — جایی منتشر نشده است.)');
   }
 
   Widget _publishedRow(Map<String, dynamic> item, int index) {

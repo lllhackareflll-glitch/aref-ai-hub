@@ -95,6 +95,12 @@ class _MessengerScreenState extends State<MessengerScreen> {
   List<BriefItem> briefItems = [];
   AppSettings settings = const AppSettings();
 
+  /// Generation guard (L6): _load is called from dozens of places
+  /// with no flag; two concurrent loads used to race and the older
+  /// one could win. Each _load takes the next generation and every
+  /// setState below is ignored when a newer _load has started.
+  int _loadGeneration = 0;
+
   String _query = '';
   String? _selectedAgentId;
   String? _selectedConferenceId;
@@ -167,8 +173,18 @@ class _MessengerScreenState extends State<MessengerScreen> {
     super.dispose();
   }
 
-  /// Counts the trial down once a second. At zero the timer stops
-  /// and the app locks (via [widget.onTrialExpired]).
+  /// Counts the trial down. At zero the timer stops and the app
+  /// locks (via [widget.onTrialExpired]).
+  /// - Ticks every 5s, not 1s: a 1s countdown does not need a
+  ///   full-screen setState + storage read (L13).
+  /// - In-flight guard + try/catch: overlapping ticks cannot pile
+  ///   up, and a storage throw can no longer reach the zone error
+  ///   screen (L13/D3).
+  /// - Each tick records 5 foreground seconds (D33): the trial
+  ///   expires after 5 minutes of USE, not 5 minutes of
+  ///   wall-clock from first launch.
+  bool _trialTickRunning = false;
+
   Future<void> _startTrialTimer() async {
     final remaining = await TrialService.trialRemainingSeconds();
     if (!mounted) return;
@@ -177,15 +193,26 @@ class _MessengerScreenState extends State<MessengerScreen> {
       widget.onTrialExpired?.call();
       return;
     }
-    _trialTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
-      final left = await TrialService.trialRemainingSeconds();
-      if (!mounted) return;
-      if (left <= 0) {
-        _trialTimer?.cancel();
-        widget.onTrialExpired?.call();
-        return;
+    _trialTimer =
+        Timer.periodic(const Duration(seconds: 5), (_) async {
+      if (_trialTickRunning || !mounted) return;
+      _trialTickRunning = true;
+      try {
+        await TrialService.addUsedSeconds(5);
+        final left = await TrialService.trialRemainingSeconds();
+        if (!mounted) return;
+        if (left <= 0) {
+          _trialTimer?.cancel();
+          widget.onTrialExpired?.call();
+          return;
+        }
+        setState(() => _trialRemaining = left);
+      } catch (_) {
+        // Trial clock is best-effort; expiry enforcement lives
+        // in the license check, not in this timer.
+      } finally {
+        _trialTickRunning = false;
       }
-      setState(() => _trialRemaining = left);
     });
   }
 
@@ -196,6 +223,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
   }
 
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     List<AgentAccount> acc = [];
     List<ConferenceRoom> conf = [];
     List<Department> deps = [];
@@ -239,16 +267,13 @@ class _MessengerScreenState extends State<MessengerScreen> {
         } catch (_) {}
       }(),
     ]);
+    // One bulk read of the threads blob (L9, reuses E05): N
+    // parallel lastMessage() calls each re-read + re-parsed it.
     Map<String, ChatMessage?> lasts = {};
     try {
-      final loaded = await Future.wait(
-        acc.map((a) => _threads.lastMessage(a.id)),
-      );
-      for (var i = 0; i < acc.length; i++) {
-        lasts[acc[i].id] = loaded[i];
-      }
+      lasts = await _threads.lastMessagesForAll();
     } catch (_) {}
-    if (!mounted) return;
+    if (!mounted || generation != _loadGeneration) return;
     setState(() {
       accounts = acc;
       conferences = conf;
@@ -266,7 +291,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
         _selectedConferenceId = null;
       }
     });
-    _refreshBrief();
+    if (generation == _loadGeneration) _refreshBrief();
   }
 
   /// Promo announcement from the bot (announcements.json in the
@@ -456,19 +481,18 @@ class _MessengerScreenState extends State<MessengerScreen> {
         _selectedConferenceId = null;
       });
     } else {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => Scaffold(
-            appBar: AppBar(title: const Text('خانه')),
-            body: Container(
-              decoration:
-                  const BoxDecoration(gradient: PurpleStyle.pageGradient),
-              child: _homeView(),
-            ),
-          ),
-        ),
-      );
+      // Narrow: go back to the EXISTING home route instead of
+      // pushing a fresh copy (D26 — every Home tap used to add a
+      // route, and Android back then walked duplicate homes).
+      // Already home: just clear the selection.
+      if (Navigator.of(context).canPop()) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      } else {
+        setState(() {
+          _selectedAgentId = null;
+          _selectedConferenceId = null;
+        });
+      }
     }
   }
 
@@ -935,17 +959,32 @@ class _MessengerScreenState extends State<MessengerScreen> {
     );
     if (ok != true) return;
     if (_selectedAgentId == account.id) _selectedAgentId = null;
-    await api.deleteAccount(account.id);
-    await _activity.record('حساب حذف شد', account.displayName);
-    final profile =
-        await ProfileBrowserService.deleteProfile(account.profileName);
-    await _load();
-    if (mounted && !profile.deleted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(
-                'حساب حذف شد؛ داده‌های مرورگرش کامل پاک نشد (${profile.status}) و بعد از بستن کامل مرورگر باید دوباره پاک شود.')),
-      );
+    try {
+      // Profile FIRST (D17): on profile-delete failure the
+      // account stays, with a retryable warning, instead of a
+      // "deleted" account whose login survives in an orphaned
+      // profile store.
+      final profile =
+          await ProfileBrowserService.deleteProfile(account.profileName);
+      if (!profile.deleted) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(
+                    'داده‌های مرورگر «${account.displayName}» پاک نشد (${profile.status})؛ حساب نگه داشته شد — بعد از بستن کامل مرورگر دوباره تلاش کنید.')),
+          );
+        }
+        return;
+      }
+      await api.deleteAccount(account.id);
+      await _activity.record('حساب حذف شد', account.displayName);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('حذف حساب انجام نشد: $e')),
+        );
+      }
     }
   }
 
@@ -1120,11 +1159,28 @@ class _MessengerScreenState extends State<MessengerScreen> {
     if (ok != true) return;
     final members =
         accounts.where((a) => a.departmentId == dep.id).toList();
-    await _departments.delete(dep.id);
-    for (final a in members) {
-      await api.updateAccount(a.copyWith(clearDepartment: true));
+    try {
+      // Ungroup FIRST (D31, same order as departments_screen):
+      // deleting first left half the members grouped on a throw.
+      // The store enforces the same cleanup when passed the api
+      // (E21), so either path is safe — this call uses it.
+      await _departments.delete(dep.id, api: api);
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('دپارتمان «${dep.name}» حذف شد.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(
+                  'حذف دپارتمان کامل انجام نشد — بعضی ایجنت‌ها ممکن است هنوز گروه‌بندی شده باشند: $e')),
+        );
+      }
+      await _load();
     }
-    await _load();
   }
 
   // ---------------- Sidebar ----------------

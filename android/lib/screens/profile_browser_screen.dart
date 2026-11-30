@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,20 +16,16 @@ import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../services/vpn_guard_service.dart';
 
-/// A normal Chrome user-agent WITHOUT the WebView ("wv") marker.
-///
-/// Many services refuse embedded browsers and show an "unsupported
-/// browser" error when they detect one. Pretending to be a regular
-/// browser tab is what lets the login page load inside the app at all
-/// (same trick as community WebView shells for muse.ai).
-String _browserUserAgent() {
-  if (defaultTargetPlatform == TargetPlatform.windows) {
-    return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-  }
-  return 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
-}
+/// No user-agent override (D20): the app used to send a hard-coded
+/// `Chrome/131.0.0.0` + `Pixel 8` UA while "pretending to be a
+/// regular browser tab" — a stale UA is fingerprintable and is
+/// exactly the bot-like behaviour the user banned for accounts.
+/// The platform WebView's own UA is used instead.
+/// GATE: verify on the real device (D11) that muse.ai / grok.com /
+/// chatgpt.com accept the default embedded UA before shipping
+/// this — if a service refuses it, the fallback is a UA read from
+/// the actual WebView version at runtime, never another fixed
+/// string.
 
 /// Blocks WebRTC peer connections in every page the in-app browser
 /// loads, so a site cannot discover the device's real IP through
@@ -142,6 +139,17 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   String? _pendingPrefill;
   bool _prefillHintShown = false;
   bool _prefillRetryScheduled = false;
+  /// Mid-session VPN re-check (D6): the kill switch used to be
+  /// checked once at open and never again.
+  Timer? _vpnRecheckTimer;
+  /// Explicit user override for the fail-closed IP check (D6):
+  /// "continue without IP verification". Never set silently.
+  bool _vpnOverride = false;
+  /// Pre-fill retries (L12): retried on every page finish plus
+  /// every 5s until placed or ~30s, instead of twice and then
+  /// silently lost.
+  Timer? _prefillTimer;
+  int _prefillAttempts = 0;
 
   String get _url => providerUrlFor(widget.account);
 
@@ -156,6 +164,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   @override
   void dispose() {
     _clearLoadTimer();
+    _vpnRecheckTimer?.cancel();
+    _prefillTimer?.cancel();
     _urlFieldController.dispose();
     _urlFieldFocus.dispose();
     // Remove the widget first, then close the session, then the
@@ -198,20 +208,22 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       }
       return;
     }
-    // Load the user's geo spoof + extensions once, so every page load
-    // injects them (WebView only — external browsers cannot be scripted).
+    // Load the user's geo spoof once, so every page load injects
+    // it (WebView only — external browsers cannot be scripted).
     // The WebRTC block is always first: it must run before any page
     // script can open a peer connection and leak the real IP.
+    // Extensions are NOT baked in here anymore (D7): they are
+    // injected per page in _injectCustomJs, scoped to the page URL
+    // and never on login/credential pages.
     try {
       final geo = await GeoSpoofStore().load();
-      final extJs = await ExtensionStore().enabledScriptsJs();
       _injectJs = [
-        _webRtcBlockJs,
+        if (widget.account.blockWebRtc) _webRtcBlockJs,
         if (geo.enabled) geo.toJs(),
-        if (extJs.trim().isNotEmpty) extJs,
       ].join('\n');
     } catch (_) {
-      _injectJs = _webRtcBlockJs;
+      _injectJs =
+          widget.account.blockWebRtc ? _webRtcBlockJs : '';
     }
     // If the platform WebView itself is unusable (WebView2 missing
     // or broken on Windows), do NOT create a controller — creating
@@ -235,12 +247,12 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     // controller is created and before any URL loads. If the VPN is
     // off, the blocked screen shows and Retry re-runs this whole
     // init (which re-checks the VPN).
-    if (widget.account.requireVpn) {
+    if (widget.account.requireVpn && !_vpnOverride) {
       bool vpnOk = false;
       try {
         vpnOk = await VpnGuardService()
             .isVpnActive()
-            .timeout(const Duration(seconds: 15));
+            .timeout(const Duration(seconds: 20));
       } catch (_) {
         vpnOk = false;
       }
@@ -302,6 +314,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _freshLoad();
       });
+      _startVpnRecheck();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -312,6 +325,40 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
         });
       }
     }
+  }
+
+  /// Re-check the VPN every 60s while a VPN-gated account is open
+  /// (D6). On drop (or on an IP check that now fails closed),
+  /// block the page with the VPN banner instead of continuing on
+  /// the real IP. The timer never fires for non-gated accounts.
+  void _startVpnRecheck() {
+    _vpnRecheckTimer?.cancel();
+    if (!widget.account.requireVpn) return;
+    _vpnRecheckTimer = Timer.periodic(const Duration(seconds: 60),
+        (_) async {
+      if (!mounted || _blocked || _vpnOverride) return;
+      bool vpnOk = false;
+      try {
+        vpnOk = await VpnGuardService()
+            .isVpnActive()
+            .timeout(const Duration(seconds: 20));
+      } catch (_) {
+        vpnOk = false;
+      }
+      if (!vpnOk && mounted) {
+        setState(() {
+          _blocked = true;
+          _vpnBlocked = true;
+          _loading = false;
+          _errorText = 'VPN_REQUIRED';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text(
+                  'فیلترشکن قطع شد — این حساب متوقف شد تا آی‌پی لو نرود.')),
+        );
+      }
+    });
   }
 
   Future<void> _configure(WebViewController controller) async {
@@ -326,7 +373,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
 
   Future<void> _configureInner(WebViewController controller) async {
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await controller.setUserAgent(_browserUserAgent());
+    // No setUserAgent call (D20): the platform WebView's own UA
+    // is used. See the note where _browserUserAgent used to be.
     await controller.setNavigationDelegate(NavigationDelegate(
       onProgress: (p) {
         if (mounted) setState(() => _progress = p);
@@ -337,16 +385,34 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
         _injectCustomJs();
       },
       onPageFinished: (_) async {
-        _clearLoadTimer();
+        // Do NOT clear the watchdog until the awaits below finish
+        // (L11): a hung currentUrl()/canGoBack() used to leave
+        // _loading true forever with the watchdog already off.
+        // Every await gets a 10s timeout; on timeout the last
+        // known values are kept and the loader still clears.
         _injectCustomJs();
         _tryPrefill();
         if (!mounted) return;
-        final url = await controller.currentUrl();
+        String? url;
+        bool back = _canGoBack;
+        bool forward = _canGoForward;
+        try {
+          url = await controller
+              .currentUrl()
+              .timeout(const Duration(seconds: 10));
+        } catch (_) {}
         if (url != null && !_urlFieldFocus.hasFocus) {
           _urlFieldController.text = url;
         }
-        final back = await controller.canGoBack();
-        final forward = await controller.canGoForward();
+        try {
+          back = await controller
+              .canGoBack()
+              .timeout(const Duration(seconds: 10));
+          forward = await controller
+              .canGoForward()
+              .timeout(const Duration(seconds: 10));
+        } catch (_) {}
+        _clearLoadTimer();
         if (mounted) {
           setState(() {
             _loading = false;
@@ -535,6 +601,20 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     } catch (_) {
       // Page not ready yet: the onPageFinished injection retries it.
     }
+    // Extensions, scoped to THIS page (D7): only extensions whose
+    // site scope matches the current URL run, and never on a login
+    // / credential page. The scope editor lives in the extensions
+    // screen (UserExtension.sites; empty = everywhere).
+    try {
+      final url = _urlFieldController.text.trim();
+      final extJs =
+          await ExtensionStore().enabledScriptsJsFor(url);
+      if (extJs.trim().isNotEmpty) {
+        await controller.runJavaScript(extJs);
+      }
+    } catch (_) {
+      // Extensions are best-effort; the page works without them.
+    }
   }
 
   /// Pre-fills [_pendingPrefill] into the site's chat box — the
@@ -548,10 +628,26 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   /// site's own Send button — the app never submits for them.
   /// Retried on page finish and twice more (2s, 5s) for
   /// slow-rendering chat UIs, then the pending message is cleared.
+  /// Pre-fills [_pendingPrefill] into the site's chat box — the
+  /// first visible, EMPTY textarea, or an empty contenteditable
+  /// box. Only <textarea>/contenteditable are targeted, never
+  /// <input>: a login page's email/password fields must never
+  /// receive the chat message. Only an empty box is filled, so a
+  /// re-run can never overwrite text the user already typed.
+  /// Uses the native value setter + an 'input' event so
+  /// React-based sites pick the text up. The user still taps the
+  /// site's own Send button — the app never submits for them.
+  /// Retried on every page finish and every 5s for ~30s for
+  /// slow-rendering chat UIs (L12: the old 2s/5s window lost the
+  /// message on login redirect chains). The JS reports whether
+  /// an element was actually found — the "placed" SnackBar fires
+  /// ONLY on found=true. On final failure the message stays on
+  /// the clipboard and the user is told to paste it.
   Future<void> _tryPrefill() async {
     final controller = _controller;
     final message = _pendingPrefill;
     if (controller == null || message == null || message.isEmpty) return;
+    _prefillAttempts++;
     final encoded = jsonEncode(message);
     final js = '''
       (function(){
@@ -572,7 +668,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
               if (cr.width > 0 && cr.height > 0 && c.textContent.trim() === '') { el = c; break; }
             }
           }
-          if (!el) return;
+          if (!el) return 'missed';
           el.focus();
           if (el.tagName === 'TEXTAREA') {
             var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
@@ -582,31 +678,58 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
             el.textContent = msg;
             el.dispatchEvent(new Event('input', {bubbles: true}));
           }
-        } catch (e) {}
+          return 'found';
+        } catch (e) { return 'missed'; }
       })()
     ''';
+    var placed = false;
     try {
-      await controller.runJavaScript(js);
+      final result = await controller.runJavaScriptReturningResult(js);
+      placed = result?.toString().contains('found') ?? false;
     } catch (_) {
-      // Page not ready yet: the delayed retries try again.
+      // Page not ready yet: the retries below try again.
     }
-    if (!_prefillHintShown && mounted) {
-      _prefillHintShown = true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('پیامت را در کادر سایت می‌گذارم — دکمه ارسال را در سایت بزن.'),
-        ),
-      );
+    if (placed) {
+      _prefillTimer?.cancel();
+      _prefillTimer = null;
+      _pendingPrefill = null;
+      _prefillRetryScheduled = false;
+      _prefillAttempts = 0;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('پیامت را در کادر سایت گذاشتم — دکمه ارسال را در سایت بزن.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (_prefillAttempts >= 6) {
+      // ~30s of retries: stop, keep the message on the clipboard
+      // and say so honestly instead of claiming success (L12).
+      _prefillTimer?.cancel();
+      _prefillTimer = null;
+      _pendingPrefill = null;
+      _prefillRetryScheduled = false;
+      _prefillAttempts = 0;
+      try {
+        await Clipboard.setData(ClipboardData(text: message));
+      } catch (_) {}
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('کادر سایت پیدا نشد — پیامت کپی شد؛ در کادر سایت بچسبانید.'),
+          ),
+        );
+      }
+      return;
     }
     if (!_prefillRetryScheduled) {
       _prefillRetryScheduled = true;
-      Future.delayed(const Duration(seconds: 2), () {
-        if (mounted) _tryPrefill();
-      });
-      Future.delayed(const Duration(seconds: 5), () {
+      _prefillTimer?.cancel();
+      _prefillTimer = Timer.periodic(const Duration(seconds: 5), (_) {
         if (!mounted) return;
         _tryPrefill();
-        _pendingPrefill = null;
       });
     }
   }
@@ -672,6 +795,48 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
       raw = 'https://$raw';
     }
+    // Allowlist (D19): the address bar used to load ANY site
+    // inside the isolated profile that holds logged-in sessions.
+    // Leaving the account's own site needs an explicit confirm;
+    // the user can also open it externally instead.
+    final targetHost = Uri.tryParse(raw)?.host.toLowerCase() ?? '';
+    final homeHost = Uri.tryParse(_url)?.host.toLowerCase() ?? '';
+    if (targetHost.isNotEmpty &&
+        homeHost.isNotEmpty &&
+        targetHost != homeHost &&
+        !targetHost.endsWith('.$homeHost')) {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (context) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('خارج از سایت این حساب'),
+            content: Text(
+              '«$targetHost» سایت این حساب نیست. باز کردن آن در همین پروفایلِ واردشده می‌تواند نشست شما را در معرض خطر بگذارد.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'cancel'),
+                child: const Text('لغو'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'external'),
+                child: const Text('باز کردن خارجی'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, 'here'),
+                child: const Text('باز کردن همین‌جا'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (choice == 'external') {
+        await openExternalForAccount(context, widget.account);
+        return;
+      }
+      if (choice != 'here') return;
+    }
     final controller = _controller;
     if (controller == null) return;
     // A new URL gets a fresh retry budget.
@@ -720,6 +885,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   void _retry() {
     _cacheMissRetries = 0;
     _retryUrl = '';
+    // A failed first capability probe is cached: forget it so
+    // Retry re-probes (extra (d)) — installing WebView2 after a
+    // failed probe must not need an app restart.
+    ProfileBrowserService.clearCapabilityCache();
     // A VPN-blocked account never got a controller: re-run the whole
     // init (which re-checks the VPN) instead of loading a URL.
     if (_vpnBlocked) {
@@ -729,21 +898,71 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     _freshLoad();
   }
 
+  /// Explicit VPN override (D6): continue without IP
+  /// verification. The user was warned on the blocked view; the
+  /// mid-session re-check stays off while overridden.
+  void _continueWithoutVpnCheck() {
+    _vpnOverride = true;
+    _vpnRecheckTimer?.cancel();
+    _init();
+  }
+
   /// Log out of THIS account only: clears this profile's cookies and
   /// website data, then loads a fresh login page. Other accounts'
   /// profiles are untouched. In the shared fallback mode there is no
   /// per-account store, so this logs out of every account in the
   /// shared browser — the button label says so.
   Future<void> _freshLogin() async {
+    // Shared fallback: there is no per-account store, so this
+    // logs out of EVERY account (D27). Say so explicitly and
+    // offer Cancel prominently — never silently clearCookies().
+    if (_session == null && mounted) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('خروج از همه حساب‌ها؟'),
+            content: const Text(
+              'این دستگاه پروفایل جدا را پشتیبانی نمی‌کند و ورود در مرورگر مشترک انجام می‌شود؛ خروج، همه حساب‌ها را خارج می‌کند.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('لغو'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('خروج از همه'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (ok != true) return;
+    }
     try {
       if (_session != null) {
-        await _session!.cookieManager.clearCookies();
-        await _session!.dataManager.clearAllWebsiteData();
+        await _session!.cookieManager
+            .clearCookies()
+            .timeout(const Duration(seconds: 10));
+        await _session!.dataManager
+            .clearAllWebsiteData()
+            .timeout(const Duration(seconds: 10));
       } else {
-        await WebViewCookieManager().clearCookies();
+        await WebViewCookieManager()
+            .clearCookies()
+            .timeout(const Duration(seconds: 10));
       }
     } catch (_) {
-      // Cookies already clear or unavailable.
+      // Cookies already clear, unavailable, or timed out (L11):
+      // the logout button must not hang with no feedback.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('پاک کردن کوکی‌ها کامل انجام نشد.')),
+        );
+      }
     }
     _retry();
   }
@@ -764,8 +983,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
     });
     String message;
     try {
-      await session?.close();
-      await profile?.close();
+      await session?.close().timeout(const Duration(seconds: 10));
+      await profile?.close().timeout(const Duration(seconds: 10));
       if (profile != null) {
         try {
           await profile.whenReleased
@@ -789,10 +1008,19 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   }
 
   Future<void> _openExternal() async {
+    // This screen IS the in-app workspace, so "stay in-app" is a
+    // valid outcome, not a failure: a false return never gets a
+    // "could not open" SnackBar. The launcher already reports the
+    // reasons it knows (no URL registered, Kiwi/Firefox missing).
+    // When a URL exists and the external launch still did not
+    // happen, the honest feedback is simply that the user is
+    // still here in-app. (D1 review fix: the old 'مرورگر خارجی
+    // در دسترس نیست.' fired even for the in-app choice, which
+    // is not a failure at all.)
     final ok = await openExternalForAccount(context, widget.account);
-    if (!ok && mounted) {
+    if (!ok && _url.isNotEmpty && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('مرورگر خارجی در دسترس نیست.')),
+        const SnackBar(content: Text('همین‌جا درون اپ هستی.')),
       );
     }
   }
@@ -963,6 +1191,9 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
                         profileMode: _profileMode,
                         vpnBlocked: _vpnBlocked,
                         onRetry: _retry,
+                        onVpnOverride: _vpnBlocked
+                            ? _continueWithoutVpnCheck
+                            : null,
                       ),
                   ],
                 ),
@@ -985,6 +1216,9 @@ class _BlockedView extends StatelessWidget {
   /// app would bypass the kill switch and leak the IP.
   final bool vpnBlocked;
   final VoidCallback onRetry;
+  /// Explicit override for a VPN block (D6): continue without IP
+  /// verification. Null = no override offered.
+  final VoidCallback? onVpnOverride;
   const _BlockedView({
     required this.errorText,
     required this.url,
@@ -992,6 +1226,7 @@ class _BlockedView extends StatelessWidget {
     required this.profileMode,
     this.vpnBlocked = false,
     required this.onRetry,
+    this.onVpnOverride,
   });
 
   @override
@@ -1077,6 +1312,14 @@ class _BlockedView extends StatelessWidget {
                 onPressed: onRetry,
                 child: const Text('تلاش دوباره'),
               ),
+              if (isVpnBlocked && onVpnOverride != null) ...[
+                const SizedBox(height: 12),
+                TextButton(
+                  onPressed: onVpnOverride,
+                  child: const Text(
+                      'ادامه بدون تایید آی‌پی (آی‌پی ممکن است لو برود)'),
+                ),
+              ],
               if (isWebView2Missing) ...[
                 const SizedBox(height: 12),
                 ElevatedButton(

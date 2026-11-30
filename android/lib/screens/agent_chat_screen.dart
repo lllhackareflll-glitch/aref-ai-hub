@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/account.dart';
 import '../services/activity_service.dart';
@@ -102,11 +105,19 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     // (settings, account, messages, model, brief) used to leave
     // the chat on a spinner forever.
     try {
-      final settings = await AppSettingsStore().load();
+      // Independent branches in parallel (L5): settings, account
+      // refresh, messages and model do not depend on each other.
+      // Each writes only its own field, then one setState each.
+      // The unread-marking and the brief still run after, because
+      // they depend on the refreshed account / are the slowest.
+      final results = await Future.wait([
+        AppSettingsStore().load(),
+        _refreshAccount().then((_) => null),
+        _reloadMessages().then((_) => null),
+        _reloadModel().then((_) => null),
+      ]);
       if (!mounted) return;
-      setState(() => _settings = settings);
-      await _refreshAccount();
-      if (!mounted) return;
+      setState(() => _settings = results[0] as AppSettings);
       // Mark the thread read on open.
       if (_account.unread) {
         await _api.updateAccount(_account.copyWith(unread: false));
@@ -114,8 +125,6 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         setState(() => _account = _account.copyWith(unread: false));
         widget.onAccountChanged?.call();
       }
-      await _reloadMessages();
-      await _reloadModel();
       await _reloadBrief();
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -141,12 +150,14 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     }
   }
 
-  /// Mark this account as logged in. Nothing in the app ever sets
-  /// an account's status to 'connected' on its own: the user logs
-  /// in inside the workspace (the service's own website), then
-  /// taps «وارد شدم ✓» here so the status updates, the brief
-  /// drops the "needs login" item and the agent counts as active.
-  /// No auto-detection from the WebView — it is unreliable.
+  /// Mark this account as logged in — SELF-REPORTED (D16), never
+  /// verified: the user logs in inside the workspace (the
+  /// service's own website), then taps «وارد شدم ✓» here so the
+  /// status updates, the brief drops the "needs login" item and
+  /// the agent counts as active. A mistaken tap (or a login that
+  /// actually failed) reports the account healthy forever. No
+  /// auto-detection from the WebView — it is unreliable — so the
+  /// UI must say this is the user's own mark, not a verified login.
   Future<void> _markLoggedIn() async {
     try {
       await _api.updateAccount(_account.copyWith(status: 'connected'));
@@ -158,7 +169,8 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-              content: Text('وضعیت حساب به «متصل» تغییر کرد.')),
+              content: Text(
+                  'حساب به‌عنوان «واردشده (به گفته شما)» علامت خورد — ورود در سایت بررسی نشده است.')),
         );
       }
     } catch (_) {
@@ -233,6 +245,9 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       ),
     );
     if (!mounted) return;
+    // Last Active (D15): the workspace was just used.
+    await _api.updateAccount(
+        _account.copyWith(lastActivityAt: DateTime.now()));
     await _refreshAccount();
     await _reloadMessages();
     await _reloadBrief();
@@ -283,6 +298,14 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
           const SnackBar(content: Text('کپی ایجنت ساخته شد.')),
         );
       }
+    } catch (e) {
+      // Storage failure (L15/D3): report it and leave the UI
+      // unchanged — never assume the duplicate happened.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تکثیر ایجنت انجام نشد: $e')),
+        );
+      }
     } finally {
       _actionBusy = false;
     }
@@ -326,22 +349,31 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     try {
       final name = _account.displayName;
       final profileName = _account.profileName;
-      await _api.deleteAccount(_account.id);
-      await _activity.record('حساب حذف شد', name);
+      // Profile FIRST (D17): on profile-delete failure the
+      // account stays, with a retryable warning.
       final profile =
           await ProfileBrowserService.deleteProfile(profileName);
+      if (!profile.deleted) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(
+                    'داده‌های مرورگر «$name» پاک نشد (${profile.status})؛ حساب نگه داشته شد — بعد از بستن کامل مرورگر دوباره تلاش کنید.')),
+          );
+        }
+        return;
+      }
+      await _api.deleteAccount(_account.id);
+      await _activity.record('حساب حذف شد', name);
       widget.onAccountChanged?.call();
       if (!mounted) return;
-      // The root ScaffoldMessenger survives the pop, so a warning
-      // shown here is still visible on the screen underneath.
-      if (!profile.deleted) {
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(
-                  'حساب حذف شد؛ داده‌های مرورگرش کامل پاک نشد (${profile.status}) و بعد از بستن کامل مرورگر باید دوباره پاک شود.')),
+          SnackBar(content: Text('حذف حساب انجام نشد: $e')),
         );
       }
-      Navigator.of(context).pop();
     } finally {
       _actionBusy = false;
     }
@@ -465,9 +497,11 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     final text = _composerController.text.trim();
     if (text.isEmpty) return;
     final attachment = _pendingAttachment;
+    final attachmentPath = _pendingAttachmentPath;
     _composerController.clear();
     setState(() {
       _pendingAttachment = null;
+      _pendingAttachmentPath = null;
       _canSend = false;
       _askOpen = false;
     });
@@ -477,6 +511,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         role: 'user',
         text: text,
         attachmentName: attachment,
+        attachmentPath: attachmentPath,
       );
     } catch (_) {
       // The message was never stored: put the text (and the
@@ -486,6 +521,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         _composerController.text = text;
         setState(() {
           _pendingAttachment = attachment;
+          _pendingAttachmentPath = attachmentPath;
           _canSend = true;
         });
         ScaffoldMessenger.of(context).showSnackBar(
@@ -499,12 +535,19 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       'پیام به ${_account.displayName}',
       text.length > 60 ? '${text.substring(0, 60)}…' : text,
     );
+    await _api.updateAccount(
+        _account.copyWith(lastActivityAt: DateTime.now()));
     await _reloadMessages();
     _scrollToBottom();
     // The message goes with the user into the workspace: it is
     // pre-filled into the site's chat box there, so there is no
     // need to keep tapping "Open workspace" and re-typing it.
-    _pendingWorkspaceMessage = text;
+    // The attachment is named in the pre-fill (D34) — the agent
+    // never receives the file itself; the user attaches it in the
+    // site's own UI if the site supports it.
+    _pendingWorkspaceMessage = attachment == null
+        ? text
+        : '$text\n[پیوست: $attachment]';
     // Ask/Auto: Ask asks before opening the workspace, Auto
     // opens it right away. (Auto is the default: the workspace
     // is where the reply lives, so asking first is just friction.)
@@ -516,15 +559,52 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     }
   }
 
+  /// Path of the pending attachment's local copy (D34), parallel
+  /// to [_pendingAttachment] (its display name).
+  String? _pendingAttachmentPath;
+
   Future<void> _pickAttachment() async {
     try {
       final result = await FilePicker.platform.pickFiles();
-      if (result != null && result.files.isNotEmpty) {
-        final name = result.files.first.name;
-        if (name.isNotEmpty) {
-          setState(() => _pendingAttachment = name);
+      if (result == null || result.files.isEmpty) return;
+      final picked = result.files.first;
+      final name = picked.name;
+      if (name.isEmpty) return;
+      // Copy into the app's documents dir (D34): the thread used
+      // to store only the NAME of a file that might no longer
+      // exist. Cap 10 MB; bigger files keep the name only, with
+      // a warning that the agent will not receive the file.
+      String? localPath;
+      final sourcePath = picked.path;
+      if (sourcePath != null && sourcePath.isNotEmpty) {
+        try {
+          final source = File(sourcePath);
+          final size = await source.length();
+          if (size <= 10 * 1024 * 1024) {
+            final dir = await getApplicationDocumentsDirectory();
+            final attachments = Directory(
+                '${dir.path}/attachments/${_account.id}');
+            await attachments.create(recursive: true);
+            final target = File(
+                '${attachments.path}/${DateTime.now().millisecondsSinceEpoch}_$name');
+            await source.copy(target.path);
+            localPath = target.path;
+          } else if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                  content: Text(
+                      'فایل بزرگ‌تر از ۱۰ مگابایت است — فقط نامش ثبت می‌شود و ایجنت فایل را نمی‌گیرد.')),
+            );
+          }
+        } catch (_) {
+          // Copy failed: fall back to name-only (old behaviour).
+          localPath = null;
         }
       }
+      setState(() {
+        _pendingAttachment = name;
+        _pendingAttachmentPath = localPath;
+      });
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1088,7 +1168,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
               foregroundColor: Colors.black,
             ),
             onPressed: _markLoggedIn,
-            child: const Text('وارد شدم ✓'),
+            child: const Text('وارد شدم ✓ (ثبت دستی)'),
           ),
         ],
       ),
