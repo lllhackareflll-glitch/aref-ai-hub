@@ -154,6 +154,22 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       _profile = null;
       _profileMode = false;
     });
+    // An account with no website (e.g. an API-only provider) has
+    // nothing to load — show a plain message instead of opening a
+    // blank page or an error. The add dialogs no longer offer such
+    // providers, but an old or imported account could still lack
+    // a URL.
+    if (_url.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _initializing = false;
+          _blocked = true;
+          _loading = false;
+          _errorText = 'NO_URL';
+        });
+      }
+      return;
+    }
     // Load the user's geo spoof + extensions once, so every page load
     // injects them (WebView only — external browsers cannot be scripted).
     // The WebRTC block is always first: it must run before any page
@@ -859,10 +875,16 @@ class _BlockedView extends StatelessWidget {
     // browser can work at all. This must say so plainly (and offer
     // the download) instead of claiming the service blocked it.
     final isWebView2Missing = errorText.contains('WebView2');
+    // The account has no website to open (API-only provider or a
+    // custom website without an address).
+    final isNoUrl = errorText == 'NO_URL';
     final String headline;
     if (isVpnBlocked) {
       headline =
           'فیلترشکن وصل نیست — این حساب فقط با فیلترشکن باز می‌شود. فیلترشکن را روشن کنید و دوباره «تلاش دوباره» را بزنید. تا فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.';
+    } else if (isNoUrl) {
+      headline =
+          'این حساب آدرس وب ندارد — از ویرایش حساب یک آدرس معتبر برایش بگذارید.';
     } else if (isWebView2Missing) {
       headline =
           'مرورگر داخلی باز نشد — Microsoft Edge WebView2 Runtime روی کامپیوتر نصب نیست یا خراب است. آن را نصب کنید و «تلاش دوباره» را بزنید.';
@@ -887,7 +909,9 @@ class _BlockedView extends StatelessWidget {
                 headline,
                 textAlign: TextAlign.center,
               ),
-              if (errorText.isNotEmpty && !isVpnBlocked) ...[
+              if (errorText.isNotEmpty &&
+                  !isVpnBlocked &&
+                  !isNoUrl) ...[
                 const SizedBox(height: 12),
                 Text(
                   errorText,
@@ -920,9 +944,10 @@ class _BlockedView extends StatelessWidget {
               ],
               const SizedBox(height: 12),
               // No external open buttons when the VPN kill switch
-              // blocked the page: opening it outside the app would
-              // bypass the switch and leak the real IP.
-              if (!isVpnBlocked) ...[
+              // blocked the page (opening it outside the app would
+              // bypass the switch and leak the real IP) or when
+              // there is no URL at all (nothing to open).
+              if (!isVpnBlocked && !isNoUrl) ...[
                 ElevatedButton(
                   onPressed: () => openExternalForAccount(context, account),
                   child: const Text('باز کردن در مرورگر خارجی'),

@@ -1,0 +1,517 @@
+import 'package:flutter/material.dart';
+
+import '../models/account.dart';
+import '../services/activity_service.dart';
+import '../services/api_client.dart';
+import '../services/department_service.dart';
+import '../services/provider_urls.dart';
+import '../services/settings_service.dart';
+
+/// Shared add/edit account dialogs, extracted from the old
+/// dashboard so every screen uses the same flow: provider
+/// dropdown, name, URL for a custom website, model, department,
+/// browser choice and the VPN kill switch. Validation messages
+/// match the dashboard's originals, and every dialog is RTL.
+class AccountDialogs {
+  AccountDialogs._();
+
+  static const _browsers = {
+    'auto': 'خودکار (تنظیمات)',
+    'chrome': 'کروم (خارجی)',
+    'kiwi': 'کیوی (خارجی، افزونه‌دار)',
+    'firefox': 'فایرفاکس (خارجی)',
+  };
+
+  /// Avatar colours offered in the edit dialog (the same palette
+  /// the account's deterministic colour is drawn from).
+  static const _avatarColors = <int>[
+    0xFF8B5CF6,
+    0xFF34D399,
+    0xFF60A5FA,
+    0xFFF59E0B,
+    0xFF14B8A6,
+    0xFFF472B6,
+    0xFFF87171,
+    0xFFA78BFA,
+  ];
+
+  static List<String> _modelsOf(String provider) =>
+      providerInfoFor(provider)?.models ?? const [];
+
+  /// Providers that can be added as an account (a web workspace).
+  /// API-only providers (e.g. ModelGo) have no website, so an
+  /// account for them would open to nothing — they are set up in
+  /// the Vault instead (Settings → هوش مصنوعی / صندوق).
+  static Iterable<MapEntry<String, String>> get _addableProviders =>
+      providerLabels.entries.where(
+          (e) => providerInfoFor(e.key)?.kind != 'api');
+
+  /// Add-account dialog. [initialProvider] pre-selects a service
+  /// ('generic' for the "add website" flow). [departmentId]
+  /// pre-selects a department (from a department's ⋯ menu).
+  /// Returns the created account, or null on cancel / failed
+  /// validation.
+  static Future<AgentAccount?> showAddAccount(
+    BuildContext context, {
+    String initialProvider = 'muse',
+    String? departmentId,
+  }) async {
+    final api = ApiClient();
+    final settings = await AppSettingsStore().load();
+    final departments = await DepartmentStore().list();
+    String provider =
+        _addableProviders.any((e) => e.key == initialProvider)
+            ? initialProvider
+            : 'muse';
+    String? model;
+    String? deptId = departmentId;
+    if (deptId != null && !departments.any((d) => d.id == deptId)) {
+      deptId = null;
+    }
+    String browser = 'auto';
+    bool requireVpn = settings.defaultRequireVpn;
+    final nameController = TextEditingController();
+    final urlController = TextEditingController();
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(
+          builder: (context, setDialogState) {
+            final models = _modelsOf(provider);
+            return AlertDialog(
+              title: const Text('افزودن حساب'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      value: provider,
+                      decoration:
+                          const InputDecoration(labelText: 'سرویس'),
+                      items: _addableProviders
+                          .map((e) => DropdownMenuItem(
+                                value: e.key,
+                                child: Text(e.value),
+                              ))
+                          .toList(),
+                      onChanged: (v) => setDialogState(() {
+                        provider = v ?? 'muse';
+                        // The model belongs to the old provider.
+                        model = null;
+                      }),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'نام حساب',
+                        hintText: 'مثلاً Muse شخصی',
+                      ),
+                    ),
+                    if (provider == 'generic') ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: urlController,
+                        decoration: const InputDecoration(
+                          labelText: 'آدرس وب‌سایت',
+                          hintText: 'https://example.com',
+                        ),
+                        textDirection: TextDirection.ltr,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'هر سایتی را با آدرسش اضافه کنید — مثلاً جیمیل، تلگرام وب یا هر وب‌اپ دیگری. داخل TurkBot با پروفایل جداگانه خودش باز می‌شود.',
+                        style: TextStyle(color: Colors.grey, fontSize: 12),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String?>(
+                      value: model,
+                      decoration:
+                          const InputDecoration(labelText: 'مدل'),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('خودکار'),
+                        ),
+                        for (final m in models)
+                          DropdownMenuItem<String?>(
+                            value: m,
+                            child: Text(m),
+                          ),
+                      ],
+                      onChanged: (v) =>
+                          setDialogState(() => model = v),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String?>(
+                      value: deptId,
+                      decoration: const InputDecoration(
+                          labelText: 'دپارتمان'),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('بدون دپارتمان'),
+                        ),
+                        for (final d in departments)
+                          DropdownMenuItem<String?>(
+                            value: d.id,
+                            child: Text(d.name),
+                          ),
+                      ],
+                      onChanged: (v) =>
+                          setDialogState(() => deptId = v),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: browser,
+                      decoration: const InputDecoration(
+                          labelText:
+                              'مرورگر خارجی (برای دکمه باز کردن خارجی)'),
+                      items: _browsers.entries
+                          .map((e) => DropdownMenuItem(
+                                value: e.key,
+                                child: Text(e.value),
+                              ))
+                          .toList(),
+                      onChanged: (v) =>
+                          setDialogState(() => browser = v ?? 'auto'),
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      title: const Text('فقط با فیلترشکن باز شود'),
+                      subtitle: const Text(
+                          'اگر فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.'),
+                      value: requireVpn,
+                      onChanged: (v) =>
+                          setDialogState(() => requireVpn = v),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'هر حساب در مرورگر داخلی پروفایل جداگانه خودش را دارد و ورودش با حساب‌های دیگر قاطی نمی‌شود.',
+                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('لغو'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('افزودن'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    if (result != true) return null;
+    final name = nameController.text.trim();
+    if (name.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('نام حساب را وارد کنید.')),
+        );
+      }
+      return null;
+    }
+    String? websiteUrl;
+    if (provider == 'generic') {
+      websiteUrl = urlController.text.trim();
+      if (!websiteUrl.startsWith('http://') &&
+          !websiteUrl.startsWith('https://')) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text(
+                'آدرس وب‌سایت باید با http:// یا https:// شروع شود.')),
+          );
+        }
+        return null;
+      }
+    }
+    try {
+      final created = await api.createAccount(provider, name,
+          websiteUrl: websiteUrl,
+          region: settings.defaultRegion,
+          browser: browser,
+          requireVpn: requireVpn);
+      // createAccount has no model/department parameters, so they
+      // are applied with a second update right after creation.
+      AgentAccount account = created;
+      if (model != null || deptId != null) {
+        final updated =
+            created.copyWith(model: model, departmentId: deptId);
+        await api.updateAccount(updated);
+        account = updated;
+      }
+      await ActivityService().record('حساب اضافه شد', name);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('حساب «$name» اضافه شد.')),
+        );
+      }
+      return account;
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('افزودن حساب ناموفق بود: $e')),
+        );
+      }
+      return null;
+    }
+  }
+
+  /// Edit-account dialog: the dashboard's edit flow plus a model
+  /// dropdown, a department dropdown, an avatar colour picker and
+  /// an instructions field ("کار این ایجنت چیست؟").
+  /// Returns true when the account was saved.
+  static Future<bool> showEditAccount(
+    BuildContext context,
+    AgentAccount account,
+  ) async {
+    final api = ApiClient();
+    final departments = await DepartmentStore().list();
+    final nameController =
+        TextEditingController(text: account.displayName);
+    final urlController =
+        TextEditingController(text: account.websiteUrl ?? '');
+    final instructionsController =
+        TextEditingController(text: account.instructions ?? '');
+    final models = _modelsOf(account.providerSlug);
+    String? model = account.model;
+    String? deptId = account.departmentId;
+    if (deptId != null && !departments.any((d) => d.id == deptId)) {
+      deptId = null;
+    }
+    int? avatarColor = account.avatarColor;
+    String browser = account.browser;
+    bool requireVpn = account.requireVpn;
+
+    // The stored model may no longer be in the provider's list
+    // (e.g. the provider renamed it) — keep it as an item so the
+    // dropdown value always matches an item.
+    final modelItems = <String?>[null, ...models];
+    if (model != null && !models.contains(model)) {
+      modelItems.add(model);
+    }
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('ویرایش حساب'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: nameController,
+                    decoration:
+                        const InputDecoration(labelText: 'نام حساب'),
+                  ),
+                  if (account.providerSlug == 'generic') ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: urlController,
+                      decoration: const InputDecoration(
+                        labelText: 'آدرس وب‌سایت',
+                        hintText: 'https://example.com',
+                      ),
+                      textDirection: TextDirection.ltr,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    value: model,
+                    decoration:
+                        const InputDecoration(labelText: 'مدل'),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('خودکار'),
+                      ),
+                      for (final m in modelItems.whereType<String>())
+                        DropdownMenuItem<String?>(
+                          value: m,
+                          child: Text(m),
+                        ),
+                    ],
+                    onChanged: (v) =>
+                        setDialogState(() => model = v),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    value: deptId,
+                    decoration:
+                        const InputDecoration(labelText: 'دپارتمان'),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('بدون دپارتمان'),
+                      ),
+                      for (final d in departments)
+                        DropdownMenuItem<String?>(
+                          value: d.id,
+                          child: Text(d.name),
+                        ),
+                    ],
+                    onChanged: (v) =>
+                        setDialogState(() => deptId = v),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('رنگ آواتار',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      for (final c in _avatarColors)
+                        Expanded(
+                          child: Padding(
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 2),
+                            child: GestureDetector(
+                              onTap: () => setDialogState(
+                                  () => avatarColor = c),
+                              child: Container(
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: Color(c),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: avatarColor == c
+                                        ? Colors.white
+                                        : Colors.transparent,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: avatarColor == c
+                                    ? const Icon(Icons.check,
+                                        color: Colors.white, size: 16)
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () =>
+                          setDialogState(() => avatarColor = null),
+                      child: const Text('رنگ پیش‌فرض'),
+                    ),
+                  ),
+                  TextField(
+                    controller: instructionsController,
+                    decoration: const InputDecoration(
+                      labelText: 'کار این ایجنت چیست؟',
+                      hintText: 'مثلاً: جواب ایمیل‌ها را بنویس',
+                    ),
+                    maxLines: 3,
+                  ),
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    title: const Text('فقط با فیلترشکن باز شود'),
+                    subtitle: const Text(
+                        'اگر فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.'),
+                    value: requireVpn,
+                    onChanged: (v) =>
+                        setDialogState(() => requireVpn = v),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: _browsers.containsKey(browser)
+                        ? browser
+                        : 'auto',
+                    decoration: const InputDecoration(
+                        labelText:
+                            'مرورگر خارجی (برای دکمه باز کردن خارجی)'),
+                    items: _browsers.entries
+                        .map((e) => DropdownMenuItem(
+                              value: e.key,
+                              child: Text(e.value),
+                            ))
+                        .toList(),
+                    onChanged: (v) =>
+                        setDialogState(() => browser = v ?? 'auto'),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'مرورگر اصلی داخل خود اپ است و هر حساب پروفایل جداگانه خودش را دارد؛ این گزینه فقط برای دکمه «باز کردن خارجی» است.',
+                    style: TextStyle(color: Colors.grey, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('لغو'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('ذخیره'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (result != true) return false;
+    final name = nameController.text.trim();
+    if (name.isEmpty) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('نام حساب را وارد کنید.')),
+        );
+      }
+      return false;
+    }
+    String? websiteUrl = account.websiteUrl;
+    if (account.providerSlug == 'generic') {
+      websiteUrl = urlController.text.trim();
+      if (!websiteUrl.startsWith('http://') &&
+          !websiteUrl.startsWith('https://')) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text(
+                'آدرس وب‌سایت باید با http:// یا https:// شروع شود.')),
+          );
+        }
+        return false;
+      }
+    }
+    final instructions = instructionsController.text.trim();
+    final updated = account.copyWith(
+      displayName: name,
+      websiteUrl: websiteUrl,
+      browser: browser,
+      requireVpn: requireVpn,
+      model: model,
+      clearModel: model == null,
+      departmentId: deptId,
+      clearDepartment: deptId == null,
+      avatarColor: avatarColor,
+      clearAvatarColor: avatarColor == null,
+      instructions: instructions.isEmpty ? null : instructions,
+      clearInstructions: instructions.isEmpty,
+    );
+    await api.updateAccount(updated);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('نام حساب ویرایش شد.')),
+      );
+    }
+    return true;
+  }
+}

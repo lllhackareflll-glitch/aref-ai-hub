@@ -1,0 +1,375 @@
+import 'package:flutter/material.dart';
+
+import '../services/computer_assistant_service.dart';
+import 'purple_style.dart';
+
+/// «دستیار کامپیوتر» — the user tells the computer what to do in
+/// Persian; the matching action runs as a REAL PowerShell command
+/// on Windows and the REAL output is shown back.
+///
+/// Windows-only: on Android/iOS the same screen shows an
+/// explanation card at the top and the full action catalog with
+/// descriptions (never an empty page). Tapping «اجرا» there shows
+/// the same explanation in the result area — the service itself
+/// returns that failure, nothing is invented.
+class ComputerAssistantScreen extends StatefulWidget {
+  const ComputerAssistantScreen({super.key});
+
+  @override
+  State<ComputerAssistantScreen> createState() =>
+      _ComputerAssistantScreenState();
+}
+
+class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
+  final _commandController = TextEditingController();
+  bool _running = false;
+  ComputerActionResult? _lastResult;
+  ComputerAction? _lastAction;
+
+  bool get _supported => ComputerAssistantService.isSupported;
+
+  @override
+  void dispose() {
+    _commandController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run(ComputerAction action) async {
+    if (_running) return;
+    if (action.destructive) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('${action.title} انجام شود؟'),
+          content: Text(action.description),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('انجام شود'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() {
+      _running = true;
+      _lastResult = null;
+      _lastAction = null;
+    });
+    final result = await ComputerAssistantService.run(action);
+    if (mounted) {
+      setState(() {
+        _running = false;
+        _lastResult = result;
+        _lastAction = action;
+      });
+    }
+  }
+
+  Future<void> _sendCommand() async {
+    final text = _commandController.text.trim();
+    if (text.isEmpty || _running) return;
+    final action = ComputerAssistantService.matchCommand(text);
+    if (action == null) {
+      setState(() {
+        _lastAction = null;
+        _lastResult = const ComputerActionResult(
+          success: false,
+          actionTitle: 'دستور ناشناخته',
+          output:
+              'این دستور را نمی‌شناسم. کارهایی که می‌توانم بکنم: از فهرست زیر یک کار را انتخاب کنید.',
+        );
+      });
+      return;
+    }
+    await _run(action);
+  }
+
+  Future<void> _openSettings(String uri) async {
+    final ok = await ComputerAssistantService.openSettingsPage(uri);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok
+            ? 'تنظیمات باز شد.'
+            : 'باز کردن تنظیمات انجام نشد — این ویژگی فقط روی کامپیوتر (ویندوز) کار می‌کند.'),
+      ),
+    );
+  }
+
+  void _clearResult() {
+    setState(() {
+      _lastResult = null;
+      _lastAction = null;
+    });
+  }
+
+  Widget _explanationCard() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: PurpleStyle.warnAmber.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+            color: PurpleStyle.warnAmber.withOpacity(0.4)),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.computer, color: PurpleStyle.warnAmber),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'دستیار کامپیوتر فقط روی کامپیوتر (ویندوز) کار می‌کند؛ روی گوشی اجرا نمی‌شود. فهرست کارها را می‌توانید ببینید؛ برای اجرا، از نسخه ویندوز استفاده کنید.',
+              style: TextStyle(color: Colors.white, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _resultArea() {
+    if (_running) {
+      return Container(
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(14),
+        decoration: PurpleStyle.glass(),
+        child: const Row(
+          children: [
+            SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 12),
+            Text('در حال اجرا…',
+                style: TextStyle(color: Colors.white, fontSize: 14)),
+          ],
+        ),
+      );
+    }
+    final result = _lastResult;
+    if (result == null) return const SizedBox.shrink();
+    final borderColor =
+        result.success ? PurpleStyle.okGreen : Colors.redAccent;
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF26262B),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor.withOpacity(0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                result.success ? Icons.check_circle : Icons.error_outline,
+                color: borderColor,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  result.actionTitle,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: _clearResult,
+                child: const Text('پاک کردن'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            constraints: const BoxConstraints(maxHeight: 200),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.4),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                result.output,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12.5,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ),
+          ),
+          if (!result.success && _lastAction?.settingsUri != null) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.settings, size: 18),
+              label: const Text('باز کردن تنظیمات مربوطه'),
+              onPressed: () => _openSettings(_lastAction!.settingsUri!),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _actionCard(ComputerAction action) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: PurpleStyle.glass(radius: 16),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    action.title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    action.description,
+                    style: const TextStyle(
+                        color: Colors.white70, fontSize: 12),
+                  ),
+                  if (action.destructive)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'نیاز به تایید',
+                        style: TextStyle(
+                          color: PurpleStyle.warnAmber,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton(
+              onPressed: _running ? null : () => _run(action),
+              child: const Text('اجرا'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('دستیار کامپیوتر'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+      ),
+      body: Container(
+        decoration:
+            const BoxDecoration(gradient: PurpleStyle.pageGradient),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!_supported) _explanationCard(),
+              Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF26262B),
+                  borderRadius: BorderRadius.circular(24),
+                  border:
+                      Border.all(color: Colors.white.withOpacity(0.10)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _commandController,
+                        decoration: const InputDecoration(
+                          hintText: 'به کامپیوتر بگو چه کار کند…',
+                          helperText:
+                              'مثلاً: وای‌فای را خاموش کن، صدا را زیاد کن، کامپیوتر را قفل کن',
+                          helperStyle: TextStyle(
+                              color: Colors.grey, fontSize: 11),
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                        ),
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => _sendCommand(),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 4),
+                      child: Container(
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFD4AF37),
+                          shape: BoxShape.circle,
+                        ),
+                        child: IconButton(
+                          icon: const Icon(Icons.arrow_upward),
+                          color: Colors.black,
+                          tooltip: 'اجرا',
+                          onPressed: _running ? null : _sendCommand,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.settings, size: 18),
+                label: const Text('باز کردن تنظیمات ویندوز'),
+                onPressed: _running
+                    ? null
+                    : () => _openSettings('ms-settings:'),
+              ),
+              _resultArea(),
+              const SizedBox(height: 12),
+              const Text(
+                'کارهایی که می‌توانم بکنم:',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: computerActions.length,
+                  itemBuilder: (context, i) =>
+                      _actionCard(computerActions[i]),
+                ),
+              ),
+              PurpleStyle.developerCredit(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

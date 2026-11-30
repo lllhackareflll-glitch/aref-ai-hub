@@ -3,7 +3,314 @@ import 'package:flutter/services.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/api_client.dart';
+import '../services/provider_urls.dart';
 import 'profile_browser_screen.dart';
+
+/// Top-level create-conference dialog, extracted from
+/// [_ConferenceListScreenState._createRoom] so the messenger shell
+/// (and any other screen) can open the exact same flow: title +
+/// brief, member checkboxes (min 1), an inline add-account form
+/// (with the URL field for a custom website and the VPN switch),
+/// and inline validation that keeps the dialog open on error.
+/// [initialTitle]/[initialBrief]/[initialMemberIds] pre-fill the
+/// dialog (e.g. from a template). Returns true when a room was
+/// created and saved.
+Future<bool> showCreateConferenceDialog(
+  BuildContext context, {
+  String? initialTitle,
+  String? initialBrief,
+  List<String>? initialMemberIds,
+}) async {
+  final api = ApiClient();
+  List<AgentAccount> accounts = [];
+  // Reload accounts fresh: a stale list would wrongly block creation
+  // right after the user added an account.
+  try {
+    accounts = await api.listAccounts();
+  } catch (_) {}
+  // The "+" button ALWAYS opens the create dialog, even with zero
+  // accounts: an empty list used to show only a brief SnackBar and
+  // return, which looked like a dead button. The dialog itself
+  // offers to add the first account inline.
+  final titleController =
+      TextEditingController(text: initialTitle ?? '');
+  final briefController =
+      TextEditingController(text: initialBrief ?? '');
+  final selected = <String>{...?initialMemberIds};
+  // Inline validation error, shown in red inside the dialog (not
+  // a SnackBar after it closed).
+  String? errorText;
+  // Inline add-account form state, inside the same dialog.
+  bool showAddAccount = false;
+  String newProvider = 'muse';
+  final newNameController = TextEditingController();
+  final newUrlController = TextEditingController();
+  bool requireVpn = false;
+  bool addingAccount = false;
+  // Providers offered by the inline add-account form: every
+  // provider that opens a web workspace. API-only providers
+  // (e.g. ModelGo) have no website, so an account for them would
+  // open to nothing — they are set up in the Vault instead.
+  final providers = Map.fromEntries(providerLabels.entries.where(
+      (e) => providerInfoFor(e.key)?.kind != 'api'));
+  // Inline add-account form: provider dropdown + name field + save.
+  // It takes the dialog's setDialogState so it can refresh the
+  // member checkboxes in place after an account is added — the
+  // create dialog never closes.
+  Widget addAccountForm(void Function(void Function()) setDialogState) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Align(
+          alignment: Alignment.centerRight,
+          child: Text('افزودن حساب جدید:',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          value: newProvider,
+          decoration: const InputDecoration(labelText: 'سرویس'),
+          items: providers.entries
+              .map((e) =>
+                  DropdownMenuItem(value: e.key, child: Text(e.value)))
+              .toList(),
+          onChanged: (v) => setDialogState(() => newProvider = v ?? 'muse'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: newNameController,
+          decoration: const InputDecoration(
+            labelText: 'نام حساب',
+            hintText: 'مثلاً Muse شخصی',
+          ),
+        ),
+        if (newProvider == 'generic') ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: newUrlController,
+            decoration: const InputDecoration(
+              labelText: 'آدرس وب‌سایت',
+              hintText: 'https://example.com',
+            ),
+            textDirection: TextDirection.ltr,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'هر سایتی را با آدرسش اضافه کنید — مثلاً جیمیل، تلگرام وب یا هر وب‌اپ دیگری. داخل TurkBot با پروفایل جداگانه خودش باز می‌شود.',
+            style: TextStyle(color: Colors.grey, fontSize: 12),
+          ),
+        ],
+        const SizedBox(height: 12),
+        SwitchListTile(
+          title: const Text('فقط با فیلترشکن باز شود'),
+          subtitle: const Text(
+              'اگر فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.'),
+          value: requireVpn,
+          onChanged: (v) => setDialogState(() => requireVpn = v),
+        ),
+        const SizedBox(height: 12),
+        ElevatedButton(
+          onPressed: addingAccount
+              ? null
+              : () async {
+                  final name = newNameController.text.trim();
+                  if (name.isEmpty) {
+                    setDialogState(
+                        () => errorText = 'نام حساب را وارد کنید.');
+                    return;
+                  }
+                  if (newProvider == 'generic') {
+                    final url = newUrlController.text.trim();
+                    if (!url.startsWith('http://') &&
+                        !url.startsWith('https://')) {
+                      setDialogState(() => errorText =
+                          'آدرس وب‌سایت باید با http:// یا https:// شروع شود.');
+                      return;
+                    }
+                  }
+                  setDialogState(() => addingAccount = true);
+                  try {
+                    final account = await api.createAccount(
+                      newProvider,
+                      name,
+                      websiteUrl: newProvider == 'generic'
+                          ? newUrlController.text.trim()
+                          : null,
+                      requireVpn: requireVpn,
+                    );
+                    accounts = await api.listAccounts();
+                    setDialogState(() {
+                      addingAccount = false;
+                      showAddAccount = false;
+                      errorText = null;
+                      newNameController.clear();
+                      newUrlController.clear();
+                      requireVpn = false;
+                      // Auto-select the new account so the user can
+                      // continue creating right away.
+                      selected.add(account.id);
+                    });
+                  } catch (e) {
+                    setDialogState(() {
+                      addingAccount = false;
+                      errorText = 'افزودن حساب ناموفق بود: $e';
+                    });
+                  }
+                },
+          child: addingAccount
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('افزودن حساب'),
+        ),
+      ],
+    );
+  }
+  final created = await showDialog<bool>(
+    context: context,
+    builder: (context) => Directionality(
+      textDirection: TextDirection.rtl,
+      child: StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('کنفرانس جدید'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleController,
+                  decoration: const InputDecoration(labelText: 'موضوع'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: briefController,
+                  decoration: const InputDecoration(
+                    labelText: 'پیام شما (یک پیام برای همه)',
+                    hintText: 'کاری که باید تحلیل و اجرا شود…',
+                  ),
+                  maxLines: 4,
+                ),
+                const SizedBox(height: 12),
+                if (accounts.isEmpty && !showAddAccount) ...[
+                  const Text(
+                    'هنوز حسابی ندارید — برای ساخت کنفرانس اول یک حساب اضافه کنید.',
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          setDialogState(() => showAddAccount = true),
+                      child: const Text('افزودن حساب'),
+                    ),
+                  ),
+                ] else if (showAddAccount) ...[
+                  addAccountForm(setDialogState),
+                  if (accounts.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () =>
+                            setDialogState(() => showAddAccount = false),
+                        child: const Text('بازگشت به انتخاب اعضا'),
+                      ),
+                    ),
+                  ],
+                ] else ...[
+                  const Align(
+                    alignment: Alignment.centerRight,
+                    child: Text('اعضا (حداقل ۱ حساب):'),
+                  ),
+                  for (final a in accounts)
+                    CheckboxListTile(
+                      title: Text(a.displayName),
+                      subtitle: Text(a.providerSlug),
+                      value: selected.contains(a.id),
+                      onChanged: (v) => setDialogState(() {
+                        errorText = null;
+                        if (v == true) {
+                          selected.add(a.id);
+                        } else {
+                          selected.remove(a.id);
+                        }
+                      }),
+                    ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () =>
+                          setDialogState(() => showAddAccount = true),
+                      child: const Text('افزودن حساب جدید'),
+                    ),
+                  ),
+                ],
+                if (errorText != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    errorText!,
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              // Validate inline and keep the dialog open on error,
+              // so the user sees the message instead of a SnackBar
+              // after the dialog closed.
+              onPressed: () {
+                if (titleController.text.trim().isEmpty ||
+                    briefController.text.trim().isEmpty) {
+                  setDialogState(
+                      () => errorText = 'موضوع و پیام را وارد کنید.');
+                  return;
+                }
+                if (selected.isEmpty) {
+                  setDialogState(
+                      () => errorText = 'حداقل ۱ حساب انتخاب کنید.');
+                  return;
+                }
+                Navigator.pop(context, true);
+              },
+              child: const Text('ساختن'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (created != true) return false;
+  // Title, brief and at least 1 member were already validated
+  // inline in the dialog (which stays open on error), so the data
+  // is good by the time we get here.
+  final room = ConferenceRoom(
+    id: 'conf-${DateTime.now().millisecondsSinceEpoch}',
+    title: titleController.text.trim(),
+    brief: briefController.text.trim(),
+    memberIds: selected.toList(),
+  );
+  try {
+    await api.saveConference(room);
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('ساخت کنفرانس ناموفق بود: $e')),
+      );
+    }
+    return false;
+  }
+  return true;
+}
 
 /// Conference rooms: several connected AI accounts analyse ONE brief
 /// from the user. The room works like a group chat: the brief is the
@@ -96,295 +403,8 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
   }
 
   Future<void> _createRoom() async {
-    // Reload accounts fresh: a stale list would wrongly block creation
-    // right after the user added an account.
-    try {
-      accounts = await api.listAccounts();
-    } catch (_) {}
-    // The "+" button ALWAYS opens the create dialog, even with zero
-    // accounts: an empty list used to show only a brief SnackBar and
-    // return, which looked like a dead button. The dialog itself
-    // offers to add the first account inline.
-    final titleController = TextEditingController();
-    final briefController = TextEditingController();
-    final selected = <String>{};
-    // Inline validation error, shown in red inside the dialog (not
-    // a SnackBar after it closed).
-    String? errorText;
-    // Inline add-account form state, inside the same dialog.
-    bool showAddAccount = false;
-    String newProvider = 'muse';
-    final newNameController = TextEditingController();
-    final newUrlController = TextEditingController();
-    bool requireVpn = false;
-    bool addingAccount = false;
-    const providers = {
-      'muse': 'Muse Meta',
-      'grok': 'Grok',
-      'chatgpt': 'ChatGPT',
-      'flow': 'Google Flow',
-      'gmail': 'Gmail',
-      'outlook': 'Outlook',
-      'generic': 'وب‌سایت دلخواه (آدرس دستی)',
-    };
-    // Inline add-account form: provider dropdown + name field + save.
-    // It takes the dialog's setDialogState so it can refresh the
-    // member checkboxes in place after an account is added — the
-    // create dialog never closes.
-    Widget addAccountForm(void Function(void Function()) setDialogState) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Align(
-            alignment: Alignment.centerRight,
-            child: Text('افزودن حساب جدید:',
-                style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          const SizedBox(height: 8),
-          DropdownButtonFormField<String>(
-            value: newProvider,
-            decoration: const InputDecoration(labelText: 'سرویس'),
-            items: providers.entries
-                .map((e) =>
-                    DropdownMenuItem(value: e.key, child: Text(e.value)))
-                .toList(),
-            onChanged: (v) => setDialogState(() => newProvider = v ?? 'muse'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: newNameController,
-            decoration: const InputDecoration(
-              labelText: 'نام حساب',
-              hintText: 'مثلاً Muse شخصی',
-            ),
-          ),
-          if (newProvider == 'generic') ...[
-            const SizedBox(height: 12),
-            TextField(
-              controller: newUrlController,
-              decoration: const InputDecoration(
-                labelText: 'آدرس وب‌سایت',
-                hintText: 'https://example.com',
-              ),
-              textDirection: TextDirection.ltr,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'هر سایتی را با آدرسش اضافه کنید — مثلاً جیمیل، تلگرام وب یا هر وب‌اپ دیگری. داخل TurkBot با پروفایل جداگانه خودش باز می‌شود.',
-              style: TextStyle(color: Colors.grey, fontSize: 12),
-            ),
-          ],
-          const SizedBox(height: 12),
-          SwitchListTile(
-            title: const Text('فقط با فیلترشکن باز شود'),
-            subtitle: const Text(
-                'اگر فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.'),
-            value: requireVpn,
-            onChanged: (v) => setDialogState(() => requireVpn = v),
-          ),
-          const SizedBox(height: 12),
-          ElevatedButton(
-            onPressed: addingAccount
-                ? null
-                : () async {
-                    final name = newNameController.text.trim();
-                    if (name.isEmpty) {
-                      setDialogState(
-                          () => errorText = 'نام حساب را وارد کنید.');
-                      return;
-                    }
-                    if (newProvider == 'generic') {
-                      final url = newUrlController.text.trim();
-                      if (!url.startsWith('http://') &&
-                          !url.startsWith('https://')) {
-                        setDialogState(() => errorText =
-                            'آدرس وب‌سایت باید با http:// یا https:// شروع شود.');
-                        return;
-                      }
-                    }
-                    setDialogState(() => addingAccount = true);
-                    try {
-                      final account = await api.createAccount(
-                        newProvider,
-                        name,
-                        websiteUrl: newProvider == 'generic'
-                            ? newUrlController.text.trim()
-                            : null,
-                        requireVpn: requireVpn,
-                      );
-                      accounts = await api.listAccounts();
-                      setDialogState(() {
-                        addingAccount = false;
-                        showAddAccount = false;
-                        errorText = null;
-                        newNameController.clear();
-                        newUrlController.clear();
-                        requireVpn = false;
-                        // Auto-select the new account so the user can
-                        // continue creating right away.
-                        selected.add(account.id);
-                      });
-                      if (mounted) setState(() {});
-                    } catch (e) {
-                      setDialogState(() {
-                        addingAccount = false;
-                        errorText = 'افزودن حساب ناموفق بود: $e';
-                      });
-                    }
-                  },
-            child: addingAccount
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('افزودن حساب'),
-          ),
-        ],
-      );
-    }
-    final created = await showDialog<bool>(
-      context: context,
-      builder: (context) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: const Text('کنفرانس جدید'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: titleController,
-                    decoration: const InputDecoration(labelText: 'موضوع'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: briefController,
-                    decoration: const InputDecoration(
-                      labelText: 'پیام شما (یک پیام برای همه)',
-                      hintText: 'کاری که باید تحلیل و اجرا شود…',
-                    ),
-                    maxLines: 4,
-                  ),
-                  const SizedBox(height: 12),
-                  if (accounts.isEmpty && !showAddAccount) ...[
-                    const Text(
-                      'هنوز حسابی ندارید — برای ساخت کنفرانس اول یک حساب اضافه کنید.',
-                      style: TextStyle(color: Colors.grey),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton(
-                        onPressed: () =>
-                            setDialogState(() => showAddAccount = true),
-                        child: const Text('افزودن حساب'),
-                      ),
-                    ),
-                  ] else if (showAddAccount) ...[
-                    addAccountForm(setDialogState),
-                    if (accounts.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: () =>
-                              setDialogState(() => showAddAccount = false),
-                          child: const Text('بازگشت به انتخاب اعضا'),
-                        ),
-                      ),
-                    ],
-                  ] else ...[
-                    const Align(
-                      alignment: Alignment.centerRight,
-                      child: Text('اعضا (حداقل ۱ حساب):'),
-                    ),
-                    for (final a in accounts)
-                      CheckboxListTile(
-                        title: Text(a.displayName),
-                        subtitle: Text(a.providerSlug),
-                        value: selected.contains(a.id),
-                        onChanged: (v) => setDialogState(() {
-                          errorText = null;
-                          if (v == true) {
-                            selected.add(a.id);
-                          } else {
-                            selected.remove(a.id);
-                          }
-                        }),
-                      ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () =>
-                            setDialogState(() => showAddAccount = true),
-                        child: const Text('افزودن حساب جدید'),
-                      ),
-                    ),
-                  ],
-                  if (errorText != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      errorText!,
-                      style: const TextStyle(color: Colors.red),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('لغو'),
-              ),
-              ElevatedButton(
-                // Validate inline and keep the dialog open on error,
-                // so the user sees the message instead of a SnackBar
-                // after the dialog closed.
-                onPressed: () {
-                  if (titleController.text.trim().isEmpty ||
-                      briefController.text.trim().isEmpty) {
-                    setDialogState(
-                        () => errorText = 'موضوع و پیام را وارد کنید.');
-                    return;
-                  }
-                  if (selected.isEmpty) {
-                    setDialogState(
-                        () => errorText = 'حداقل ۱ حساب انتخاب کنید.');
-                    return;
-                  }
-                  Navigator.pop(context, true);
-                },
-                child: const Text('ساختن'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (created != true) return;
-    // Title, brief and at least 1 member were already validated
-    // inline in the dialog (which stays open on error), so the data
-    // is good by the time we get here.
-    final room = ConferenceRoom(
-      id: 'conf-${DateTime.now().millisecondsSinceEpoch}',
-      title: titleController.text.trim(),
-      brief: briefController.text.trim(),
-      memberIds: selected.toList(),
-    );
-    try {
-      await api.saveConference(room);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('ساخت کنفرانس ناموفق بود: $e')),
-        );
-      }
-      return;
-    }
-    await _load();
+    final created = await showCreateConferenceDialog(context);
+    if (created) await _load();
   }
 
   String _stageLabel(ConferenceRoom r) {

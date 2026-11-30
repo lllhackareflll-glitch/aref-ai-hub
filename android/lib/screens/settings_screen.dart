@@ -1,16 +1,91 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../models/account.dart';
 import '../services/api_client.dart';
+import '../services/department_service.dart';
 import '../services/geo_spoof_service.dart';
+import '../services/import_export_service.dart';
+import '../services/license_service.dart';
+import '../services/profile_browser_service.dart';
+import '../services/provider_urls.dart';
+import '../services/remote_config_service.dart';
+import '../services/reminder_service.dart';
 import '../services/settings_service.dart';
+import '../services/thread_service.dart';
+import '../services/trial_service.dart';
+import '../services/vault_service.dart';
+import 'account_dialogs.dart';
+import 'agent_chat_screen.dart';
 import 'geo_settings_screen.dart';
 import 'guide_screen.dart';
+import 'license_screen.dart';
 import 'purple_style.dart';
 
-/// The menu's settings screen: default browser, default region,
-/// geo-spoof shortcut, delete-all-accounts, reset, about.
+/// Drive folder where new TurkBot builds are published.
+const _driveFolderUrl =
+    'https://drive.google.com/drive/folders/1dYXH654oxIczS0KPu_49ryMP5gO7RCDf';
+
+/// WebView2 Runtime download (Windows only).
+const _webView2Url =
+    'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+
+class _Section {
+  final String id;
+  final String title;
+  final IconData icon;
+  const _Section(this.id, this.title, this.icon);
+}
+
+const _sections = <_Section>[
+  _Section('general', 'تنظیمات عمومی', Icons.settings),
+  _Section('computer', 'این کامپیوتر', Icons.computer),
+  _Section('devices', 'دستگاه‌ها', Icons.devices),
+  _Section('ai', 'هوش مصنوعی', Icons.smart_toy),
+  _Section('vault', 'صندوق', Icons.vpn_key),
+  _Section('branding', 'برندینگ', Icons.palette),
+  _Section('import-export', 'وارد و صادر کردن', Icons.import_export),
+  _Section('features', 'امکانات', Icons.tune),
+  _Section('account', 'حساب شما', Icons.person),
+  _Section('plan', 'پلن و پرداخت', Icons.card_membership),
+  _Section('app', 'این اپ', Icons.info),
+  _Section('appearance', 'ظاهر', Icons.style),
+];
+
+String _sectionTitle(String id) {
+  for (final s in _sections) {
+    if (s.id == id) return s.title;
+  }
+  return _sections.first.title;
+}
+
+/// Sidebar colours offered in Branding and Appearance.
+const _sidebarColors = <int>[
+  0xFF2B1752,
+  0xFF1A0B2E,
+  0xFF0F172A,
+  0xFF7C3AED,
+  0xFF0EA5E9,
+  0xFF059669,
+  0xFFB45309,
+  0xFFBE185D,
+];
+
+/// MausBot-style settings: a section nav (General, This computer,
+/// Devices, AI, Vault, Branding, Import & export, Features, Your
+/// account, Plan & billing, This app, Appearance) with the
+/// «حالت پیشرفته» switch pinned at the BOTTOM. Wide screens show
+/// nav + content side by side; narrow screens show the nav list
+/// and push each section full-screen.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final String? initialSection;
+  const SettingsScreen({super.key, this.initialSection});
+
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
@@ -20,27 +95,132 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _api = ApiClient();
   AppSettings settings = const AppSettings();
   final _regionController = TextEditingController();
+  final _userNameController = TextEditingController();
   bool _loaded = false;
+
+  String _selectedSection = 'general';
+
+  List<AgentAccount> _accounts = [];
+  bool _accountsLoaded = false;
+  bool _modelGoHasKey = false;
+
+  List<VaultEntry> _vaultEntries = [];
+  bool _vaultLoaded = false;
+
+  GeoSpoofSettings _geo = const GeoSpoofSettings();
+  String _deviceId = '';
+  LicenseResult? _storedLicense;
+  int _trialRemaining = 300;
+
+  Map<String, String> _prices = LicenseService.licensePrices;
+  bool _pricesOnline = false;
+
+  int _accountsCount = 0;
+  int _conferencesCount = 0;
+  int _departmentsCount = 0;
+  int _remindersCount = 0;
+  int _threadsCount = 0;
+  bool _countsLoaded = false;
+
+  String _ioResult = '';
 
   @override
   void initState() {
     super.initState();
+    _selectedSection = _sections.any((s) => s.id == widget.initialSection)
+        ? widget.initialSection!
+        : 'general';
     _load();
-  }
-
-  Future<void> _load() async {
-    settings = await _settingsStore.load();
-    _regionController.text = settings.defaultRegion;
-    if (mounted) setState(() => _loaded = true);
+    if (widget.initialSection != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (MediaQuery.of(context).size.width < 700) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => _SettingsContentPage(
+                parent: this,
+                section: _selectedSection,
+              ),
+            ),
+          );
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
     _regionController.dispose();
+    _userNameController.dispose();
     super.dispose();
   }
 
-  Future<void> _save() async {
+  Future<void> _load() async {
+    settings = await _settingsStore.load();
+    _regionController.text = settings.defaultRegion;
+    _userNameController.text = settings.userName;
+    _geo = await GeoSpoofStore().load();
+    _deviceId = await LicenseService.deviceId();
+    await _loadLicense();
+    await _loadPrices();
+    await _loadAccounts();
+    await _loadVault();
+    await _loadCounts();
+    if (mounted) setState(() => _loaded = true);
+  }
+
+  Future<void> _loadLicense() async {
+    _storedLicense = await LicenseService().storedLicense();
+    _trialRemaining = await TrialService.trialRemainingSeconds();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadPrices() async {
+    _prices = await RemoteConfigService.fetchPrices();
+    _pricesOnline = RemoteConfigService.lastPricesOnline;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadAccounts() async {
+    _accounts = await _api.listAccounts();
+    _modelGoHasKey = await VaultStore().hasKeyFor('modelgo');
+    _accountsLoaded = true;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadVault() async {
+    _vaultEntries = await VaultStore().list();
+    _vaultLoaded = true;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadCounts() async {
+    final accounts = await _api.listAccounts();
+    final conferences = await _api.listConferences();
+    final departments = await DepartmentStore().list();
+    final reminders = await ReminderStore().list();
+    var threads = 0;
+    final threadStore = ThreadStore();
+    for (final a in accounts) {
+      final last = await threadStore.lastMessage(a.id);
+      if (last != null) threads++;
+    }
+    _accountsCount = accounts.length;
+    _conferencesCount = conferences.length;
+    _departmentsCount = departments.length;
+    _remindersCount = reminders.length;
+    _threadsCount = threads;
+    _countsLoaded = true;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _updateSettings(AppSettings next) async {
+    settings = next;
+    await _settingsStore.save(settings);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _saveRegion() async {
     final region = _regionController.text.trim();
     if (region.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -48,13 +228,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       return;
     }
-    settings = settings.copyWith(defaultRegion: region);
-    await _settingsStore.save(settings);
+    await _updateSettings(settings.copyWith(defaultRegion: region));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('تنظیمات ذخیره شد.')),
       );
-      setState(() {});
+    }
+  }
+
+  Future<void> _saveUserName() async {
+    final name = _userNameController.text.trim();
+    if (name.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('نام را وارد کنید.')),
+      );
+      return;
+    }
+    await _updateSettings(settings.copyWith(userName: name));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('نام ذخیره شد.')),
+      );
     }
   }
 
@@ -81,6 +275,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     for (final a in accounts) {
       await _api.deleteAccount(a.id);
     }
+    await _loadAccounts();
+    await _loadCounts();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('همه حساب‌ها حذف شدند.')),
@@ -119,128 +315,2004 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _copyText(String text, String doneMessage) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(doneMessage)),
+      );
+    }
+  }
+
+  void _openLicense(VoidCallback refresh) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => LicenseScreen(
+          onActivated: () async {
+            await _loadLicense();
+            refresh();
+            if (mounted) Navigator.of(context).pop();
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pairDevice() async {
+    if (_deviceId.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: _deviceId));
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('جفت کردن دستگاه جدید'),
+        content: const Text(
+          'شناسه این دستگاه کپی شد. آن را به ربات تلگرام یا به دستگاه دیگر بفرستید تا دستگاه جدید جفت شود؛ هر دستگاه لایسنس مخصوص خودش را می‌خواهد.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('باشه'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickSidebarImage(VoidCallback refresh) async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.image,
+    );
+    if (result == null || result.files.isEmpty) return;
+    final path = result.files.single.path;
+    if (path == null || path.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('انتخاب عکس انجام نشد.')),
+        );
+      }
+      return;
+    }
+    await _updateSettings(settings.copyWith(sidebarImagePath: path));
+    refresh();
+  }
+
+  String _licenseStatusText() {
+    final lic = _storedLicense;
+    if (lic != null && lic.valid && lic.expiry != null) {
+      final e = lic.expiry!;
+      final plan = lic.plan != null
+          ? LicenseService.planDisplayName(lic.plan!)
+          : 'لایسنس';
+      return '$plan — تا ${e.year}/${e.month}/${e.day}';
+    }
+    if (lic != null && lic.expired && lic.expiry != null) {
+      final e = lic.expiry!;
+      return 'لایسنس منقضی شده (${e.year}/${e.month}/${e.day})';
+    }
+    if (_trialRemaining > 0) {
+      final m = _trialRemaining ~/ 60;
+      final s = _trialRemaining % 60;
+      return 'دوره رایگان: ${m > 0 ? '$m دقیقه و ' : ''}$s ثانیه باقی مانده';
+    }
+    return 'بدون لایسنس — دوره رایگان تمام شده است';
+  }
+
+  String _trialText() {
+    final lic = _storedLicense;
+    if (lic != null && lic.valid) return 'لایسنس فعال است؛ دوره رایگان لازم نیست.';
+    if (_trialRemaining > 0) {
+      final m = _trialRemaining ~/ 60;
+      final s = _trialRemaining % 60;
+      return '${m > 0 ? '$m دقیقه و ' : ''}$s ثانیه باقی مانده';
+    }
+    return 'تمام شده است';
+  }
+
+  // ---------- shared widgets ----------
+
+  ButtonStyle _primaryStyle() => ElevatedButton.styleFrom(
+        backgroundColor: PurpleStyle.accent,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+      );
+
+  ButtonStyle _outlineStyle() => OutlinedButton.styleFrom(
+        foregroundColor: PurpleStyle.lavender,
+        side: BorderSide(color: PurpleStyle.lavender.withOpacity(0.6)),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+      );
+
+  InputDecoration _fieldDecoration({required String label, String? hint}) =>
+      InputDecoration(
+        labelText: label,
+        hintText: hint,
+        labelStyle: const TextStyle(color: PurpleStyle.labelText),
+        hintStyle: const TextStyle(color: PurpleStyle.faintText),
+        filled: true,
+        fillColor: Colors.white.withOpacity(0.08),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.white.withOpacity(0.2)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.white.withOpacity(0.2)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: PurpleStyle.lavender),
+        ),
+      );
+
+  Widget _card(List<Widget> children) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: PurpleStyle.glass(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
+      ),
+    );
+  }
+
+  Widget _title(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        text,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  Widget _note(String text) {
+    return Text(
+      text,
+      style: const TextStyle(color: PurpleStyle.labelText, fontSize: 12),
+    );
+  }
+
+  Widget _infoRow(String title, String value, {Widget? trailing}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                SelectableText(
+                  value,
+                  style: const TextStyle(
+                    color: PurpleStyle.labelText,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (trailing != null) trailing,
+        ],
+      ),
+    );
+  }
+
+  Widget _switchRow({
+    required String title,
+    String? subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return SwitchListTile(
+      title: Text(
+        title,
+        style: const TextStyle(color: Colors.white),
+      ),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle,
+              style: const TextStyle(
+                color: PurpleStyle.labelText,
+                fontSize: 12,
+              ),
+            ),
+      value: value,
+      activeColor: PurpleStyle.accent,
+      contentPadding: EdgeInsets.zero,
+      onChanged: onChanged,
+    );
+  }
+
+  Widget _navRow({
+    required String title,
+    String? subtitle,
+    required VoidCallback onTap,
+  }) {
+    return ListTile(
+      title: Text(
+        title,
+        style: const TextStyle(color: Colors.white),
+      ),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle,
+              style: const TextStyle(
+                color: PurpleStyle.labelText,
+                fontSize: 12,
+              ),
+            ),
+      trailing: const Icon(Icons.chevron_left, color: Colors.white54),
+      contentPadding: EdgeInsets.zero,
+      onTap: onTap,
+    );
+  }
+
+  Widget _advancedSwitch(VoidCallback refresh) {
+    return Container(
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: Colors.white10)),
+      ),
+      child: SwitchListTile(
+        title: const Text(
+          'حالت پیشرفته',
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        subtitle: const Text(
+          'در حالت ساده همه ایجنت‌ها از مدل پیش‌فرض استفاده می‌کنند؛ در حالت پیشرفته انتخاب‌کننده مدل و گزینه‌های بیشتر نشان داده می‌شود.',
+          style: TextStyle(color: PurpleStyle.labelText, fontSize: 11),
+        ),
+        value: settings.advancedMode,
+        activeColor: PurpleStyle.accent,
+        onChanged: (v) async {
+          await _updateSettings(settings.copyWith(advancedMode: v));
+          refresh();
+        },
+      ),
+    );
+  }
+
+  Widget _swatches(VoidCallback refresh) {
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: _sidebarColors.map((c) {
+        final selected = settings.sidebarColor == c;
+        return GestureDetector(
+          onTap: () async {
+            await _updateSettings(settings.copyWith(sidebarColor: c));
+            refresh();
+          },
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Color(c),
+              shape: BoxShape.circle,
+              border: selected
+                  ? Border.all(color: Colors.white, width: 3)
+                  : Border.all(color: Colors.white.withOpacity(0.2)),
+            ),
+            child: selected
+                ? const Icon(Icons.check, color: Colors.white, size: 20)
+                : null,
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  String _fileName(String path) {
+    final parts = path.split(RegExp(r'[\\/]'));
+    return parts.isEmpty ? path : parts.last;
+  }
+
+  // ---------- layout ----------
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 700) {
+            return _buildWide();
+          }
+          return _buildNarrow();
+        },
+      ),
+    );
+  }
+
+  Widget _buildWide() {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A0618),
+      appBar: AppBar(
+        title: const Text('تنظیمات'),
+        backgroundColor: const Color(0xFF1A0B2E),
+        foregroundColor: Colors.white,
+      ),
+      body: Container(
+        decoration: const BoxDecoration(gradient: PurpleStyle.pageGradient),
+        child: !_loaded
+            ? const Center(child: CircularProgressIndicator())
+            : Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 260,
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: ListView(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            children: _sections
+                                .map((s) => _navTile(s, wide: true))
+                                .toList(),
+                          ),
+                        ),
+                        SafeArea(
+                          top: false,
+                          child: _advancedSwitch(() => setState(() {})),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(width: 1, color: Colors.white10),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: _sectionContent(
+                        _selectedSection,
+                        refresh: () => setState(() {}),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _buildNarrow() {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A0618),
+      appBar: AppBar(
+        title: const Text('تنظیمات'),
+        backgroundColor: const Color(0xFF1A0B2E),
+        foregroundColor: Colors.white,
+      ),
+      bottomNavigationBar: SafeArea(
+        child: _advancedSwitch(() => setState(() {})),
+      ),
+      body: Container(
+        decoration: const BoxDecoration(gradient: PurpleStyle.pageGradient),
+        child: !_loaded
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                children:
+                    _sections.map((s) => _navTile(s, wide: false)).toList(),
+              ),
+      ),
+    );
+  }
+
+  Widget _navTile(_Section s, {required bool wide}) {
+    return ListTile(
+      leading: Icon(
+        s.icon,
+        color: _selectedSection == s.id && wide
+            ? PurpleStyle.lavender
+            : Colors.white70,
+      ),
+      title: Text(
+        s.title,
+        style: TextStyle(
+          color: Colors.white,
+          fontWeight: _selectedSection == s.id && wide
+              ? FontWeight.bold
+              : FontWeight.normal,
+        ),
+      ),
+      selected: wide && _selectedSection == s.id,
+      selectedTileColor: Colors.white.withOpacity(0.08),
+      onTap: () {
+        if (wide) {
+          setState(() => _selectedSection = s.id);
+        } else {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => _SettingsContentPage(
+                parent: this,
+                section: s.id,
+              ),
+            ),
+          );
+        }
+      },
+    );
+  }
+
+  // ---------- sections ----------
+
+  Widget _sectionContent(String id, {required VoidCallback refresh}) {
+    if (!_loaded) {
+      return const SizedBox(
+        height: 200,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    switch (id) {
+      case 'general':
+        return _generalSection(refresh);
+      case 'computer':
+        return _computerSection();
+      case 'devices':
+        return _devicesSection();
+      case 'ai':
+        return _aiSection(refresh);
+      case 'vault':
+        return _vaultSection(refresh);
+      case 'branding':
+        return _brandingSection(refresh);
+      case 'import-export':
+        return _importExportSection(refresh);
+      case 'features':
+        return _featuresSection(refresh);
+      case 'account':
+        return _accountSection(refresh);
+      case 'plan':
+        return _planSection(refresh);
+      case 'app':
+        return _appSection(refresh);
+      case 'appearance':
+        return _appearanceSection(refresh);
+      default:
+        return _generalSection(refresh);
+    }
+  }
+
+  Widget _generalSection(VoidCallback refresh) {
+    final provider = aiProviders.any((p) => p.slug == settings.defaultProvider)
+        ? settings.defaultProvider
+        : 'muse';
+    final providerInfo = providerInfoFor(provider) ?? aiProviders.first;
+    final models = providerInfo.models;
+    final modelValue = settings.defaultModel != null &&
+            models.contains(settings.defaultModel)
+        ? settings.defaultModel!
+        : 'auto';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _title('مرورگر خارجی پیش‌فرض'),
+          _note(
+            'مرورگر اصلی داخل خود اپ است و هر حساب پروفایل جداگانه خودش را دارد. این گزینه فقط برای دکمه «باز کردن در مرورگر خارجی» استفاده می‌شود؛ مرورگر خارجی ورود خودش را دارد و اپ روی آن کنترلی ندارد.',
+          ),
+          _browserRadio(
+            'chrome',
+            'کروم (خارجی)',
+            'روی گوشی تب کروم، روی کامپیوتر مرورگر سیستم با پروفایل کروم مخصوص همان حساب.',
+            refresh,
+          ),
+          _browserRadio(
+            'firefox',
+            'فایرفاکس (خارجی)',
+            'فایرفاکس ورود خودش را نگه می‌دارد؛ روی گوشی با Intent باز می‌شود.',
+            refresh,
+          ),
+          if (defaultTargetPlatform == TargetPlatform.android)
+            _browserRadio(
+              'kiwi',
+              'کیوی (افزونه‌دار، خارجی)',
+              'مرورگر کیوی روی گوشی افزونه‌های واقعی کروم را نصب می‌کند. کروم گوشی خودش افزونه نمی‌گیرد. اگر کیوی نصب نباشد، با کروم باز می‌شود.',
+              refresh,
+            ),
+        ]),
+        _card([
+          _title('منطقه پیش‌فرض'),
+          TextField(
+            controller: _regionController,
+            textDirection: TextDirection.ltr,
+            style: const TextStyle(color: Colors.white),
+            decoration: _fieldDecoration(
+              label: 'منطقه پیش‌فرض حساب‌های جدید',
+              hint: 'US-TX',
+            ),
+          ),
+        ]),
+        _card([
+          _title('پیش‌فرض ایجنت‌های جدید'),
+          _note('ایجنت جدید با این ارائه‌دهنده و مدل ساخته می‌شود.'),
+          const SizedBox(height: 8),
+          DropdownButton<String>(
+            value: provider,
+            isExpanded: true,
+            dropdownColor: const Color(0xFF2B1752),
+            style: const TextStyle(color: Colors.white),
+            items: aiProviders
+                .map((p) => DropdownMenuItem<String>(
+                      value: p.slug,
+                      child: Text(p.label),
+                    ))
+                .toList(),
+            onChanged: (v) async {
+              if (v == null) return;
+              await _updateSettings(
+                settings.copyWith(defaultProvider: v, clearDefaultModel: true),
+              );
+              refresh();
+            },
+          ),
+          const SizedBox(height: 8),
+          DropdownButton<String>(
+            value: modelValue,
+            isExpanded: true,
+            dropdownColor: const Color(0xFF2B1752),
+            style: const TextStyle(color: Colors.white),
+            items: [
+              const DropdownMenuItem<String>(
+                value: 'auto',
+                child: Text('خودکار'),
+              ),
+              ...models.map((m) => DropdownMenuItem<String>(
+                    value: m,
+                    child: Text(m),
+                  )),
+            ],
+            onChanged: (v) async {
+              if (v == null) return;
+              await _updateSettings(
+                settings.copyWith(
+                  defaultModel: v == 'auto' ? null : v,
+                  clearDefaultModel: v == 'auto',
+                ),
+              );
+              refresh();
+            },
+          ),
+        ]),
+        _card([
+          _infoRow('درباره', 'TurkBot نسخه 0.1.0 — مرکز چندحسابه هوش مصنوعی'),
+        ]),
+        PurpleStyle.developerCredit(),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: _saveRegion,
+          style: _primaryStyle(),
+          child: const Text('ذخیره تنظیمات'),
+        ),
+      ],
+    );
+  }
+
+  Widget _browserRadio(
+    String value,
+    String title,
+    String subtitle,
+    VoidCallback refresh,
+  ) {
+    return RadioListTile<String>(
+      title: Text(title, style: const TextStyle(color: Colors.white)),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(color: PurpleStyle.labelText, fontSize: 12),
+      ),
+      value: value,
+      groupValue: settings.browserChoice,
+      activeColor: PurpleStyle.accent,
+      contentPadding: EdgeInsets.zero,
+      onChanged: (v) async {
+        if (v == null) return;
+        await _updateSettings(settings.copyWith(browserChoice: v));
+        refresh();
+      },
+    );
+  }
+
+  Widget _computerSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _title('این کامپیوتر'),
+          _infoRow('نام کامپیوتر', 'این کامپیوتر'),
+          _infoRow(
+            'شناسه دستگاه',
+            _deviceId.isEmpty ? '—' : _deviceId,
+            trailing: IconButton(
+              icon: const Icon(Icons.copy, color: PurpleStyle.lavender),
+              tooltip: 'کپی شناسه دستگاه',
+              onPressed: _deviceId.isEmpty
+                  ? null
+                  : () => _copyText(_deviceId, 'شناسه دستگاه کپی شد.'),
+            ),
+          ),
+          _infoRow(
+            'سیستم‌عامل',
+            '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+          ),
+          if (Platform.isWindows)
+            _infoRow(
+              'مرورگر داخلی (WebView2)',
+              'برای مرورگر داخلی ویندوز به WebView2 Runtime نیاز است.',
+              trailing: TextButton(
+                onPressed: () => launchUrl(
+                  Uri.parse(_webView2Url),
+                  mode: LaunchMode.externalApplication,
+                ),
+                child: const Text('دانلود WebView2 Runtime'),
+              ),
+            )
+          else
+            _infoRow('مرورگر داخلی', 'مرورگر داخلی سیستم‌عامل'),
+          _infoRow('لایسنس', _licenseStatusText()),
+          _infoRow(
+            'داده‌های ذخیره‌شده',
+            _countsLoaded
+                ? '$_accountsCount حساب، $_conferencesCount کنفرانس، '
+                    '$_departmentsCount دپارتمان، $_remindersCount یادآور، '
+                    '$_threadsCount گفت‌وگو'
+                : '—',
+          ),
+        ]),
+        _card([
+          _navRow(
+            title: 'موقعیت جغرافیایی (Geo Spoof)',
+            subtitle: 'جعل موقعیت در مرورگر داخلی',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const GeoSettingsScreen()),
+            ),
+          ),
+        ]),
+        PurpleStyle.developerCredit(),
+      ],
+    );
+  }
+
+  Widget _devicesSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _title('این دستگاه'),
+          _infoRow(
+            'شناسه دستگاه',
+            _deviceId.isEmpty ? '—' : _deviceId,
+            trailing: IconButton(
+              icon: const Icon(Icons.copy, color: PurpleStyle.lavender),
+              tooltip: 'کپی شناسه دستگاه',
+              onPressed: _deviceId.isEmpty
+                  ? null
+                  : () => _copyText(_deviceId, 'شناسه دستگاه کپی شد.'),
+            ),
+          ),
+          _infoRow(
+            'سیستم‌عامل',
+            '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+          ),
+          _infoRow('وضعیت', 'این دستگاه'),
+          _infoRow('لایسنس', _licenseStatusText()),
+        ]),
+        _card([
+          _note(
+            'دستگاه‌های دیگری که جفت شوند اینجا نشان داده می‌شوند. فعلاً فقط همین دستگاه به برنامه وصل است.',
+          ),
+        ]),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: _pairDevice,
+          style: _primaryStyle(),
+          child: const Text('جفت کردن دستگاه جدید'),
+        ),
+      ],
+    );
+  }
+
+  // ---------- AI providers ----------
+
+  Widget _aiSection(VoidCallback refresh) {
+    if (!_accountsLoaded) {
+      return const SizedBox(
+        height: 200,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _title('ارائه‌دهنده‌های هوش مصنوعی'),
+        for (final p in aiProviders) _providerRow(p, refresh),
+        const SizedBox(height: 4),
+        _card([
+          _navRow(
+            title: 'مدیریت حساب‌های هوش مصنوعی',
+            subtitle: 'همه حساب‌ها بر اساس ارائه‌دهنده',
+            onTap: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const _ProviderAccountsScreen(),
+                ),
+              );
+              await _loadAccounts();
+              refresh();
+            },
+          ),
+        ]),
+      ],
+    );
+  }
+
+  Widget _providerRow(ProviderInfo p, VoidCallback refresh) {
+    final status = providerStatusFor(
+      _accounts,
+      p.slug,
+      hasApiKey: p.slug == 'modelgo' ? _modelGoHasKey : false,
+    );
+    final canManage = status == 'ready' || status == 'needs_attention';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: PurpleStyle.glass(),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: Color(_colorForSlug(p.slug)),
+          child: Text(
+            _firstLatinLetter(p.label),
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        title: Text(
+          p.label,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              p.description,
+              style: const TextStyle(
+                color: PurpleStyle.labelText,
+                fontSize: 12,
+              ),
+            ),
+            Text(
+              providerStatusLabel(status),
+              style: TextStyle(
+                color: _statusColor(status),
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+        isThreeLine: true,
+        trailing: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            _statusChip(status),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 30,
+              child: ElevatedButton(
+                onPressed: () => canManage
+                    ? _showProviderSheet(p, refresh)
+                    : _setupProvider(p, refresh),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: PurpleStyle.accent,
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                  textStyle: const TextStyle(fontSize: 12),
+                ),
+                child: Text(canManage ? 'مدیریت' : 'راه‌اندازی'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Color _statusColor(String status) {
+    switch (status) {
+      case 'ready':
+        return PurpleStyle.okGreen;
+      case 'needs_attention':
+        return PurpleStyle.warnAmber;
+      default:
+        return PurpleStyle.offGrey;
+    }
+  }
+
+  Widget _statusChip(String status) {
+    final c = _statusColor(status);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: c.withOpacity(0.18),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: c.withOpacity(0.5)),
+      ),
+      child: Text(
+        providerStatusLabel(status),
+        style: TextStyle(
+          color: c,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _setupProvider(ProviderInfo p, VoidCallback refresh) async {
+    if (p.slug == 'modelgo') {
+      final added = await _showAddApiKeyDialog(initialName: 'ModelGo');
+      if (added) {
+        await _loadVault();
+        await _loadAccounts();
+        refresh();
+      }
+      return;
+    }
+    final created = await AccountDialogs.showAddAccount(
+      context,
+      initialProvider: p.slug,
+    );
+    if (created != null) {
+      await _loadAccounts();
+      await _loadCounts();
+      refresh();
+    }
+  }
+
+  Future<void> _showProviderSheet(
+    ProviderInfo p,
+    VoidCallback refresh,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF1A0B2E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(
+          builder: (context, setSheetState) {
+            final mine = _accounts
+                .where((a) => a.providerSlug == p.slug)
+                .toList();
+            return SafeArea(
+              child: SizedBox(
+                height: MediaQuery.of(context).size.height * 0.75,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        p.label,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        providerStatusLabel(providerStatusFor(
+                          _accounts,
+                          p.slug,
+                          hasApiKey: p.slug == 'modelgo'
+                              ? _modelGoHasKey
+                              : false,
+                        )),
+                        style: TextStyle(
+                          color: _statusColor(providerStatusFor(
+                            _accounts,
+                            p.slug,
+                            hasApiKey: p.slug == 'modelgo'
+                                ? _modelGoHasKey
+                                : false,
+                          )),
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (mine.isEmpty)
+                        const Text(
+                          'هنوز حسابی برای این ارائه‌دهنده اضافه نشده است.',
+                          style: TextStyle(color: PurpleStyle.labelText),
+                        )
+                      else
+                        Expanded(
+                          child: ListView.builder(
+                            itemCount: mine.length,
+                            itemBuilder: (_, i) {
+                              final a = mine[i];
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                decoration: PurpleStyle.glass(radius: 12),
+                                child: ListTile(
+                                  leading: CircleAvatar(
+                                    backgroundColor:
+                                        Color(a.avatarColorValue),
+                                    child: Text(
+                                      a.avatarLetter,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                  title: Text(
+                                    a.displayName,
+                                    style:
+                                        const TextStyle(color: Colors.white),
+                                  ),
+                                  subtitle: Text(
+                                    '${_accountStatusText(a.status)}'
+                                    '${a.model == null ? '' : ' — ${a.model}'}',
+                                    style: const TextStyle(
+                                      color: PurpleStyle.labelText,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  trailing: PopupMenuButton<String>(
+                                    icon: const Icon(
+                                      Icons.more_vert,
+                                      color: Colors.white70,
+                                    ),
+                                    onSelected: (choice) async {
+                                      if (choice == 'open') {
+                                        await Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => AgentChatScreen(
+                                              account: a,
+                                              onAccountChanged: () async {
+                                                await _loadAccounts();
+                                                setSheetState(() {});
+                                                refresh();
+                                              },
+                                            ),
+                                          ),
+                                        );
+                                      } else if (choice == 'edit') {
+                                        final changed =
+                                            await AccountDialogs
+                                                .showEditAccount(context, a);
+                                        if (changed) {
+                                          await _loadAccounts();
+                                          setSheetState(() {});
+                                          refresh();
+                                        }
+                                      } else if (choice == 'delete') {
+                                        await _deleteAccount(
+                                          a,
+                                          after: () async {
+                                            await _loadAccounts();
+                                            setSheetState(() {});
+                                            refresh();
+                                          },
+                                        );
+                                      }
+                                    },
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem<String>(
+                                        value: 'open',
+                                        child: Text('باز کردن'),
+                                      ),
+                                      PopupMenuItem<String>(
+                                        value: 'edit',
+                                        child: Text('ویرایش'),
+                                      ),
+                                      PopupMenuItem<String>(
+                                        value: 'delete',
+                                        child: Text('حذف'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                      ElevatedButton(
+                        onPressed: () async {
+                          final created =
+                              await AccountDialogs.showAddAccount(
+                            context,
+                            initialProvider: p.slug,
+                          );
+                          if (created != null) {
+                            await _loadAccounts();
+                            await _loadCounts();
+                            setSheetState(() {});
+                            refresh();
+                          }
+                        },
+                        style: _primaryStyle(),
+                        child: const Text('افزودن حساب'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deleteAccount(
+    AgentAccount account, {
+    Future<void> Function()? after,
+  }) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('حذف حساب'),
+        content: Text('حساب «${account.displayName}» حذف شود؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('لغو'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _api.deleteAccount(account.id);
+    final profile =
+        await ProfileBrowserService.deleteProfile(account.profileName);
+    if (after != null) await after();
+    if (mounted && !profile.deleted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'حساب حذف شد؛ داده‌های مرورگرش کامل پاک نشد (${profile.status}) و بعد از بستن کامل مرورگر باید دوباره پاک شود.',
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Add an API key to the Vault (same dialog the model picker
+  /// uses). Returns true when a key was saved.
+  Future<bool> _showAddApiKeyDialog({String initialName = ''}) async {
+    final nameController = TextEditingController(text: initialName);
+    final keyController = TextEditingController();
+    String? error;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('افزودن کلید API'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                decoration: const InputDecoration(
+                  labelText: 'نام (مثلاً ModelGo)',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: keyController,
+                textDirection: TextDirection.ltr,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'کلید API',
+                ),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  error!,
+                  style: const TextStyle(color: Colors.red),
+                ),
+              ],
+              const SizedBox(height: 8),
+              const Text(
+                'کلید رمزنگاری‌شده در صندوق ذخیره می‌شود و فعلاً توسط برنامه استفاده نمی‌شود — ایجنت‌ها فضای کاری وب هستند.',
+                style: TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final name = nameController.text.trim();
+                final key = keyController.text.trim();
+                if (name.isEmpty || key.isEmpty) {
+                  setDialogState(() => error = 'نام و کلید را وارد کنید.');
+                  return;
+                }
+                await VaultStore().add(name, key);
+                if (dialogContext.mounted) {
+                  Navigator.pop(dialogContext, true);
+                }
+              },
+              child: const Text('ذخیره'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameController.dispose();
+    keyController.dispose();
+    if (ok == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('کلید در صندوق ذخیره شد.')),
+      );
+    }
+    return ok == true;
+  }
+
+  String _maskedKey(String key) {
+    if (key.length <= 8) return '••••••••';
+    return '${key.substring(0, 4)}…${key.substring(key.length - 4)}';
+  }
+
+  // ---------- vault ----------
+
+  Widget _vaultSection(VoidCallback refresh) {
+    if (!_vaultLoaded) {
+      return const SizedBox(
+        height: 200,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _note(
+            'کلیدهای ذخیره‌شده رمزنگاری می‌شوند و فعلاً توسط برنامه استفاده نمی‌شوند — ایجنت‌ها فضای کاری وب هستند؛ کلید برای استفاده آینده شما نگه داشته می‌شود.',
+          ),
+        ]),
+        if (_vaultEntries.isEmpty)
+          _card([
+            _title('هنوز کلیدی در صندوق ذخیره نشده است.'),
+            _note('با دکمه پایین صفحه اولین کلید را اضافه کنید.'),
+          ])
+        else
+          for (final e in _vaultEntries)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              decoration: PurpleStyle.glass(),
+              child: ListTile(
+                leading: const Icon(
+                  Icons.vpn_key,
+                  color: PurpleStyle.lavender,
+                ),
+                title: Text(
+                  e.name,
+                  style: const TextStyle(color: Colors.white),
+                ),
+                subtitle: Text(
+                  '${_maskedKey(e.key)} — '
+                  '${e.createdAt.year}/${e.createdAt.month}/${e.createdAt.day}',
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    color: PurpleStyle.labelText,
+                    fontSize: 12,
+                  ),
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete, color: Colors.redAccent),
+                  tooltip: 'حذف کلید',
+                  onPressed: () async {
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: const Text('حذف کلید'),
+                        content: Text('کلید «${e.name}» حذف شود؟'),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text('لغو'),
+                          ),
+                          ElevatedButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text('حذف'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (ok != true) return;
+                    await VaultStore().delete(e.id);
+                    await _loadVault();
+                    await _loadAccounts();
+                    refresh();
+                  },
+                ),
+              ),
+            ),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: () async {
+            final added = await _showAddApiKeyDialog();
+            if (added) {
+              await _loadVault();
+              await _loadAccounts();
+              refresh();
+            }
+          },
+          style: _primaryStyle(),
+          child: const Text('افزودن کلید API'),
+        ),
+      ],
+    );
+  }
+
+  // ---------- branding ----------
+
+  Widget _brandingSection(VoidCallback refresh) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _title('رنگ ستون کناری'),
+          _note('رنگ پس‌زمینه ستون کناری برنامه.'),
+          const SizedBox(height: 12),
+          _swatches(refresh),
+        ]),
+        _card([
+          _title('عکس ستون کناری'),
+          if (settings.sidebarImagePath != null)
+            _infoRow('عکس انتخاب‌شده', _fileName(settings.sidebarImagePath!))
+          else
+            _note('هنوز عکسی برای ستون کناری انتخاب نشده است.'),
+        ]),
+        _card([
+          _switchRow(
+            title: 'نمایش راهنمای TurkBot در ستون کناری',
+            subtitle: 'ورودی راهنما در ستون کناری نشان داده می‌شود.',
+            value: settings.showHelperAgent,
+            onChanged: (v) async {
+              await _updateSettings(settings.copyWith(showHelperAgent: v));
+              refresh();
+            },
+          ),
+        ]),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: () => _pickSidebarImage(refresh),
+          style: _primaryStyle(),
+          child: const Text('استفاده از عکس'),
+        ),
+        if (settings.sidebarImagePath != null) ...[
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: () async {
+              await _updateSettings(
+                settings.copyWith(clearSidebarImage: true),
+              );
+              refresh();
+            },
+            style: _outlineStyle(),
+            child: const Text('حذف عکس'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  // ---------- import / export ----------
+
+  Widget _importExportSection(VoidCallback refresh) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton(
+                onPressed: () async {
+                  final ok =
+                      await ImportExportService.exportToFile(context);
+                  if (ok) {
+                    final now = DateTime.now();
+                    _ioResult =
+                        'آخرین صادر کردن: موفق — ${now.year}/${now.month}/${now.day} ${now.hour}:${now.minute.toString().padLeft(2, '0')}';
+                    refresh();
+                  }
+                },
+                style: _primaryStyle(),
+                child: const Text('صادر کردن'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () async {
+                  final ok =
+                      await ImportExportService.importFromFile(context);
+                  if (ok) {
+                    final now = DateTime.now();
+                    _ioResult =
+                        'آخرین وارد کردن: موفق — ${now.year}/${now.month}/${now.day} ${now.hour}:${now.minute.toString().padLeft(2, '0')}';
+                    await _loadAccounts();
+                    await _loadCounts();
+                    refresh();
+                  }
+                },
+                style: _outlineStyle(),
+                child: const Text('وارد کردن'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_ioResult.isNotEmpty)
+          _card([
+            Text(
+              _ioResult,
+              style: const TextStyle(
+                color: PurpleStyle.okGreen,
+                fontSize: 13,
+              ),
+            ),
+          ]),
+        _card([
+          _title('پشتیبان شامل چه چیزی است؟'),
+          _note(
+            'حساب‌ها، کنفرانس‌ها، دپارتمان‌ها، یادآورها و تنظیمات در یک فایل JSON ذخیره می‌شوند. وارد کردن، داده‌های موجود را پاک نمی‌کند؛ فقط موارد جدید (با شناسه تازه) اضافه می‌شوند و موارد تکراری رد می‌شوند.',
+          ),
+        ]),
+      ],
+    );
+  }
+
+  // ---------- features ----------
+
+  Widget _featuresSection(VoidCallback refresh) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _switchRow(
+            title: 'قفل فیلترشکن پیش‌فرض برای حساب‌های جدید',
+            subtitle:
+                'حساب‌های جدید فقط وقتی فیلترشکن وصل است باز می‌شوند.',
+            value: settings.defaultRequireVpn,
+            onChanged: (v) async {
+              await _updateSettings(settings.copyWith(defaultRequireVpn: v));
+              refresh();
+            },
+          ),
+          _switchRow(
+            title: 'جعل موقعیت جغرافیایی',
+            subtitle:
+                'موقعیت انتخاب‌شده در مرورگر داخلی اعمال می‌شود. مختصات را در صفحه موقعیت جغرافیایی تنظیم کنید.',
+            value: _geo.enabled,
+            onChanged: (v) async {
+              _geo = GeoSpoofSettings(
+                enabled: v,
+                latitude: _geo.latitude,
+                longitude: _geo.longitude,
+              );
+              await GeoSpoofStore().save(_geo);
+              refresh();
+            },
+          ),
+          _navRow(
+            title: 'موقعیت جغرافیایی',
+            subtitle: 'مختصات و شهر پیش‌فرض',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const GeoSettingsScreen()),
+            ),
+          ),
+          _switchRow(
+            title: 'نمایش اعلان‌های تبلیغاتی',
+            subtitle: 'اعلان‌های ربات (تخفیف و خبر) در برنامه نشان داده می‌شود.',
+            value: settings.showAnnouncements,
+            onChanged: (v) async {
+              await _updateSettings(settings.copyWith(showAnnouncements: v));
+              refresh();
+            },
+          ),
+        ]),
+        _card([
+          _note(
+            'مسدود کردن WebRTC همیشه فعال است (حفاظت از آی‌پی).',
+          ),
+        ]),
+      ],
+    );
+  }
+
+  // ---------- account / plan / app / appearance ----------
+
+  Widget _accountSection(VoidCallback refresh) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _title('نام نمایشی'),
+          TextField(
+            controller: _userNameController,
+            style: const TextStyle(color: Colors.white),
+            decoration: _fieldDecoration(label: 'نام شما'),
+          ),
+        ]),
+        _card([
+          _infoRow(
+            'شناسه دستگاه',
+            _deviceId.isEmpty ? '—' : _deviceId,
+            trailing: IconButton(
+              icon: const Icon(Icons.copy, color: PurpleStyle.lavender),
+              tooltip: 'کپی شناسه دستگاه',
+              onPressed: _deviceId.isEmpty
+                  ? null
+                  : () => _copyText(_deviceId, 'شناسه دستگاه کپی شد.'),
+            ),
+          ),
+          _infoRow('لایسنس', _licenseStatusText()),
+          _infoRow('دوره رایگان', _trialText()),
+        ]),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: _saveUserName,
+          style: _primaryStyle(),
+          child: const Text('ذخیره'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: () => _openLicense(refresh),
+          style: _outlineStyle(),
+          child: const Text('مشاهده لایسنس'),
+        ),
+      ],
+    );
+  }
+
+  Widget _planSection(VoidCallback refresh) {
+    final lic = _storedLicense;
+    final hasLicense = lic != null && lic.valid;
+    final planName = hasLicense && lic.plan != null
+        ? LicenseService.planDisplayName(lic.plan!)
+        : 'بدون لایسنس';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _title('پلن فعلی'),
+          Text(
+            planName,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            hasLicense
+                ? _licenseStatusText()
+                : 'بدون لایسنس — دوره رایگان ۵ دقیقه‌ای',
+            style: const TextStyle(color: PurpleStyle.labelText),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _pricesOnline ? 'قیمت به‌روز' : 'آفلاین — قیمت ذخیره‌شده',
+            style: TextStyle(
+              color: _pricesOnline
+                  ? PurpleStyle.okGreen
+                  : Colors.white.withOpacity(0.5),
+              fontSize: 12,
+            ),
+          ),
+        ]),
+        _card([
+          _title('تعرفه‌ها'),
+          for (final code in LicenseService.planOrder)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Text(
+                          LicenseService.planDisplayName(code),
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        if (code == '6') ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: PurpleStyle.accent,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'پیشنهاد',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Text(
+                    _prices[code] ??
+                        LicenseService.licensePrices[code] ??
+                        '—',
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                ],
+              ),
+            ),
+        ]),
+        const SizedBox(height: 8),
+        ElevatedButton(
+          onPressed: () => _openLicense(refresh),
+          style: _primaryStyle(),
+          child: const Text('مشاهده تعرفه‌ها و فعال‌سازی'),
+        ),
+        PurpleStyle.developerCredit(),
+      ],
+    );
+  }
+
+  Widget _appSection(VoidCallback refresh) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _infoRow('نسخه', 'TurkBot نسخه 0.1.0'),
+          _navRow(
+            title: 'بررسی به‌روزرسانی',
+            subtitle: 'پوشه TurkBot در گوگل درایو باز می‌شود',
+            onTap: () => launchUrl(
+              Uri.parse(_driveFolderUrl),
+              mode: LaunchMode.externalApplication,
+            ),
+          ),
+          _navRow(
+            title: 'راهنما',
+            subtitle: 'راهنمای کامل همه بخش‌های برنامه',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const GuideScreen()),
+            ),
+          ),
+          _infoRow('درباره', 'TurkBot — مرکز چندحسابه هوش مصنوعی'),
+        ]),
+        PurpleStyle.developerCredit(),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: () async {
+            await _deleteAllAccounts();
+            refresh();
+          },
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.redAccent,
+            side: const BorderSide(color: Colors.redAccent),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          child: const Text('حذف همه حساب‌ها'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: () async {
+            await _resetSettings();
+            refresh();
+          },
+          style: _outlineStyle(),
+          child: const Text('بازنشانی تنظیمات'),
+        ),
+      ],
+    );
+  }
+
+  Widget _appearanceSection(VoidCallback refresh) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _title('تراکم'),
+          RadioListTile<String>(
+            title:
+                const Text('معمولی', style: TextStyle(color: Colors.white)),
+            value: 'comfortable',
+            groupValue: settings.density,
+            activeColor: PurpleStyle.accent,
+            contentPadding: EdgeInsets.zero,
+            onChanged: (v) async {
+              if (v == null) return;
+              await _updateSettings(settings.copyWith(density: v));
+              refresh();
+            },
+          ),
+          RadioListTile<String>(
+            title: const Text('فشرده', style: TextStyle(color: Colors.white)),
+            value: 'compact',
+            groupValue: settings.density,
+            activeColor: PurpleStyle.accent,
+            contentPadding: EdgeInsets.zero,
+            onChanged: (v) async {
+              if (v == null) return;
+              await _updateSettings(settings.copyWith(density: v));
+              refresh();
+            },
+          ),
+        ]),
+        _card([
+          _title('اندازه متن'),
+          Slider(
+            value: settings.textScale,
+            min: 0.85,
+            max: 1.3,
+            divisions: 9,
+            label: settings.textScale.toStringAsFixed(2),
+            activeColor: PurpleStyle.accent,
+            onChanged: (v) async {
+              await _updateSettings(settings.copyWith(textScale: v));
+              refresh();
+            },
+          ),
+          _note('اندازه متن در کل برنامه اعمال می‌شود.'),
+        ]),
+        _card([
+          _title('رنگ ستون کناری'),
+          _swatches(refresh),
+        ]),
+      ],
+    );
+  }
+}
+
+// ---------- helpers shared by this file ----------
+
+int _colorForSlug(String slug) {
+  const palette = <int>[
+    0xFF8B5CF6,
+    0xFF34D399,
+    0xFF60A5FA,
+    0xFFF59E0B,
+    0xFF14B8A6,
+    0xFFF472B6,
+    0xFFF87171,
+    0xFFA78BFA,
+  ];
+  var h = 0;
+  for (var i = 0; i < slug.length; i++) {
+    h = (h * 31 + slug.codeUnitAt(i)) & 0x7fffffff;
+  }
+  return palette[h % palette.length];
+}
+
+String _firstLatinLetter(String label) {
+  for (var i = 0; i < label.length; i++) {
+    final c = label[i];
+    if (RegExp(r'[A-Za-z]').hasMatch(c)) return c.toUpperCase();
+  }
+  return label.isEmpty ? '؟' : label[0];
+}
+
+String _accountStatusText(String status) {
+  switch (status) {
+    case 'connected':
+      return 'متصل';
+    case 'paused':
+      return 'متوقف';
+    case 'expired':
+      return 'منقضی شده';
+    default:
+      return 'نیاز به ورود';
+  }
+}
+
+/// Full-screen page for one section (narrow screens). Shares the
+/// parent state, so every control reads and writes the same live
+/// settings, accounts and vault entries as the wide layout.
+class _SettingsContentPage extends StatefulWidget {
+  final _SettingsScreenState parent;
+  final String section;
+  const _SettingsContentPage({required this.parent, required this.section});
+
+  @override
+  State<_SettingsContentPage> createState() => _SettingsContentPageState();
+}
+
+class _SettingsContentPageState extends State<_SettingsContentPage> {
   @override
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
+        backgroundColor: const Color(0xFF0A0618),
         appBar: AppBar(
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back),
-            tooltip: 'بازگشت',
-            onPressed: () => Navigator.pop(context),
-          ),
-          title: const Text('تنظیمات'),
+          title: Text(_sectionTitle(widget.section)),
+          backgroundColor: const Color(0xFF1A0B2E),
+          foregroundColor: Colors.white,
         ),
-        body: !_loaded
-            ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  const Text('مرورگر خارجی پیش‌فرض:',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  const Text(
-                    'مرورگر اصلی داخل خود اپ است و هر حساب پروفایل جداگانه خودش را دارد. این گزینه فقط برای دکمه «باز کردن در مرورگر خارجی» استفاده می‌شود؛ مرورگر خارجی ورود خودش را دارد و اپ روی آن کنترلی ندارد.',
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                  ),
-                  RadioListTile<String>(
-                    title: const Text('کروم (خارجی)'),
-                    subtitle: const Text(
-                        'روی گوشی تب کروم، روی کامپیوتر مرورگر سیستم با پروفایل کروم مخصوص همان حساب.'),
-                    value: 'chrome',
-                    groupValue: settings.browserChoice,
-                    onChanged: (v) async {
-                      if (v == null) return;
-                      settings = settings.copyWith(browserChoice: v);
-                      await _settingsStore.save(settings);
-                      setState(() {});
-                    },
-                  ),
-                  RadioListTile<String>(
-                    title: const Text('فایرفاکس (خارجی)'),
-                    subtitle: const Text(
-                        'فایرفاکس ورود خودش را نگه می‌دارد؛ روی گوشی با Intent باز می‌شود.'),
-                    value: 'firefox',
-                    groupValue: settings.browserChoice,
-                    onChanged: (v) async {
-                      if (v == null) return;
-                      settings = settings.copyWith(browserChoice: v);
-                      await _settingsStore.save(settings);
-                      setState(() {});
-                    },
-                  ),
-                  if (defaultTargetPlatform == TargetPlatform.android)
-                    RadioListTile<String>(
-                      title: const Text('کیوی (افزونه‌دار، خارجی)'),
-                      subtitle: const Text(
-                          'مرورگر کیوی روی گوشی افزونه‌های واقعی کروم را نصب می‌کند. کروم گوشی خودش افزونه نمی‌گیرد. اگر کیوی نصب نباشد، با کروم باز می‌شود.'),
-                      value: 'kiwi',
-                      groupValue: settings.browserChoice,
-                      onChanged: (v) async {
-                        if (v == null) return;
-                        settings = settings.copyWith(browserChoice: v);
-                        await _settingsStore.save(settings);
-                        setState(() {});
+        bottomNavigationBar: SafeArea(
+          child: widget.parent._advancedSwitch(() => setState(() {})),
+        ),
+        body: Container(
+          decoration: const BoxDecoration(gradient: PurpleStyle.pageGradient),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: widget.parent._sectionContent(
+              widget.section,
+              refresh: () => setState(() {}),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// All accounts grouped by provider, reached from Settings → AI →
+/// «مدیریت حساب‌های هوش مصنوعی». Tap a row to open the agent;
+/// edit and delete from the row actions.
+class _ProviderAccountsScreen extends StatefulWidget {
+  const _ProviderAccountsScreen();
+
+  @override
+  State<_ProviderAccountsScreen> createState() =>
+      _ProviderAccountsScreenState();
+}
+
+class _ProviderAccountsScreenState extends State<_ProviderAccountsScreen> {
+  final _api = ApiClient();
+  List<AgentAccount> _accounts = [];
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    _accounts = await _api.listAccounts();
+    if (mounted) setState(() => _loaded = true);
+  }
+
+  Future<void> _delete(AgentAccount a) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('حذف حساب'),
+        content: Text('حساب «${a.displayName}» حذف شود؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('لغو'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _api.deleteAccount(a.id);
+    await ProfileBrowserService.deleteProfile(a.profileName);
+    await _load();
+  }
+
+  String _providerLabel(String slug) {
+    final info = providerInfoFor(slug);
+    if (info != null) return info.label;
+    return providerLabels[slug] ?? slug;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = <String, List<AgentAccount>>{};
+    for (final a in _accounts) {
+      groups.putIfAbsent(a.providerSlug, () => []).add(a);
+    }
+    final order = <String>[
+      ...aiProviders.map((p) => p.slug),
+      ...appProviders.map((p) => p.slug),
+      ...groups.keys.where(
+        (k) =>
+            !aiProviders.any((p) => p.slug == k) &&
+            !appProviders.any((p) => p.slug == k),
+      ),
+    ].where((slug) => groups.containsKey(slug)).toList();
+
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0A0618),
+        appBar: AppBar(
+          title: const Text('مدیریت حساب‌های هوش مصنوعی'),
+          backgroundColor: const Color(0xFF1A0B2E),
+          foregroundColor: Colors.white,
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.add),
+              tooltip: 'افزودن حساب',
+              onPressed: () async {
+                final created = await AccountDialogs.showAddAccount(context);
+                if (created != null) await _load();
+              },
+            ),
+          ],
+        ),
+        body: Container(
+          decoration: const BoxDecoration(gradient: PurpleStyle.pageGradient),
+          child: !_loaded
+              ? const Center(child: CircularProgressIndicator())
+              : _accounts.isEmpty
+                  ? ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: const [
+                        Text(
+                          'هنوز حسابی اضافه نشده است.',
+                          style: TextStyle(color: Colors.white, fontSize: 16),
+                        ),
+                        SizedBox(height: 8),
+                        Text(
+                          'با دکمه + بالای صفحه اولین حساب را اضافه کنید.',
+                          style: TextStyle(color: PurpleStyle.labelText),
+                        ),
+                      ],
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: order.length,
+                      itemBuilder: (context, gi) {
+                        final slug = order[gi];
+                        final mine = groups[slug]!;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding:
+                                  const EdgeInsets.only(top: 8, bottom: 8),
+                              child: Text(
+                                '${_providerLabel(slug)} (${mine.length})',
+                                style: const TextStyle(
+                                  color: PurpleStyle.lavender,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            for (final a in mine)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                decoration: PurpleStyle.glass(),
+                                child: ListTile(
+                                  leading: CircleAvatar(
+                                    backgroundColor:
+                                        Color(a.avatarColorValue),
+                                    child: Text(
+                                      a.avatarLetter,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                  title: Text(
+                                    a.displayName,
+                                    style:
+                                        const TextStyle(color: Colors.white),
+                                  ),
+                                  subtitle: Text(
+                                    '${_accountStatusText(a.status)}'
+                                    '${a.model == null ? '' : ' — ${a.model}'}',
+                                    style: const TextStyle(
+                                      color: PurpleStyle.labelText,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.edit,
+                                          color: Colors.white70,
+                                        ),
+                                        tooltip: 'ویرایش',
+                                        onPressed: () async {
+                                          final changed =
+                                              await AccountDialogs
+                                                  .showEditAccount(
+                                            context,
+                                            a,
+                                          );
+                                          if (changed) await _load();
+                                        },
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.delete,
+                                          color: Colors.redAccent,
+                                        ),
+                                        tooltip: 'حذف',
+                                        onPressed: () => _delete(a),
+                                      ),
+                                    ],
+                                  ),
+                                  onTap: () async {
+                                    await Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => AgentChatScreen(
+                                          account: a,
+                                          onAccountChanged: _load,
+                                        ),
+                                      ),
+                                    );
+                                    await _load();
+                                  },
+                                ),
+                              ),
+                          ],
+                        );
                       },
                     ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _regionController,
-                    decoration: const InputDecoration(
-                      labelText: 'منطقه پیش‌فرض حساب‌های جدید',
-                      hintText: 'US-TX',
-                    ),
-                    textDirection: TextDirection.ltr,
-                  ),
-                  const SizedBox(height: 12),
-                  ElevatedButton(
-                    onPressed: _save,
-                    child: const Text('ذخیره تنظیمات'),
-                  ),
-                  const SizedBox(height: 16),
-                  ListTile(
-                    title: const Text('موقعیت جغرافیایی (Geo Spoof)'),
-                    subtitle: const Text('جعل موقعیت در مرورگر داخلی'),
-                    trailing: const Icon(Icons.chevron_left),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const GeoSettingsScreen()),
-                    ),
-                  ),
-                  const Divider(),
-                  ListTile(
-                    title: const Text('حذف همه حساب‌ها'),
-                    trailing: ElevatedButton(
-                      onPressed: _deleteAllAccounts,
-                      child: const Text('حذف همه'),
-                    ),
-                  ),
-                  ListTile(
-                    title: const Text('بازنشانی تنظیمات'),
-                    trailing: ElevatedButton(
-                      onPressed: _resetSettings,
-                      child: const Text('بازنشانی'),
-                    ),
-                  ),
-                  const Divider(),
-                  ListTile(
-                    title: const Text('راهنما'),
-                    subtitle: const Text('راهنمای کامل همه بخش‌های برنامه'),
-                    trailing: const Icon(Icons.chevron_left),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const GuideScreen()),
-                    ),
-                  ),
-                  const ListTile(
-                    title: Text('درباره'),
-                    subtitle: Text('TurkBot نسخه 0.1.0 — مرکز چندحسابه هوش مصنوعی'),
-                  ),
-                  PurpleStyle.developerCredit(),
-                ],
-              ),
+        ),
       ),
     );
   }

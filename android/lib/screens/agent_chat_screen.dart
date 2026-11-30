@@ -1,0 +1,1184 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../models/account.dart';
+import '../services/activity_service.dart';
+import '../services/api_client.dart';
+import '../services/brief_service.dart';
+import '../services/profile_browser_service.dart';
+import '../services/settings_service.dart';
+import '../services/thread_service.dart';
+import 'account_dialogs.dart';
+import 'announcements_screen.dart';
+import 'automations_screen.dart';
+import 'computer_assistant_screen.dart';
+import 'conference_screen.dart';
+import 'model_picker.dart';
+import 'profile_browser_screen.dart';
+import 'purple_style.dart';
+
+/// One agent's chat (MausBot-style), built on the honest rule:
+///
+/// TurkBot agents are WEB WORKSPACES (muse.ai, grok.com, ...).
+/// The app calls NO provider API and generates NO replies. This
+/// thread is a LOCAL record: the user's messages are stored as
+/// sent; an agent's reply enters ONLY when the user records it
+/// from the agent's workspace («ثبت پاسخ ایجنت» — the same honest
+/// pattern as the conference's «ثبت پاسخ عضو»). «منتظر پاسخ
+/// ایجنت…» is shown when the last message is the user's and no
+/// reply has been recorded yet — the user IS waiting, so that is
+/// a true statement, not a simulated working state.
+class AgentChatScreen extends StatefulWidget {
+  final AgentAccount account;
+  final VoidCallback? onAccountChanged;
+
+  const AgentChatScreen({
+    super.key,
+    required this.account,
+    this.onAccountChanged,
+  });
+
+  @override
+  State<AgentChatScreen> createState() => _AgentChatScreenState();
+}
+
+class _AgentChatScreenState extends State<AgentChatScreen> {
+  late AgentAccount _account;
+  AppSettings _settings = const AppSettings();
+  List<ChatMessage> _messages = [];
+  String _effectiveModel = 'Auto';
+  List<BriefItem> _brief = [];
+  bool _briefLoading = true;
+  bool _briefExpanded = true;
+  bool _pendingDelete = false;
+  bool _askOpen = false;
+  String? _pendingAttachment;
+  bool _canSend = false;
+  bool _loading = true;
+
+  final _api = ApiClient();
+  final _threads = ThreadStore();
+  final _activity = ActivityService();
+  final _composerController = TextEditingController();
+  final _composerFocus = FocusNode();
+  final _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _account = widget.account;
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _composerController.dispose();
+    _composerFocus.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final settings = await AppSettingsStore().load();
+    if (!mounted) return;
+    setState(() => _settings = settings);
+    await _refreshAccount();
+    if (!mounted) return;
+    // Mark the thread read on open.
+    if (_account.unread) {
+      await _api.updateAccount(_account.copyWith(unread: false));
+      if (!mounted) return;
+      setState(() => _account = _account.copyWith(unread: false));
+      widget.onAccountChanged?.call();
+    }
+    await _reloadMessages();
+    await _reloadModel();
+    await _reloadBrief();
+    if (mounted) setState(() => _loading = false);
+    _scrollToBottom();
+  }
+
+  /// Reloads the account fresh from storage (it may have been
+  /// edited elsewhere). If it no longer exists, leaves the screen.
+  Future<void> _refreshAccount() async {
+    final accounts = await _api.listAccounts();
+    for (final a in accounts) {
+      if (a.id == _account.id) {
+        if (mounted) setState(() => _account = a);
+        return;
+      }
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('این ایجنت حذف شده است.')),
+      );
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<void> _reloadMessages() async {
+    final messages = await _threads.messagesFor(_account.id);
+    if (mounted) setState(() => _messages = messages);
+  }
+
+  Future<void> _reloadModel() async {
+    final threadModel = await _threads.threadModel(_account.id);
+    if (mounted) {
+      setState(() {
+        _effectiveModel = threadModel ?? _account.model ?? 'Auto';
+      });
+    }
+  }
+
+  Future<void> _reloadBrief() async {
+    setState(() => _briefLoading = true);
+    final brief = await BriefService.load();
+    if (mounted) {
+      setState(() {
+        _brief = brief;
+        _briefLoading = false;
+      });
+    }
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(
+          _scrollController.position.maxScrollExtent,
+        );
+      }
+    });
+  }
+
+  // ---------- header actions ----------
+
+  Future<void> _pickModel() async {
+    final picked = await showModelPicker(context, account: _account);
+    if (picked == null || !mounted) return;
+    await _refreshAccount();
+    await _reloadModel();
+  }
+
+  Future<void> _openWorkspace() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ProfileBrowserScreen(account: _account),
+      ),
+    );
+    if (!mounted) return;
+    await _refreshAccount();
+    await _reloadMessages();
+    await _reloadBrief();
+  }
+
+  Future<void> _openComputerAssistant() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ComputerAssistantScreen()),
+    );
+  }
+
+  Future<void> _editProfile() async {
+    final changed =
+        await AccountDialogs.showEditAccount(context, _account);
+    if (changed == true && mounted) {
+      await _refreshAccount();
+      widget.onAccountChanged?.call();
+    }
+  }
+
+  Future<void> _updateAccount(AgentAccount updated) async {
+    await _api.updateAccount(updated);
+    if (mounted) setState(() => _account = updated);
+    widget.onAccountChanged?.call();
+  }
+
+  Future<void> _duplicate() async {
+    final copy = await _api.createAccount(
+      _account.providerSlug,
+      '${_account.displayName} (کپی)',
+      websiteUrl: _account.websiteUrl,
+      region: _account.region,
+      browser: _account.browser,
+      requireVpn: _account.requireVpn,
+    );
+    await _api.updateAccount(copy.copyWith(
+      model: _account.model,
+      instructions: _account.instructions,
+      avatarColor: _account.avatarColor,
+      departmentId: _account.departmentId,
+    ));
+    widget.onAccountChanged?.call();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('کپی ایجنت ساخته شد.')),
+      );
+    }
+  }
+
+  Future<void> _confirmClearThread() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('پاک کردن گفت‌وگو'),
+        content: Text(
+            'همه پیام‌های گفت‌وگو با «${_account.displayName}» پاک شود؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('لغو'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('پاک کردن'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _threads.clearThread(_account.id);
+      await _reloadMessages();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('گفت‌وگو پاک شد.')),
+        );
+      }
+    }
+  }
+
+  /// The delete flow (same as the dashboard's _deleteAccount,
+  /// minus its confirm dialog — the inline card IS the confirm).
+  Future<void> _deleteAgent() async {
+    final name = _account.displayName;
+    final profileName = _account.profileName;
+    await _api.deleteAccount(_account.id);
+    await _activity.record('حساب حذف شد', name);
+    final profile =
+        await ProfileBrowserService.deleteProfile(profileName);
+    widget.onAccountChanged?.call();
+    if (!mounted) return;
+    // The root ScaffoldMessenger survives the pop, so a warning
+    // shown here is still visible on the screen underneath.
+    if (!profile.deleted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(
+                'حساب حذف شد؛ داده‌های مرورگرش کامل پاک نشد (${profile.status}) و بعد از بستن کامل مرورگر باید دوباره پاک شود.')),
+      );
+    }
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _onMenu(String value) async {
+    switch (value) {
+      case 'pin':
+        await _updateAccount(_account.copyWith(pinned: !_account.pinned));
+        break;
+      case 'unread':
+        await _updateAccount(_account.copyWith(unread: !_account.unread));
+        break;
+      case 'edit':
+        await _editProfile();
+        break;
+      case 'duplicate':
+        await _duplicate();
+        break;
+      case 'copy_id':
+        await Clipboard.setData(ClipboardData(text: _account.id));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('شناسه گفت‌وگو کپی شد.')),
+          );
+        }
+        break;
+      case 'hide':
+        await _updateAccount(_account.copyWith(hidden: !_account.hidden));
+        break;
+      case 'clear':
+        await _confirmClearThread();
+        break;
+      case 'delete':
+        setState(() => _pendingDelete = true);
+        _scrollToBottom();
+        break;
+    }
+  }
+
+  // ---------- brief navigation ----------
+
+  Future<void> _onBriefTap(BriefItem item) async {
+    switch (item.kind) {
+      case 'login':
+        if (item.refId == _account.id) {
+          _composerFocus.requestFocus();
+          _scrollToBottom();
+          return;
+        }
+        final accounts = await _api.listAccounts();
+        AgentAccount? target;
+        for (final a in accounts) {
+          if (a.id == item.refId) target = a;
+        }
+        if (target != null && mounted) {
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => AgentChatScreen(
+                account: target!,
+                onAccountChanged: widget.onAccountChanged,
+              ),
+            ),
+          );
+          if (mounted) _reloadBrief();
+        }
+        break;
+      case 'reminder':
+        if (!mounted) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AutomationsScreen()),
+        );
+        if (mounted) _reloadBrief();
+        break;
+      case 'conference':
+        final rooms = await _api.listConferences();
+        final accounts = await _api.listAccounts();
+        for (final room in rooms) {
+          if (room.id == item.refId && mounted) {
+            await Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => ConferenceDetailScreen(
+                  room: room,
+                  accounts: accounts,
+                ),
+              ),
+            );
+            if (mounted) _reloadBrief();
+            return;
+          }
+        }
+        break;
+      case 'announcement':
+        if (!mounted) return;
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AnnouncementsScreen()),
+        );
+        if (mounted) _reloadBrief();
+        break;
+    }
+  }
+
+  IconData _briefIcon(String kind) {
+    switch (kind) {
+      case 'login':
+        return Icons.login;
+      case 'reminder':
+        return Icons.alarm;
+      case 'conference':
+        return Icons.groups;
+      case 'announcement':
+        return Icons.campaign;
+      default:
+        return Icons.info_outline;
+    }
+  }
+
+  // ---------- sending / recording ----------
+
+  Future<void> _send() async {
+    final text = _composerController.text.trim();
+    if (text.isEmpty) return;
+    final attachment = _pendingAttachment;
+    _composerController.clear();
+    setState(() {
+      _pendingAttachment = null;
+      _canSend = false;
+      _askOpen = false;
+    });
+    await _threads.addMessage(
+      agentId: _account.id,
+      role: 'user',
+      text: text,
+      attachmentName: attachment,
+    );
+    await _activity.record(
+      'پیام به ${_account.displayName}',
+      text.length > 60 ? '${text.substring(0, 60)}…' : text,
+    );
+    await _reloadMessages();
+    _scrollToBottom();
+    // Ask/Auto: Ask asks before opening the workspace, Auto
+    // opens it right away.
+    if (_settings.askBeforeOpeningWorkspace) {
+      if (mounted) setState(() => _askOpen = true);
+      _scrollToBottom();
+    } else {
+      await _openWorkspace();
+    }
+  }
+
+  Future<void> _pickAttachment() async {
+    try {
+      final result = await FilePicker.platform.pickFiles();
+      if (result != null && result.files.isNotEmpty) {
+        final name = result.files.first.name;
+        if (name.isNotEmpty) {
+          setState(() => _pendingAttachment = name);
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('انتخاب فایل انجام نشد.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _showMicSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'ورودی صوتی',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'ورودی صوتی داخل فضای کاری سرویس است — دکمه میکروفون را در همان صفحه بزنید. این برنامه موتور تبدیل گفتار به متن ندارد.',
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openWorkspace();
+                },
+                child: const Text('باز کردن فضای کاری'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('بستن'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// «ثبت پاسخ ایجنت»: the ONLY way an 'agent' message enters
+  /// the thread — pasted by the user from the agent's workspace.
+  /// No reply is ever generated or simulated by the app.
+  Future<void> _showRecordReply() async {
+    final controller = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ثبت پاسخ ایجنت'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: controller,
+              decoration: InputDecoration(
+                labelText: 'پاسخ ایجنت را از فضای کاری کپی کن و اینجا بچسبان',
+                hintText:
+                    'متن پاسخ را از فضای کاری ${_account.displayName} کپی کنید.',
+              ),
+              maxLines: 6,
+              minLines: 3,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'پاسخ‌ها فقط از متنی که شما می‌چسبانید ثبت می‌شوند؛ هیچ پاسخی به‌صورت خودکار ساخته نمی‌شود.',
+              style: TextStyle(color: Colors.grey, fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('لغو'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ثبت پاسخ'),
+          ),
+        ],
+      ),
+    );
+    final text = controller.text.trim();
+    if (saved != true || text.isEmpty) return;
+    await _threads.addMessage(
+      agentId: _account.id,
+      role: 'agent',
+      text: text,
+    );
+    await _api.updateAccount(_account.copyWith(unread: false));
+    if (mounted) setState(() => _account = _account.copyWith(unread: false));
+    await _reloadMessages();
+    _scrollToBottom();
+  }
+
+  // ---------- widgets ----------
+
+  Widget _header() {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: Colors.white.withOpacity(0.08)),
+        ),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 18,
+            backgroundColor: Color(_account.avatarColorValue),
+            child: Text(
+              _account.avatarLetter,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    _account.displayName,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.edit, size: 16),
+                  tooltip: 'ویرایش نام',
+                  onPressed: _editProfile,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                ),
+              ],
+            ),
+          ),
+          if (_settings.advancedMode)
+            InkWell(
+              onTap: _pickModel,
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF26262B),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.white.withOpacity(0.10)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _effectiveModel,
+                      style:
+                          const TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                    const Icon(Icons.arrow_drop_down,
+                        size: 16, color: Colors.white70),
+                  ],
+                ),
+              ),
+            ),
+          IconButton(
+            icon: const Icon(Icons.phone),
+            tooltip: 'گفت‌وگو با ایجنت',
+            onPressed: _openWorkspace,
+          ),
+          IconButton(
+            icon: const Icon(Icons.monitor),
+            tooltip: 'دستیار کامپیوتر',
+            onPressed: _openComputerAssistant,
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            onSelected: _onMenu,
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'pin',
+                child: Text(
+                    _account.pinned ? 'برداشتن سنجاق' : 'سنجاق کردن'),
+              ),
+              PopupMenuItem(
+                value: 'unread',
+                child: Text(
+                    _account.unread ? 'خوانده‌شده' : 'علامت خوانده‌نشده'),
+              ),
+              const PopupMenuItem(
+                value: 'edit',
+                child: Text('ویرایش پروفایل'),
+              ),
+              const PopupMenuItem(
+                value: 'duplicate',
+                child: Text('تکثیر'),
+              ),
+              const PopupMenuItem(
+                value: 'copy_id',
+                child: Text('کپی شناسه گفت‌وگو'),
+              ),
+              PopupMenuItem(
+                value: 'hide',
+                child:
+                    Text(_account.hidden ? 'نمایش دادن' : 'پنهان کردن'),
+              ),
+              const PopupMenuItem(
+                value: 'clear',
+                child: Text('پاک کردن گفت‌وگو'),
+              ),
+              const PopupMenuItem(
+                value: 'delete',
+                child: Text(
+                  'حذف ایجنت',
+                  style: TextStyle(color: Colors.redAccent),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _briefCard() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      decoration: PurpleStyle.glass(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _briefExpanded = !_briefExpanded),
+            borderRadius: BorderRadius.circular(PurpleStyle.cardRadius),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.wb_sunny_outlined,
+                      size: 18, color: PurpleStyle.lavender),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'خلاصه روزت',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    _briefExpanded
+                        ? Icons.keyboard_arrow_up
+                        : Icons.keyboard_arrow_down,
+                    color: Colors.white70,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_briefExpanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: _briefLoading
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(8),
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    )
+                  : _brief.isEmpty
+                      ? const Text(
+                          'کاری نیست که نیاز به تو داشته باشد.',
+                          style:
+                              TextStyle(color: Colors.white70, fontSize: 13),
+                        )
+                      : Column(
+                          children: [
+                            for (final item in _brief)
+                              InkWell(
+                                onTap: () => _onBriefTap(item),
+                                borderRadius: BorderRadius.circular(12),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      vertical: 6),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        _briefIcon(item.kind),
+                                        size: 18,
+                                        color: PurpleStyle.lavender,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              item.title,
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            Text(
+                                              item.subtitle,
+                                              style: const TextStyle(
+                                                color: Colors.white70,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const Icon(
+                                        Icons.chevron_left,
+                                        size: 18,
+                                        color: Colors.white54,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _dayLabel(DateTime t) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(t.year, t.month, t.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 'امروز';
+    if (diff == 1) return 'دیروز';
+    return '${t.year}/${t.month}/${t.day}';
+  }
+
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  Widget _dateDivider(DateTime day) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.06),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            _dayLabel(day),
+            style: const TextStyle(color: Colors.grey, fontSize: 12),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _messageBubble(ChatMessage m) {
+    if (m.role == 'system') {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+        child: Center(
+          child: Text(
+            m.text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.grey, fontSize: 12),
+          ),
+        ),
+      );
+    }
+    final isUser = m.role == 'user';
+    final bubble = Container(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.of(context).size.width * 0.78,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: isUser ? const Color(0xFF6B5416) : const Color(0xFF26262B),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            m.text,
+            style: const TextStyle(color: Colors.white, fontSize: 15),
+          ),
+          if (m.attachmentName != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.attach_file,
+                    size: 14, color: Colors.white70),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    m.attachmentName!,
+                    style: const TextStyle(
+                        color: Colors.white70, fontSize: 12),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Column(
+        crossAxisAlignment:
+            isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          Align(
+            alignment:
+                isUser ? Alignment.centerRight : Alignment.centerLeft,
+            child: bubble,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              isUser
+                  ? persianRelativeTime(m.createdAt)
+                  : 'ثبت‌شده از فضای کاری • ${persianRelativeTime(m.createdAt)}',
+              style: const TextStyle(color: Colors.grey, fontSize: 11),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _deleteCard() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF26262B),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.redAccent.withOpacity(0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'حذف ایجنت «${_account.displayName}»؟',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'حساب، گفت‌وگو و پروفایل مرورگرش حذف می‌شود.',
+            style: TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: PurpleStyle.okGreen,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: _deleteAgent,
+                  child: const Text('تایید'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF3A3A40),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => setState(() => _pendingDelete = false),
+                  child: const Text('انصراف'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _askCard() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF26262B),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withOpacity(0.10)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'پیام ثبت شد — فضای کاری «${_account.displayName}» باز شود؟',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: PurpleStyle.okGreen,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: () {
+                    setState(() => _askOpen = false);
+                    _openWorkspace();
+                  },
+                  child: const Text('باز کردن'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF3A3A40),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => setState(() => _askOpen = false),
+                  child: const Text('بعداً'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _transcriptChildren() {
+    final children = <Widget>[_briefCard()];
+    if (_messages.isEmpty) {
+      children.add(
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 24, vertical: 48),
+          child: Text(
+            'هنوز پیامی نیست — پیامت را بنویس و با «ثبت پاسخ ایجنت» پاسخش را از فضای کاری ثبت کن.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white70, fontSize: 14),
+          ),
+        ),
+      );
+    } else {
+      DateTime? lastDay;
+      for (final m in _messages) {
+        final day =
+            DateTime(m.createdAt.year, m.createdAt.month, m.createdAt.day);
+        if (lastDay == null || !_sameDay(lastDay, day)) {
+          children.add(_dateDivider(m.createdAt));
+          lastDay = day;
+        }
+        children.add(_messageBubble(m));
+      }
+      if (_messages.last.role == 'user') {
+        children.add(
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'منتظر پاسخ ایجنت…',
+                style: TextStyle(
+                  color: Colors.grey,
+                  fontSize: 13,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    if (_pendingDelete) children.add(_deleteCard());
+    if (_askOpen) children.add(_askCard());
+    children.add(const SizedBox(height: 12));
+    return children;
+  }
+
+  Widget _bottomArea() {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A0618),
+        border: Border(
+          top: BorderSide(color: Colors.white.withOpacity(0.08)),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  icon: const Icon(Icons.edit_note, size: 18),
+                  label: const Text('ثبت پاسخ ایجنت'),
+                  onPressed: _showRecordReply,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.open_in_browser, size: 18),
+                  label: const Text('باز کردن فضای کاری'),
+                  onPressed: _openWorkspace,
+                ),
+              ),
+            ],
+          ),
+          if (_pendingAttachment != null) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Chip(
+                label: Text(
+                  _pendingAttachment!,
+                  style: const TextStyle(fontSize: 12),
+                ),
+                avatar: const Icon(Icons.attach_file, size: 16),
+                deleteIcon: const Icon(Icons.close, size: 16),
+                onDeleted: () =>
+                    setState(() => _pendingAttachment = null),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              color: const Color(0xFF26262B),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: Colors.white.withOpacity(0.10)),
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.add),
+                  tooltip: 'پیوست فایل',
+                  onPressed: _pickAttachment,
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: _composerController,
+                    focusNode: _composerFocus,
+                    decoration: InputDecoration(
+                      hintText: 'پیام به ${_account.displayName}',
+                      border: InputBorder.none,
+                      contentPadding:
+                          const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
+                    onChanged: (v) =>
+                        setState(() => _canSend = v.trim().isNotEmpty),
+                    onSubmitted: (_) => _send(),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.mic),
+                  tooltip: 'ورودی صوتی',
+                  onPressed: _showMicSheet,
+                ),
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 4),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: _canSend
+                          ? const Color(0xFFD4AF37)
+                          : Colors.white.withOpacity(0.12),
+                      shape: BoxShape.circle,
+                    ),
+                    child: IconButton(
+                      icon: const Icon(Icons.arrow_upward),
+                      color:
+                          _canSend ? Colors.black : Colors.white54,
+                      tooltip: 'ارسال',
+                      onPressed: _canSend ? _send : null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration:
+            const BoxDecoration(gradient: PurpleStyle.pageGradient),
+        child: SafeArea(
+          child: Column(
+            children: [
+              _header(),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : ListView(
+                        controller: _scrollController,
+                        children: _transcriptChildren(),
+                      ),
+              ),
+              _bottomArea(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
