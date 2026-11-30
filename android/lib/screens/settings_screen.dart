@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/account.dart';
+import '../models/conference.dart';
 import '../services/api_client.dart';
 import '../services/department_service.dart';
 import '../services/geo_spoof_service.dart';
