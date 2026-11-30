@@ -11,7 +11,7 @@ import '../services/browser_launcher.dart';
 /// automatically — the user taps each one.
 ///
 /// Gmail is not a device permission: it is an account login, so its
-/// row opens mail.google.com in Chrome for the user to sign in there.
+/// row opens gmail.com in Chrome for the user to sign in there.
 class _PermissionRow {
   final String title;
   final String description;
@@ -176,7 +176,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                     subtitle: const Text(
                         'جیمیل مجوز دستگاه نیست؛ ورود به حساب است. در کروم باز می‌شود تا وارد شوید.'),
                     trailing: ElevatedButton(
-                      onPressed: () => openInChrome('https://mail.google.com/'),
+                      onPressed: () => openInChrome('https://gmail.com/'),
                       child: const Text('ورود به جیمیل'),
                     ),
                   ),
