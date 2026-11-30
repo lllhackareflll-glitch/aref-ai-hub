@@ -1,0 +1,243 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../services/license_service.dart';
+
+/// License activation screen (dark purple, glass card).
+///
+/// Shown when the user has no valid license. The user gets a key
+/// from the Telegram bot VPN5G_IRBOT (https://t.me/VPN5G_IRBOT),
+/// types it here, and on success [onActivated] is called (the
+/// caller then shows the dashboard). The screen never stores or
+/// sends the key anywhere except the device's own secure storage,
+/// via [LicenseService.activate].
+class LicenseScreen extends StatefulWidget {
+  final VoidCallback onActivated;
+  const LicenseScreen({super.key, required this.onActivated});
+
+  @override
+  State<LicenseScreen> createState() => _LicenseScreenState();
+}
+
+class _LicenseScreenState extends State<LicenseScreen> {
+  final _service = LicenseService();
+  final _keyController = TextEditingController();
+  String? _error;
+  String? _expiredInfo;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStored();
+  }
+
+  @override
+  void dispose() {
+    _keyController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadStored() async {
+    final stored = await _service.storedLicense();
+    if (stored != null && stored.expired && stored.expiry != null) {
+      final e = stored.expiry!;
+      if (mounted) {
+        setState(() {
+          _expiredInfo =
+              'لایسنس قبلی شما در تاریخ ${e.year}/${e.month}/${e.day} منقضی شده است. برای ادامه، لایسنس جدید بگیرید.';
+        });
+      }
+    }
+  }
+
+  Future<void> _activate() async {
+    final key = _keyController.text.trim();
+    if (key.isEmpty) {
+      setState(() => _error = 'کلید لایسنس را وارد کنید.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await _service.activate(key);
+      if (!mounted) return;
+      widget.onActivated();
+    } on LicenseException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'فعال‌سازی ناموفق بود. دوباره تلاش کنید.');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openBot() async {
+    await launchUrl(
+      Uri.parse('https://t.me/VPN5G_IRBOT'),
+      mode: LaunchMode.externalApplication,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF1A0B2E), Color(0xFF0D0518)],
+            ),
+          ),
+          child: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.06),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: Colors.white.withOpacity(0.12),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(
+                        Icons.vpn_key,
+                        color: Color(0xFFB388FF),
+                        size: 48,
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'فعال‌سازی لایسنس TurkBot',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'برای استفاده از TurkBot به لایسنس نیاز دارید. کلید لایسنس را از ربات تلگرام بگیرید و اینجا وارد کنید.',
+                        style: TextStyle(color: Colors.white70),
+                        textAlign: TextAlign.center,
+                      ),
+                      if (_expiredInfo != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _expiredInfo!,
+                          style: const TextStyle(color: Color(0xFFFFB74D)),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: TextField(
+                          controller: _keyController,
+                          textCapitalization: TextCapitalization.characters,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            letterSpacing: 1.5,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'TB-XXXX-XXXX-XXXX',
+                            hintStyle: TextStyle(
+                              color: Colors.white.withOpacity(0.4),
+                            ),
+                            filled: true,
+                            fillColor: Colors.white.withOpacity(0.08),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(
+                                color: Colors.white.withOpacity(0.2),
+                              ),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(
+                                color: Colors.white.withOpacity(0.2),
+                              ),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(
+                                color: Color(0xFFB388FF),
+                              ),
+                            ),
+                          ),
+                          onSubmitted: (_) => _activate(),
+                        ),
+                      ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _error!,
+                          style: const TextStyle(color: Color(0xFFFF8A80)),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      ElevatedButton(
+                        onPressed: _busy ? null : _activate,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF7C4DFF),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: _busy
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'فعال‌سازی',
+                                style: TextStyle(fontSize: 16),
+                              ),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: _openBot,
+                        icon: const Icon(Icons.telegram, size: 20),
+                        label: const Text('دریافت لایسنس از ربات تلگرام'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFB388FF),
+                          side: BorderSide(
+                            color: const Color(0xFFB388FF).withOpacity(0.6),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,17 +1,33 @@
 import 'package:flutter/material.dart';
+import '../models/account.dart';
+import '../models/conference.dart';
+import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/profile_browser_service.dart';
 import '../services/settings_service.dart';
-import '../models/account.dart';
+import 'activity_screen.dart';
+import 'agents_screen.dart';
+import 'analytics_screen.dart';
 import 'conference_screen.dart';
 import 'extensions_screen.dart';
 import 'geo_settings_screen.dart';
 import 'permissions_screen.dart';
 import 'profile_browser_screen.dart';
+import 'purple_style.dart';
 import 'settings_screen.dart';
 
-/// Mission Control dashboard — Persian RTL, dark glass + gold.
-/// Accounts start EMPTY: no hardcoded sample accounts are real accounts.
+/// TurkBot home — dark purple glassmorphism (reference design).
+///
+/// Home tab: 'Welcome Back, طاها', a 2x2 grid of REAL stat cards,
+/// Quick Actions, and the latest 5 activity entries. The accounts
+/// live on the Agents tab; conferences and settings are reached
+/// from the bottom nav. All numbers are computed from the local
+/// accounts + conferences — never hardcoded.
+///
+/// Preserved from the old dashboard: ApiClient add/edit/delete
+/// account dialogs, opening an account in ProfileBrowserScreen,
+/// and navigation to ConferenceListScreen, SettingsScreen,
+/// ExtensionsScreen, GeoSettingsScreen and PermissionsScreen.
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
   @override
@@ -20,8 +36,15 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   final api = ApiClient();
+  final _activity = ActivityService();
   List<AgentAccount> accounts = [];
+  List<ConferenceRoom> conferences = [];
+  List<ActivityEntry> activities = [];
   bool showGuide = false;
+
+  /// 0 home, 1 agents, 2 conferences (pushed), 3 activity,
+  /// 4 settings (pushed).
+  int _tabIndex = 0;
 
   @override
   void initState() {
@@ -30,196 +53,545 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _load() async {
+    List<AgentAccount> acc = [];
+    List<ConferenceRoom> conf = [];
+    List<ActivityEntry> act = [];
     try {
-      accounts = await api.listAccounts();
-    } catch (_) {
-      accounts = []; // backend unreachable: show empty state, not fake data
+      acc = await api.listAccounts();
+    } catch (_) {}
+    try {
+      conf = await api.listConferences();
+    } catch (_) {}
+    try {
+      act = await _activity.list();
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        accounts = acc;
+        conferences = conf;
+        activities = act;
+      });
     }
-    if (mounted) setState(() {});
   }
 
-  static const _providerLabels = {
-    'muse': 'Muse Meta',
-    'grok': 'Grok',
-    'chatgpt': 'ChatGPT',
-    'generic': 'سایر',
-  };
+  // --- Real stats (computed from local data, never hardcoded) ---
+  // Active Agents = accounts with status 'connected'.
+  int get _activeAgents =>
+      accounts.where((a) => a.status == 'connected').length;
+  // Running Workflows = conferences with stage 'running'.
+  int get _runningWorkflows =>
+      conferences.where((r) => r.stage == 'running').length;
+  // Tasks Completed = conferences with stage 'done'.
+  int get _doneConferences =>
+      conferences.where((r) => r.stage == 'done').length;
+  // Success Rate = done / total conferences (0 when there are none).
+  int get _successRate => conferences.isEmpty
+      ? 0
+      : (_doneConferences * 100 / conferences.length).round();
 
-  /// Label of the EXTERNAL browser chosen for this account (used
-  /// only by the explicit "open externally" action). The main browser
-  /// is always the account's own isolated in-app profile.
-  static const _browserLabels = {
-    'auto': 'خودکار',
-    'chrome': 'کروم (خارجی)',
-    'kiwi': 'کیوی (خارجی)',
-    'firefox': 'فایرفاکس (خارجی)',
-    'webview': 'قدیمی',
-  };
-
-  /// Accounts grouped by provider, alphabetical inside each group,
-  /// so a long list does not look piled up.
-  Map<String, List<AgentAccount>> _groupedAccounts() {
-    const order = ['muse', 'grok', 'chatgpt', 'generic'];
-    final groups = <String, List<AgentAccount>>{};
-    for (final a in accounts) {
-      groups.putIfAbsent(a.providerSlug, () => []).add(a);
-    }
-    for (final list in groups.values) {
-      list.sort((x, y) => x.displayName.compareTo(y.displayName));
-    }
-    final ordered = <String, List<AgentAccount>>{};
-    for (final slug in order) {
-      if (groups.containsKey(slug)) ordered[slug] = groups.remove(slug)!;
-    }
-    ordered.addAll(groups);
-    return ordered;
-  }
-
-  Widget _accountTile(AgentAccount a) {
-    return ListTile(
-      title: Text(a.displayName),
-      subtitle: Text(
-          '${a.providerSlug} • ${a.status} • ${a.region} • ${_browserLabels[a.browser] ?? a.browser}'),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.edit),
-            tooltip: 'ویرایش نام',
-            onPressed: () => _editAccount(a),
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete),
-            tooltip: 'حذف حساب',
-            onPressed: () => _deleteAccount(a),
-          ),
-        ],
-      ),
-      // Tap opens the account in the app's own browser, in this
-      // account's isolated profile — never in a shared browser.
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(
-            builder: (_) => ProfileBrowserScreen(account: a)),
-      ),
+  void _openAccount(AgentAccount a) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ProfileBrowserScreen(account: a)),
     );
+  }
+
+  void _openAnalytics() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AnalyticsScreen()),
+    ).then((_) {
+      if (mounted) _load();
+    });
+  }
+
+  void _onNavTap(int index) {
+    if (index == 2) {
+      // Conferences: push the existing list screen, restore the
+      // tab and refresh when the user comes back.
+      final prev = _tabIndex;
+      setState(() => _tabIndex = 2);
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const ConferenceListScreen()),
+      ).then((_) {
+        if (mounted) {
+          setState(() => _tabIndex = prev);
+          _load();
+        }
+      });
+      return;
+    }
+    if (index == 4) {
+      final prev = _tabIndex;
+      setState(() => _tabIndex = 4);
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const SettingsScreen()),
+      ).then((_) {
+        if (mounted) {
+          setState(() => _tabIndex = prev);
+          _load();
+        }
+      });
+      return;
+    }
+    setState(() => _tabIndex = index);
   }
 
   @override
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('TurkBot — مرکز فرماندهی'),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.groups),
-              tooltip: 'کنفرانس‌ها',
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                    builder: (_) => const ConferenceListScreen()),
-              ),
-            ),
-            PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert),
-              tooltip: 'بیشتر',
-              onSelected: (value) {
-                if (value == 'settings') {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const SettingsScreen()),
-                  );
-                } else if (value == 'permissions') {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const PermissionsScreen()),
-                  );
-                } else if (value == 'extensions') {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const ExtensionsScreen()),
-                  );
-                } else if (value == 'geo') {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const GeoSettingsScreen()),
-                  );
-                }
-              },
-              itemBuilder: (context) => const [
-                PopupMenuItem(
-                  value: 'settings',
-                  child: Text('تنظیمات'),
-                ),
-                PopupMenuItem(
-                  value: 'permissions',
-                  child: Text('مجوزهای دستگاه'),
-                ),
-                PopupMenuItem(
-                  value: 'extensions',
-                  child: Text('افزونه‌ها'),
-                ),
-                PopupMenuItem(
-                  value: 'geo',
-                  child: Text('موقعیت جغرافیایی'),
-                ),
-              ],
-            ),
-            IconButton(
-              icon: const Icon(Icons.help_outline),
-              tooltip: 'راهنما',
-              onPressed: () => setState(() => showGuide = !showGuide),
-            ),
-          ],
-        ),
-        body: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (showGuide)
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(
-                    'راهنما: ۱) با دکمه + یک حساب اضافه کنید ۲) روی حساب بزنید تا در مرورگر داخلی با پروفایل جداگانه خودش باز شود — هر حساب ورود خودش را دارد و با حساب‌های دیگر قاطی نمی‌شود ۳) دکمه خانه شما را مستقیم به میز مدیریت برمی‌گرداند ۴) در مرورگر هر حساب، از منوی «بیشتر» می‌توانید داده‌های فقط همان حساب را پاک کنید. Muse Meta API عمومی ندارد؛ ورود دستی است.',
-                  ),
-                ),
-              ),
-            const Text('حساب‌ها', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-            if (accounts.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Text('هنوز حسابی اضافه نشده است.'),
-              ),
-            for (final group in _groupedAccounts().entries) ...[
-              Padding(
-                padding: const EdgeInsets.only(top: 16, bottom: 4),
-                child: Text(
-                  _providerLabels[group.key] ?? group.key,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFFD4AF37),
-                  ),
-                ),
-              ),
-              for (final a in group.value) _accountTile(a),
-            ],
-          ],
-        ),
-        floatingActionButton: FloatingActionButton(
-          onPressed: _showAddAccountDialog,
-          tooltip: 'افزودن حساب',
-          child: const Icon(Icons.add),
+      child: Container(
+        decoration:
+            const BoxDecoration(gradient: PurpleStyle.pageGradient),
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(child: _body()),
+          bottomNavigationBar: _bottomNav(),
         ),
       ),
     );
   }
+
+  Widget _body() {
+    switch (_tabIndex) {
+      case 1:
+        return AgentsScreen(
+          onEdit: _editAccount,
+          onDelete: _deleteAccount,
+          onOpen: _openAccount,
+          onViewAllActivity: () => setState(() => _tabIndex = 3),
+        );
+      case 3:
+        return const ActivityScreen();
+      default:
+        return _homeTab();
+    }
+  }
+
+  // ---------------- Home tab (reference left screen) ----------------
+
+  Widget _homeTab() {
+    final recent = activities.take(5).toList();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      children: [
+        _header(),
+        const SizedBox(height: 20),
+        if (showGuide) _guideCard(),
+        Row(
+          children: [
+            _statCard(
+              icon: Icons.group,
+              label: 'ایجنت‌های فعال',
+              value: '$_activeAgents',
+              onSeeMore: () => setState(() => _tabIndex = 1),
+            ),
+            const SizedBox(width: 12),
+            _statCard(
+              icon: Icons.autorenew,
+              label: 'کنفرانس‌های در حال اجرا',
+              value: '$_runningWorkflows',
+              onSeeMore: () => _onNavTap(2),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            _statCard(
+              icon: Icons.check_circle,
+              label: 'کارهای انجام‌شده',
+              value: '$_doneConferences',
+              onSeeMore: () => _onNavTap(2),
+            ),
+            const SizedBox(width: 12),
+            _statCard(
+              icon: Icons.analytics,
+              label: 'نرخ موفقیت',
+              value: '$_successRate٪',
+              onSeeMore: _openAnalytics,
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        PurpleStyle.sectionHeader('اقدامات سریع'),
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _quickAction(
+                icon: Icons.person_add,
+                label: 'افزودن حساب',
+                onTap: _showAddAccountDialog,
+              ),
+              _quickAction(
+                icon: Icons.groups,
+                label: 'کنفرانس جدید',
+                onTap: () => _onNavTap(2),
+              ),
+              _quickAction(
+                icon: Icons.analytics,
+                label: 'مشاهده آمار',
+                onTap: _openAnalytics,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        PurpleStyle.sectionHeader(
+          'فعالیت‌های اخیر',
+          actionLabel: 'مشاهده همه',
+          onAction: () => setState(() => _tabIndex = 3),
+        ),
+        const SizedBox(height: 12),
+        if (recent.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 28),
+            decoration: PurpleStyle.glass(),
+            child: const Center(
+              child: Text(
+                'هنوز فعالیتی ثبت نشده است.',
+                style: TextStyle(color: PurpleStyle.labelText),
+              ),
+            ),
+          )
+        else
+          for (final e in recent) _activityRow(e),
+      ],
+    );
+  }
+
+  Widget _header() {
+    return Row(
+      children: [
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [PurpleStyle.accent, PurpleStyle.accentSoft],
+            ),
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white.withOpacity(0.25)),
+          ),
+          child: const Center(
+            child: Text(
+              'ط',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        const Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Welcome Back,',
+                style: TextStyle(
+                    color: PurpleStyle.labelText, fontSize: 13),
+              ),
+              SizedBox(height: 2),
+              Text(
+                'طاها',
+                style: TextStyle(
+                  color: PurpleStyle.titleText,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+        IconButton(
+          icon: const Icon(Icons.notifications_none,
+              color: PurpleStyle.labelText),
+          tooltip: 'فعالیت‌ها',
+          onPressed: () => setState(() => _tabIndex = 3),
+        ),
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.more_vert, color: PurpleStyle.labelText),
+          tooltip: 'بیشتر',
+          onSelected: (value) {
+            if (value == 'extensions') {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const ExtensionsScreen()),
+              );
+            } else if (value == 'geo') {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const GeoSettingsScreen()),
+              );
+            } else if (value == 'permissions') {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const PermissionsScreen()),
+              );
+            } else if (value == 'guide') {
+              setState(() => showGuide = !showGuide);
+            }
+          },
+          itemBuilder: (context) => const [
+            PopupMenuItem(
+              value: 'extensions',
+              child: Text('افزونه‌ها'),
+            ),
+            PopupMenuItem(
+              value: 'geo',
+              child: Text('موقعیت جغرافیایی'),
+            ),
+            PopupMenuItem(
+              value: 'permissions',
+              child: Text('مجوزهای دستگاه'),
+            ),
+            PopupMenuItem(
+              value: 'guide',
+              child: Text('راهنما'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _guideCard() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: PurpleStyle.glass(),
+      child: const Text(
+        'راهنما: ۱) با دکمه + یک حساب اضافه کنید ۲) روی حساب بزنید تا در مرورگر داخلی با پروفایل جداگانه خودش باز شود — هر حساب ورود خودش را دارد و با حساب‌های دیگر قاطی نمی‌شود ۳) دکمه خانه شما را مستقیم به میز مدیریت برمی‌گرداند ۴) در مرورگر هر حساب، از منوی «بیشتر» می‌توانید داده‌های فقط همان حساب را پاک کنید. Muse Meta API عمومی ندارد؛ ورود دستی است.',
+        style: TextStyle(color: PurpleStyle.titleText, fontSize: 13),
+      ),
+    );
+  }
+
+  Widget _statCard({
+    required IconData icon,
+    required String label,
+    required String value,
+    required VoidCallback onSeeMore,
+  }) {
+    return Expanded(
+      child: Container(
+        decoration: PurpleStyle.glass(),
+        child: InkWell(
+          borderRadius:
+              BorderRadius.circular(PurpleStyle.cardRadius),
+          onTap: onSeeMore,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: PurpleStyle.accent.withOpacity(0.25),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: PurpleStyle.lavender),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  label,
+                  style: const TextStyle(
+                      color: PurpleStyle.labelText, fontSize: 13),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    color: PurpleStyle.titleText,
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.10),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'مشاهده بیشتر',
+                          style: TextStyle(
+                              color: PurpleStyle.labelText,
+                              fontSize: 11),
+                        ),
+                        SizedBox(width: 2),
+                        Icon(Icons.chevron_left,
+                            color: PurpleStyle.labelText, size: 14),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _quickAction({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: PurpleStyle.glass(radius: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: PurpleStyle.lavender, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: PurpleStyle.titleText,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _activityRow(ActivityEntry e) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: PurpleStyle.glass(radius: 16),
+      child: ListTile(
+        leading: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: PurpleStyle.accent.withOpacity(0.25),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(Icons.history,
+              color: PurpleStyle.lavender, size: 20),
+        ),
+        title: Text(
+          e.title,
+          style: const TextStyle(
+              color: PurpleStyle.titleText, fontWeight: FontWeight.bold),
+        ),
+        subtitle: Text(
+          e.subtitle.isEmpty
+              ? persianRelativeTime(e.time)
+              : '${e.subtitle} • ${persianRelativeTime(e.time)}',
+          style: const TextStyle(color: PurpleStyle.labelText),
+        ),
+      ),
+    );
+  }
+
+  // ---------------- Bottom navigation ----------------
+
+  Widget _bottomNav() {
+    const items = [
+      (Icons.home, 'خانه'),
+      (Icons.group, 'ایجنت‌ها'),
+      (Icons.groups, 'کنفرانس‌ها'),
+      (Icons.show_chart, 'فعالیت'),
+      (Icons.settings, 'تنظیمات'),
+    ];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF2A1B4A).withOpacity(0.9),
+        borderRadius: BorderRadius.circular(32),
+        border: Border.all(color: Colors.white.withOpacity(0.10)),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Expanded(
+              child: _navItem(i, items[i].$1, items[i].$2),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _navItem(int index, IconData icon, String label) {
+    final active = _tabIndex == index;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(
+          icon,
+          color: active ? Colors.white : PurpleStyle.labelText,
+          size: 22,
+        ),
+        if (active) ...[
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      ],
+    );
+    final pill = active
+        ? Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: PurpleStyle.accent,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: content,
+          )
+        : Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: content,
+          );
+    return InkWell(
+      onTap: () => _onNavTap(index),
+      borderRadius: BorderRadius.circular(24),
+      child: Center(child: pill),
+    );
+  }
+
+  // ---------------- Account dialogs (preserved) ----------------
 
   Future<void> _editAccount(AgentAccount account) async {
     final nameController = TextEditingController(text: account.displayName);
@@ -357,6 +729,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
     if (ok == true) {
       await api.deleteAccount(account.id);
+      await _activity.record('حساب حذف شد', account.displayName);
       // Also delete this account's browser profile store, so its
       // login and website data do not stay on the device. Other
       // accounts' profiles are untouched. If the profile is still
@@ -500,6 +873,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           websiteUrl: websiteUrl,
           region: settings.defaultRegion,
           browser: browser);
+      await _activity.record('حساب اضافه شد', name);
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
