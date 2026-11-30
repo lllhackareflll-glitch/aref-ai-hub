@@ -22,6 +22,29 @@ import 'package:webview_all/webview_all.dart';
 /// sessions are isolated when they are not.
 class ProfileBrowserService {
   static bool? _namedProfilesSupported;
+  static bool? _webViewAvailable;
+
+  /// True when the platform WebView itself is usable at all.
+  ///
+  /// Distinct from [namedProfilesSupported]: a missing or broken
+  /// WebView2 on Windows makes getCapabilities() throw, which means
+  /// NO WebView (not even the shared fallback) can work. The caller
+  /// must then show an "install WebView2" screen instead of creating
+  /// a WebViewController — creating one crashes the app with
+  /// "Null check operator used on a null value".
+  static Future<bool> get webViewAvailable async {
+    final cached = _webViewAvailable;
+    if (cached != null) return cached;
+    try {
+      await WebViewSession.getCapabilities()
+          .timeout(const Duration(seconds: 15));
+      _webViewAvailable = true;
+      return true;
+    } catch (_) {
+      _webViewAvailable = false;
+      return false;
+    }
+  }
 
   /// True when this device can run isolated named profiles.
   ///
