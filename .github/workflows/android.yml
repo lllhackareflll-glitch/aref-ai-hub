@@ -102,9 +102,12 @@ jobs:
         run: |
           if [ -z "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then echo "ANDROID_KEYSTORE_BASE64 secret is missing — store the 4 keystore secrets first" >&2; exit 1; fi
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/turkbot-release.jks
+          # The PKCS12 keystore's key password EQUALS its store password (keytool
+          # set key password = store password at creation), so use the store
+          # password secret for both. ANDROID_KEY_PASSWORD is stale/unused.
           cat > android/key.properties <<'EOF'
           storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          keyPassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
           storeFile=turkbot-release.jks
           EOF
