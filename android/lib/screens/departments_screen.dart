@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../models/account.dart';
 import '../services/api_client.dart';
@@ -25,24 +24,11 @@ class DepartmentsScreen extends StatefulWidget {
 class _DepartmentsScreenState extends State<DepartmentsScreen> {
   final _departments = DepartmentStore();
   final _api = ApiClient();
-  static const _storage = FlutterSecureStorage();
-  static const _seededKey = 'turkbot_departments_seeded';
 
   List<Department> _departmentsList = [];
   List<AgentAccount> _accounts = [];
   bool _loading = true;
   String? _expandedId;
-
-  static const _defaultDepartments = <(String, int)>[
-    ('عمومی', 0xFF8B5CF6),
-    ('کار', 0xFF0EA5E9),
-    ('شخصی', 0xFF059669),
-    ('محتوا', 0xFFF97316),
-    ('مشتریان', 0xFF14B8A6),
-    ('پشتیبانی', 0xFFEC4899),
-    ('مالی', 0xFFF59E0B),
-    ('توسعه', 0xFF6366F1),
-  ];
 
   static const _colorChoices = <int>[
     0xFF8B5CF6,
@@ -67,22 +53,10 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
         _departments.list(),
         _api.listAccounts(),
       ]);
-      var departments = results[0] as List<Department>;
+      final departments = results[0] as List<Department>;
       final accounts = results[1] as List<AgentAccount>;
-      // Seed the 8 defaults once, only when nothing exists yet.
-      // One bulk write (L19, E22): the old 8 sequential creates
-      // cost 16 storage round-trips on first open.
-      if (departments.isEmpty) {
-        final seeded = await _storage.read(key: _seededKey);
-        if (seeded != '1') {
-          departments = await _departments.createMany(
-            _defaultDepartments
-                .map((d) => (d.$1, d.$2))
-                .toList(),
-          );
-          await _storage.write(key: _seededKey, value: '1');
-        }
-      }
+      // The 8 defaults are seeded by DepartmentStore.list() itself,
+      // so they exist here without a local seeding block.
       if (!mounted) return;
       setState(() {
         _departmentsList = departments;

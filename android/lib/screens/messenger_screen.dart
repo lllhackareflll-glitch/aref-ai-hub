@@ -181,9 +181,10 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// - In-flight guard + try/catch: overlapping ticks cannot pile
   ///   up, and a storage throw can no longer reach the zone error
   ///   screen (L13/D3).
-  /// - Each tick records 5 foreground seconds (D33): the trial
-  ///   expires after 5 minutes of USE, not 5 minutes of
-  ///   wall-clock from first launch.
+  /// - Each tick records 5 foreground seconds (D33): the plan
+  ///   expires after 30 minutes of USE today, not 30 minutes of
+  ///   wall-clock from first launch; tomorrow a fresh 30 minutes
+  ///   begin.
   bool _trialTickRunning = false;
 
   Future<void> _startTrialTimer() async {
@@ -2327,7 +2328,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'استفاده رایگان — $_trialClock مانده؛ برای ادامه لایسنس بگیرید',
+                'استفاده رایگان امروز — $_trialClock مانده؛ برای ادامه لایسنس بگیرید',
                 style: const TextStyle(
                   color: PurpleStyle.titleText,
                   fontSize: 13,

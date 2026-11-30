@@ -1,16 +1,21 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import '../models/account.dart';
 import '../services/extension_service.dart';
 import '../services/safe_decode.dart';
+import 'profile_browser_screen.dart';
 
 /// User extensions: small JavaScript snippets the user adds by hand,
 /// toggles on/off, and deletes. Enabled ones run in the in-app WebView
 /// on every page load.
 ///
-/// Real Chrome extensions only run in desktop Chrome, so the screen
-/// says so plainly and offers an "open in Chrome" button for the
-/// computer, where the user's real extensions live.
+/// The Chrome Web Store and the Kiwi store page open INSIDE the app
+/// (in the in-app browser), not in an external browser. Real Chrome
+/// extensions still only install into real Chrome (computer) or Kiwi
+/// (phone) — a WebView cannot install them — so the store's own
+/// "Add to Chrome" button needs Chrome/Kiwi; the app's own
+/// extensions (JavaScript snippets below) are the ones that install
+/// and run inside the app.
 class ExtensionsScreen extends StatefulWidget {
   const ExtensionsScreen({super.key});
   @override
@@ -20,6 +25,32 @@ class ExtensionsScreen extends StatefulWidget {
 class _ExtensionsScreenState extends State<ExtensionsScreen> {
   final store = ExtensionStore();
   List<UserExtension> extensions = [];
+
+  /// Transient generic accounts that drive the in-app browser for
+  /// the store pages — never saved, only used to open the URL in
+  /// ProfileBrowserScreen with its own isolated profile.
+  static const _storeAccount = AgentAccount(
+    id: 'webstore',
+    providerSlug: 'generic',
+    displayName: 'فروشگاه افزونه‌های کروم',
+    websiteUrl: 'https://chromewebstore.google.com/',
+  );
+  static const _kiwiAccount = AgentAccount(
+    id: 'kiwi-store',
+    providerSlug: 'generic',
+    displayName: 'مرورگر کیوی',
+    websiteUrl:
+        'https://play.google.com/store/apps/details?id=com.kiwibrowser.browser',
+  );
+
+  void _openInApp(AgentAccount account) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProfileBrowserScreen(account: account),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -158,25 +189,18 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
           padding: const EdgeInsets.all(16),
           children: [
             const Text(
-              'افزونه‌های واقعی کروم فقط داخل خود مرورگر کروم (روی کامپیوتر) کار می‌کنند و نمی‌توان آن‌ها را داخل مرورگر اپ بارگذاری کرد. اینجا می‌توانید افزونه‌های خودتان را به‌صورت کد جاوااسکریپت اضافه کنید تا در مرورگر داخلی اپ روی هر صفحه اجرا شوند؛ و برای افزونه‌های واقعی، صفحه را در کروم کامپیوتر باز کنید.',
+              'فروشگاه افزونه‌ها داخل خود اپ باز می‌شود. دکمه «افزودن به کروم» در فروشگاه فقط داخل کروم واقعی (روی کامپیوتر) یا کیوی (روی گوشی) افزونه را نصب می‌کند، چون مرورگر داخلی اپ نمی‌تواند افزونه واقعی کروم را بارگذاری کند. افزونه‌های خودتان را اینجا به‌صورت کد جاوااسکریپت اضافه کنید تا در مرورگر داخلی اپ روی هر صفحه اجرا شوند.',
               style: TextStyle(color: Colors.grey),
             ),
             const SizedBox(height: 12),
             ElevatedButton(
-              onPressed: () => launchUrl(
-                Uri.parse('https://chromewebstore.google.com/'),
-                mode: LaunchMode.externalApplication,
-              ),
-              child: const Text('باز کردن فروشگاه افزونه‌های کروم'),
+              onPressed: () => _openInApp(_storeAccount),
+              child: const Text('باز کردن فروشگاه افزونه‌های کروم (داخل اپ)'),
             ),
             if (defaultTargetPlatform == TargetPlatform.android) ...[
               const SizedBox(height: 12),
               ElevatedButton(
-                onPressed: () => launchUrl(
-                  Uri.parse(
-                      'https://play.google.com/store/apps/details?id=com.kiwibrowser.browser'),
-                  mode: LaunchMode.externalApplication,
-                ),
+                onPressed: () => _openInApp(_kiwiAccount),
                 child: const Text('نصب مرورگر کیوی (برای افزونه روی گوشی)'),
               ),
             ],

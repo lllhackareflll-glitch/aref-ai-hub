@@ -857,7 +857,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : Colors.white70,
       ),
       title: Text(
-        s.title,
+        _sectionTitle(s.id),
         style: TextStyle(
           color: Colors.white,
           fontWeight: _selectedSection == s.id && wide
@@ -1995,7 +1995,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text(
             hasLicense
                 ? _licenseStatusText()
-                : 'بدون لایسنس — دوره رایگان ۵ دقیقه‌ای',
+                : 'بدون لایسنس — پلن رایگان روزانه ۳۰ دقیقه',
             style: const TextStyle(color: PurpleStyle.labelText),
           ),
           const SizedBox(height: 4),

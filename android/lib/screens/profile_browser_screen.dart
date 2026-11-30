@@ -384,42 +384,19 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
         _armLoadTimer();
         _injectCustomJs();
       },
-      onPageFinished: (_) async {
-        // Do NOT clear the watchdog until the awaits below finish
-        // (L11): a hung currentUrl()/canGoBack() used to leave
-        // _loading true forever with the watchdog already off.
-        // Every await gets a 10s timeout; on timeout the last
-        // known values are kept and the loader still clears.
+      onPageFinished: (_) {
+        // The page is finished: hide the loader NOW. The address
+        // bar + back/forward state are secondary — they used to be
+        // awaited here (currentUrl, canGoBack, canGoForward, each
+        // up to 10s, sequential), so a slow WebView kept the
+        // progress bar up for up to 30s AFTER the page already
+        // loaded. Now they refresh in the background instead.
         _injectCustomJs();
         _tryPrefill();
         if (!mounted) return;
-        String? url;
-        bool back = _canGoBack;
-        bool forward = _canGoForward;
-        try {
-          url = await controller
-              .currentUrl()
-              .timeout(const Duration(seconds: 10));
-        } catch (_) {}
-        if (url != null && !_urlFieldFocus.hasFocus) {
-          _urlFieldController.text = url;
-        }
-        try {
-          back = await controller
-              .canGoBack()
-              .timeout(const Duration(seconds: 10));
-          forward = await controller
-              .canGoForward()
-              .timeout(const Duration(seconds: 10));
-        } catch (_) {}
         _clearLoadTimer();
-        if (mounted) {
-          setState(() {
-            _loading = false;
-            _canGoBack = back;
-            _canGoForward = forward;
-          });
-        }
+        setState(() => _loading = false);
+        unawaited(_refreshNavState(controller));
       },
       onUrlChange: (change) {
         final url = change.url;
@@ -759,6 +736,39 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   void _clearLoadTimer() {
     _loadTimer?.cancel();
     _loadTimer = null;
+  }
+
+  /// Refreshes the address bar + back/forward buttons after a page
+  /// finishes, in the background: a slow platform call must never
+  /// keep the loader up (the loader is already hidden by then).
+  /// canGoBack/canGoForward run in parallel with short timeouts;
+  /// on any failure the last known values are kept.
+  Future<void> _refreshNavState(WebViewController controller) async {
+    String? url;
+    try {
+      url = await controller
+          .currentUrl()
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {}
+    if (url != null && mounted && !_urlFieldFocus.hasFocus) {
+      _urlFieldController.text = url;
+    }
+    var back = _canGoBack;
+    var forward = _canGoForward;
+    try {
+      final results = await Future.wait([
+        controller.canGoBack().timeout(const Duration(seconds: 5)),
+        controller.canGoForward().timeout(const Duration(seconds: 5)),
+      ]);
+      back = results[0];
+      forward = results[1];
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _canGoBack = back;
+        _canGoForward = forward;
+      });
+    }
   }
 
   Future<void> _freshLoad() async {

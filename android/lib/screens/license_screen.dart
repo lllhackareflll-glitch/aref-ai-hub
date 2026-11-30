@@ -130,9 +130,11 @@ class _LicenseScreenState extends State<LicenseScreen> {
   }
 
   /// Open the bot with the device ID, so the bot knows which
-  /// device is asking and can enforce one free trial per device
-  /// (and per IP). Falls back to the plain bot link when the
-  /// device ID is unavailable.
+  /// device is asking and can issue a device-bound license for
+  /// it. (The free plan is 30 minutes per day, enforced locally
+  /// in the app — the bot no longer enforces a one-time trial.)
+  /// Falls back to the plain bot link when the device ID is
+  /// unavailable.
   ///
   /// Before opening the bot, a confirmation states WHICH device
   /// the key is for: a license is device-bound (single-use), so
