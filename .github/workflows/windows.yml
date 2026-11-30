@@ -27,6 +27,16 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "windows")) { flutter create --platforms=windows --project-name aref_ai_hub . }
+      # flutter create generates a default widget_test.dart that
+      # references the template MyApp class (this app uses
+      # ArefAiHubApp), so flutter analyze fails on it. The Android
+      # workflow removes it the same way; do the same here before
+      # analyzing. The real tests live in test/profile_test.dart.
+      - name: Remove scaffold test
+        working-directory: android
+        shell: pwsh
+        run: |
+          if (Test-Path "test/widget_test.dart") { Remove-Item -Force test/widget_test.dart }
       - name: Install dependencies
         working-directory: android
         run: flutter pub get
