@@ -87,11 +87,21 @@ class _RootGateState extends State<_RootGate> {
   }
 
   Future<void> _check() async {
-    final licensed = await _license.hasValidLicense();
+    // A storage failure here must never leave the app on its
+    // loading spinner forever (_licensed stays null -> spinner).
+    // On ANY error, fall through to the License screen: the user
+    // can proceed and enter a key.
+    bool licensed = false;
     bool trial = false;
-    if (!licensed) {
-      await TrialService.startTrialIfNeeded();
-      trial = await TrialService.isTrialActive();
+    try {
+      licensed = await _license.hasValidLicense();
+      if (!licensed) {
+        await TrialService.startTrialIfNeeded();
+        trial = await TrialService.isTrialActive();
+      }
+    } catch (_) {
+      licensed = false;
+      trial = false;
     }
     if (mounted) {
       setState(() {
