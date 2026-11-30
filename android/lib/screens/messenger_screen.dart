@@ -1141,7 +1141,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
                 content: Text(
-                    'داده‌های مرورگر «${account.displayName}» پاک نشد (${profile.status})؛ حساب نگه داشته شد — بعد از بستن کامل مرورگر دوباره تلاش کنید.')),
+                    'داده‌های مرورگر «${account.displayName}» پاک نشد (${profile.status})؛ حساب نگه داشته شد — ${ProfileBrowserService.deleteFailureHint(profile.status)}')),
           );
         }
         return;

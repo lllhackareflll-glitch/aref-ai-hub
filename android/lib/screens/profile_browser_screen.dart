@@ -1459,7 +1459,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           widget.account.profileName);
       message = result.deleted
           ? 'داده‌های مرورگر این حساب پاک شد.'
-          : 'حذف کامل نشد (${result.status})؛ بعد از بستن کامل مرورگر دوباره تلاش کنید.';
+          : 'حذف کامل نشد (${result.status})؛ ${ProfileBrowserService.deleteFailureHint(result.status)}';
     } catch (_) {
       message = 'پاک کردن داده‌های این حساب ناموفق بود.';
     }

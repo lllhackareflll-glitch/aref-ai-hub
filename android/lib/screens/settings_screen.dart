@@ -2417,7 +2417,7 @@ class _ProviderAccountsScreenState extends State<_ProviderAccountsScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
                 content: Text(
-                    'داده‌های مرورگر «${a.displayName}» پاک نشد (${profile.status})؛ حساب نگه داشته شد — بعد از بستن کامل مرورگر دوباره تلاش کنید.')),
+                    'داده‌های مرورگر «${a.displayName}» پاک نشد (${profile.status})؛ حساب نگه داشته شد — ${ProfileBrowserService.deleteFailureHint(profile.status)}')),
           );
         }
         return;
