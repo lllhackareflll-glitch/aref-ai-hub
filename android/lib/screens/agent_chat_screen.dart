@@ -251,6 +251,40 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     await _refreshAccount();
     await _reloadMessages();
     await _reloadBrief();
+    // The app cannot tell whether the user actually logged in on
+    // the site (no auto-detection — D16), so after returning from
+    // the workspace, ask outright while the account still needs
+    // login. This is what makes the "needs login" item disappear
+    // from the daily summary and the agent count as active.
+    if (mounted &&
+        (_account.status == 'needs_login' ||
+            _account.status == 'expired')) {
+      final marked = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('در سایت وارد شدی؟'),
+            content: const Text(
+              'اگر در فضای کاری وارد حساب شدی، «وارد شدم ✓» را بزن تا وضعیت حساب به «متصل» تغییر کند، «نیاز به ورود» از خلاصه روزت برداشته شود و ایجنت فعال حساب شود. اگر هنوز وارد نشدی، «نه، بعداً» را بزن.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('نه، بعداً'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('وارد شدم ✓'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (marked == true && mounted) {
+        await _markLoggedIn();
+      }
+    }
   }
 
   Future<void> _openComputerAssistant() async {
