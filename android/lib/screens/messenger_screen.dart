@@ -202,24 +202,43 @@ class _MessengerScreenState extends State<MessengerScreen> {
     List<ActivityEntry> act = [];
     List<Reminder> rems = [];
     AppSettings s = const AppSettings();
-    try {
-      acc = await api.listAccounts();
-    } catch (_) {}
-    try {
-      conf = await api.listConferences();
-    } catch (_) {}
-    try {
-      deps = await _departments.list();
-    } catch (_) {}
-    try {
-      act = await _activity.list();
-    } catch (_) {}
-    try {
-      rems = await _reminders.list();
-    } catch (_) {}
-    try {
-      s = await AppSettingsStore().load();
-    } catch (_) {}
+    // The 6 loads are independent: run them in parallel with
+    // Future.wait so the sidebar opens fast instead of waiting
+    // for 6 sequential awaits. Each keeps its own try/catch, so
+    // one failing source does not fail the others (same as before,
+    // just parallel).
+    await Future.wait([
+      () async {
+        try {
+          acc = await api.listAccounts();
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          conf = await api.listConferences();
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          deps = await _departments.list();
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          act = await _activity.list();
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          rems = await _reminders.list();
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          s = await AppSettingsStore().load();
+        } catch (_) {}
+      }(),
+    ]);
     Map<String, ChatMessage?> lasts = {};
     try {
       final loaded = await Future.wait(

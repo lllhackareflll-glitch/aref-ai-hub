@@ -61,13 +61,18 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
       _lastResult = null;
       _lastAction = null;
     });
-    final result = await ComputerAssistantService.run(action);
-    if (mounted) {
-      setState(() {
-        _running = false;
-        _lastResult = result;
-        _lastAction = action;
-      });
+    try {
+      final result = await ComputerAssistantService.run(action);
+      if (mounted) {
+        setState(() {
+          _lastResult = result;
+          _lastAction = action;
+        });
+      }
+    } finally {
+      // The run button must never stay disabled (spinning) if
+      // the run throws.
+      if (mounted) setState(() => _running = false);
     }
   }
 

@@ -165,17 +165,22 @@ class _ModelPickerSheetState extends State<_ModelPickerSheet> {
   }
 
   Future<void> _load() async {
-    final accounts = await ApiClient().listAccounts();
-    final threadModel =
-        await ThreadStore().threadModel(widget.account.id);
-    if (!mounted) return;
-    setState(() {
-      _accounts = accounts;
-      _threadModel = threadModel;
-      _scope = threadModel != null ? 'thread' : 'agent';
-      _selected = _scope == 'thread' ? threadModel : widget.account.model;
-      _loaded = true;
-    });
+    try {
+      final accounts = await ApiClient().listAccounts();
+      final threadModel =
+          await ThreadStore().threadModel(widget.account.id);
+      if (!mounted) return;
+      setState(() {
+        _accounts = accounts;
+        _threadModel = threadModel;
+        _scope = threadModel != null ? 'thread' : 'agent';
+        _selected = _scope == 'thread' ? threadModel : widget.account.model;
+      });
+    } finally {
+      // The sheet must never stay a spinner forever if a load
+      // throws (e.g. a storage read).
+      if (mounted) setState(() => _loaded = true);
+    }
   }
 
   /// First model of each provider the user has a connected
@@ -199,24 +204,34 @@ class _ModelPickerSheetState extends State<_ModelPickerSheet> {
   Future<void> _apply(String? model) async {
     final isAuto = model == null;
     final label = model ?? 'خودکار';
-    if (_scope == 'thread') {
-      await ThreadStore().setThreadModel(widget.account.id, model);
+    try {
+      if (_scope == 'thread') {
+        await ThreadStore().setThreadModel(widget.account.id, model);
+      } else {
+        await ApiClient().updateAccount(
+          widget.account.copyWith(model: model, clearModel: isAuto),
+        );
+      }
+    } catch (_) {
+      // The write failed: stay on the sheet and say so instead
+      // of popping as if the model had been applied.
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('مدل این گفت‌وگو روی $label تنظیم شد')),
+          const SnackBar(
+              content: Text('تنظیم مدل انجام نشد. دوباره تلاش کنید.')),
         );
-        Navigator.of(context).pop(model ?? 'Auto');
       }
-    } else {
-      await ApiClient().updateAccount(
-        widget.account.copyWith(model: model, clearModel: isAuto),
+      return;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_scope == 'thread'
+              ? 'مدل این گفت‌وگو روی $label تنظیم شد'
+              : 'مدل ایجنت روی $label تنظیم شد'),
+        ),
       );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('مدل ایجنت روی $label تنظیم شد')),
-        );
-        Navigator.of(context).pop(model ?? 'Auto');
-      }
+      Navigator.of(context).pop(model ?? 'Auto');
     }
   }
 

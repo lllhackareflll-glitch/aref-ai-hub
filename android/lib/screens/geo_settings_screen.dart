@@ -41,13 +41,18 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
   }
 
   Future<void> _load() async {
-    settings = await store.load();
-    _latController.text = settings.latitude.toString();
-    _lngController.text = settings.longitude.toString();
-    _proxy = await ProxyService.load();
-    _proxyHostController.text = _proxy.host;
-    _proxyPortController.text = _proxy.port.toString();
-    if (mounted) setState(() => _loaded = true);
+    try {
+      settings = await store.load();
+      _latController.text = settings.latitude.toString();
+      _lngController.text = settings.longitude.toString();
+      _proxy = await ProxyService.load();
+      _proxyHostController.text = _proxy.host;
+      _proxyPortController.text = _proxy.port.toString();
+    } finally {
+      // The screen must never stay a spinner forever if a store
+      // read throws.
+      if (mounted) setState(() => _loaded = true);
+    }
   }
 
   @override

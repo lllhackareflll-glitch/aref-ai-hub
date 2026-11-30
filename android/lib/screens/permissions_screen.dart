@@ -63,22 +63,39 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
       if (mounted) setState(() => _loaded = true);
       return;
     }
-    for (final row in _rows) {
-      _statuses[row.permission] = await row.permission.status;
+    try {
+      for (final row in _rows) {
+        try {
+          _statuses[row.permission] = await row.permission.status;
+        } catch (_) {
+          // One bad permission must not kill the loop or leave
+          // the screen on a spinner forever.
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _loaded = true);
     }
-    if (mounted) setState(() => _loaded = true);
   }
 
   Future<void> _request(_PermissionRow row) async {
-    final status = await row.permission.request();
-    _statuses[row.permission] = status;
-    if (status.isPermanentlyDenied && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('این مجوز دائمی رد شده است؛ از تنظیمات اپ فعالش کنید.')),
-      );
+    try {
+      final status = await row.permission.request();
+      _statuses[row.permission] = status;
+      if (status.isPermanentlyDenied && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('این مجوز دائمی رد شده است؛ از تنظیمات اپ فعالش کنید.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('درخواست مجوز انجام نشد. دوباره تلاش کنید.')),
+        );
+      }
     }
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   String _statusLabel(PermissionStatus? s) {

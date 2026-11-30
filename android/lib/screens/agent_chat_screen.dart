@@ -61,6 +61,10 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   bool _briefExpanded = true;
   bool _pendingDelete = false;
   bool _askOpen = false;
+  /// Guards _duplicate/_deleteAgent: a second tap cannot re-run
+  /// while the first is in flight (the waits are bounded by the
+  /// 3s HTTP timeout and the 10s deleteProfile timeout).
+  bool _actionBusy = false;
   String? _pendingAttachment;
   bool _canSend = false;
   bool _loading = true;
@@ -88,23 +92,29 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   }
 
   Future<void> _load() async {
-    final settings = await AppSettingsStore().load();
-    if (!mounted) return;
-    setState(() => _settings = settings);
-    await _refreshAccount();
-    if (!mounted) return;
-    // Mark the thread read on open.
-    if (_account.unread) {
-      await _api.updateAccount(_account.copyWith(unread: false));
+    // _loading must ALWAYS clear in the finally: any throw above
+    // (settings, account, messages, model, brief) used to leave
+    // the chat on a spinner forever.
+    try {
+      final settings = await AppSettingsStore().load();
       if (!mounted) return;
-      setState(() => _account = _account.copyWith(unread: false));
-      widget.onAccountChanged?.call();
+      setState(() => _settings = settings);
+      await _refreshAccount();
+      if (!mounted) return;
+      // Mark the thread read on open.
+      if (_account.unread) {
+        await _api.updateAccount(_account.copyWith(unread: false));
+        if (!mounted) return;
+        setState(() => _account = _account.copyWith(unread: false));
+        widget.onAccountChanged?.call();
+      }
+      await _reloadMessages();
+      await _reloadModel();
+      await _reloadBrief();
+    } finally {
+      if (mounted) setState(() => _loading = false);
+      _scrollToBottom();
     }
-    await _reloadMessages();
-    await _reloadModel();
-    await _reloadBrief();
-    if (mounted) setState(() => _loading = false);
-    _scrollToBottom();
   }
 
   /// Reloads the account fresh from storage (it may have been
@@ -125,6 +135,37 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     }
   }
 
+  /// Mark this account as logged in. Nothing in the app ever sets
+  /// an account's status to 'connected' on its own: the user logs
+  /// in inside the workspace (the service's own website), then
+  /// taps «وارد شدم ✓» here so the status updates, the brief
+  /// drops the "needs login" item and the agent counts as active.
+  /// No auto-detection from the WebView — it is unreliable.
+  Future<void> _markLoggedIn() async {
+    try {
+      await _api.updateAccount(_account.copyWith(status: 'connected'));
+      if (!mounted) return;
+      setState(() => _account = _account.copyWith(status: 'connected'));
+      widget.onAccountChanged?.call();
+      await _refreshAccount();
+      await _reloadBrief();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('وضعیت حساب به «متصل» تغییر کرد.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content:
+                  Text('به‌روزرسانی وضعیت ناموفق بود. دوباره تلاش کنید.')),
+        );
+      }
+    }
+  }
+
   Future<void> _reloadMessages() async {
     final messages = await _threads.messagesFor(_account.id);
     if (mounted) setState(() => _messages = messages);
@@ -141,12 +182,13 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
 
   Future<void> _reloadBrief() async {
     setState(() => _briefLoading = true);
-    final brief = await BriefService.load();
-    if (mounted) {
-      setState(() {
-        _brief = brief;
-        _briefLoading = false;
-      });
+    try {
+      final brief = await BriefService.load();
+      if (mounted) setState(() => _brief = brief);
+    } finally {
+      // The brief card spinner must always clear, even if the
+      // brief load fails.
+      if (mounted) setState(() => _briefLoading = false);
     }
   }
 
@@ -203,25 +245,31 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   }
 
   Future<void> _duplicate() async {
-    final copy = await _api.createAccount(
-      _account.providerSlug,
-      '${_account.displayName} (کپی)',
-      websiteUrl: _account.websiteUrl,
-      region: _account.region,
-      browser: _account.browser,
-      requireVpn: _account.requireVpn,
-    );
-    await _api.updateAccount(copy.copyWith(
-      model: _account.model,
-      instructions: _account.instructions,
-      avatarColor: _account.avatarColor,
-      departmentId: _account.departmentId,
-    ));
-    widget.onAccountChanged?.call();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('کپی ایجنت ساخته شد.')),
+    if (_actionBusy) return;
+    _actionBusy = true;
+    try {
+      final copy = await _api.createAccount(
+        _account.providerSlug,
+        '${_account.displayName} (کپی)',
+        websiteUrl: _account.websiteUrl,
+        region: _account.region,
+        browser: _account.browser,
+        requireVpn: _account.requireVpn,
       );
+      await _api.updateAccount(copy.copyWith(
+        model: _account.model,
+        instructions: _account.instructions,
+        avatarColor: _account.avatarColor,
+        departmentId: _account.departmentId,
+      ));
+      widget.onAccountChanged?.call();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('کپی ایجنت ساخته شد.')),
+        );
+      }
+    } finally {
+      _actionBusy = false;
     }
   }
 
@@ -258,24 +306,30 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   /// The delete flow (same as the dashboard's _deleteAccount,
   /// minus its confirm dialog — the inline card IS the confirm).
   Future<void> _deleteAgent() async {
-    final name = _account.displayName;
-    final profileName = _account.profileName;
-    await _api.deleteAccount(_account.id);
-    await _activity.record('حساب حذف شد', name);
-    final profile =
-        await ProfileBrowserService.deleteProfile(profileName);
-    widget.onAccountChanged?.call();
-    if (!mounted) return;
-    // The root ScaffoldMessenger survives the pop, so a warning
-    // shown here is still visible on the screen underneath.
-    if (!profile.deleted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(
-                'حساب حذف شد؛ داده‌های مرورگرش کامل پاک نشد (${profile.status}) و بعد از بستن کامل مرورگر باید دوباره پاک شود.')),
-      );
+    if (_actionBusy) return;
+    _actionBusy = true;
+    try {
+      final name = _account.displayName;
+      final profileName = _account.profileName;
+      await _api.deleteAccount(_account.id);
+      await _activity.record('حساب حذف شد', name);
+      final profile =
+          await ProfileBrowserService.deleteProfile(profileName);
+      widget.onAccountChanged?.call();
+      if (!mounted) return;
+      // The root ScaffoldMessenger survives the pop, so a warning
+      // shown here is still visible on the screen underneath.
+      if (!profile.deleted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(
+                  'حساب حذف شد؛ داده‌های مرورگرش کامل پاک نشد (${profile.status}) و بعد از بستن کامل مرورگر باید دوباره پاک شود.')),
+        );
+      }
+      Navigator.of(context).pop();
+    } finally {
+      _actionBusy = false;
     }
-    Navigator.of(context).pop();
   }
 
   Future<void> _onMenu(String value) async {
@@ -402,12 +456,30 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       _canSend = false;
       _askOpen = false;
     });
-    await _threads.addMessage(
-      agentId: _account.id,
-      role: 'user',
-      text: text,
-      attachmentName: attachment,
-    );
+    try {
+      await _threads.addMessage(
+        agentId: _account.id,
+        role: 'user',
+        text: text,
+        attachmentName: attachment,
+      );
+    } catch (_) {
+      // The message was never stored: put the text (and the
+      // attachment) back in the composer and say so, instead of
+      // silently swallowing the tap.
+      if (mounted) {
+        _composerController.text = text;
+        setState(() {
+          _pendingAttachment = attachment;
+          _canSend = true;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('پیام ذخیره نشد. دوباره تلاش کنید.')),
+        );
+      }
+      return;
+    }
     await _activity.record(
       'پیام به ${_account.displayName}',
       text.length > 60 ? '${text.substring(0, 60)}…' : text,
@@ -959,6 +1031,40 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     );
   }
 
+  /// Shown while the account is marked "needs login" (or expired):
+  /// the user logs in inside the workspace, then taps «وارد شدم ✓»
+  /// so the status becomes 'connected' and the brief stops saying
+  /// the account needs login. Disappears once connected.
+  Widget _loginStatusCard() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF26262B),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withOpacity(0.10)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'اگر در فضای کاری وارد حساب شدید، اینجا بزنید تا وضعیت به‌روز شود و «نیاز به ورود» از خلاصه روزت برداشته شود.',
+            style: TextStyle(color: Colors.white, fontSize: 14),
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: PurpleStyle.okGreen,
+              foregroundColor: Colors.black,
+            ),
+            onPressed: _markLoggedIn,
+            child: const Text('وارد شدم ✓'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _askCard() {
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -1015,6 +1121,13 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
 
   List<Widget> _transcriptChildren() {
     final children = <Widget>[_briefCard()];
+    // While the account is marked "needs login" (or expired),
+    // show the "I logged in" card right under the brief so the
+    // user can mark it connected (see _loginStatusCard).
+    if (_account.status == 'needs_login' ||
+        _account.status == 'expired') {
+      children.add(_loginStatusCard());
+    }
     if (_messages.isEmpty) {
       children.add(
         const Padding(
@@ -1038,17 +1151,37 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         children.add(_messageBubble(m));
       }
       if (_messages.last.role == 'user') {
+        // The agent never auto-replies — replies only enter by
+        // pasting them («ثبت پاسخ ایجنت»), and the reply itself
+        // lives in the workspace (the service's own website). So
+        // the waiting state is an ACTION, not a promise: tapping
+        // it opens the workspace where the reply is produced.
         children.add(
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Text(
-                'منتظر پاسخ ایجنت…',
-                style: TextStyle(
-                  color: Colors.grey,
-                  fontSize: 13,
-                  fontStyle: FontStyle.italic,
+              child: InkWell(
+                onTap: _openWorkspace,
+                borderRadius: BorderRadius.circular(8),
+                child: const Padding(
+                  padding:
+                      EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.open_in_new,
+                          size: 15, color: Color(0xFFA78BFA)),
+                      SizedBox(width: 6),
+                      Text(
+                        'برای گرفتن پاسخ، فضای کاری را باز کنید',
+                        style: TextStyle(
+                          color: Color(0xFFA78BFA),
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

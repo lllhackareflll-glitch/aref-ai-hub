@@ -90,15 +90,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
       return;
     }
     setState(() => _saving = true);
-    await _settingsStore.save(_settings.copyWith(userName: name));
-    if (mounted) {
-      setState(() {
-        _settings = _settings.copyWith(userName: name);
-        _saving = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('نام ذخیره شد.')),
-      );
+    try {
+      await _settingsStore.save(_settings.copyWith(userName: name));
+      if (mounted) {
+        setState(() => _settings = _settings.copyWith(userName: name));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('نام ذخیره شد.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره نام انجام نشد. دوباره تلاش کنید.')),
+        );
+      }
+    } finally {
+      // The save button must never stay disabled (spinning) if
+      // the save throws.
+      if (mounted) setState(() => _saving = false);
     }
   }
 

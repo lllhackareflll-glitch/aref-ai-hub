@@ -156,17 +156,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
-    settings = await _settingsStore.load();
-    _regionController.text = settings.defaultRegion;
-    _userNameController.text = settings.userName;
-    _geo = await GeoSpoofStore().load();
-    _deviceId = await LicenseService.deviceId();
-    await _loadLicense();
-    await _loadPrices();
-    await _loadAccounts();
-    await _loadVault();
-    await _loadCounts();
-    if (mounted) setState(() => _loaded = true);
+    // The 8 loads are independent: run them in parallel with
+    // Future.wait so the screen opens fast instead of waiting for
+    // 8 sequential awaits (the slowest were the prices fetch and
+    // the accounts list). Each branch is guarded so one failing
+    // source cannot fail the whole load, and _loaded is ALWAYS set
+    // in the finally — the Settings screen can never stay a
+    // spinner forever.
+    Future<void> guard(Future<void> Function() f) async {
+      try {
+        await f();
+      } catch (_) {}
+    }
+
+    try {
+      await Future.wait([
+        guard(() async {
+          settings = await _settingsStore.load();
+          _regionController.text = settings.defaultRegion;
+          _userNameController.text = settings.userName;
+        }),
+        guard(() async {
+          _geo = await GeoSpoofStore().load();
+        }),
+        guard(() async {
+          _deviceId = await LicenseService.deviceId();
+        }),
+        guard(_loadLicense),
+        guard(_loadPrices),
+        guard(_loadAccounts),
+        guard(_loadVault),
+        guard(_loadCounts),
+      ]);
+    } finally {
+      if (mounted) setState(() => _loaded = true);
+    }
   }
 
   Future<void> _loadLicense() async {
@@ -182,36 +206,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadAccounts() async {
-    _accounts = await _api.listAccounts();
-    _modelGoHasKey = await VaultStore().hasKeyFor('modelgo');
-    _accountsLoaded = true;
-    if (mounted) setState(() {});
+    try {
+      _accounts = await _api.listAccounts();
+      _modelGoHasKey = await VaultStore().hasKeyFor('modelgo');
+    } finally {
+      // The accounts section flag must always clear, or its
+      // spinner (shown while !_accountsLoaded) never goes away.
+      _accountsLoaded = true;
+      if (mounted) setState(() {});
+    }
   }
 
   Future<void> _loadVault() async {
-    _vaultEntries = await VaultStore().list();
-    _vaultLoaded = true;
-    if (mounted) setState(() {});
+    try {
+      _vaultEntries = await VaultStore().list();
+    } finally {
+      // Same as _loadAccounts: the vault section spinner must
+      // always clear, even if the vault read fails.
+      _vaultLoaded = true;
+      if (mounted) setState(() {});
+    }
   }
 
   Future<void> _loadCounts() async {
-    final accounts = await _api.listAccounts();
-    final conferences = await _api.listConferences();
-    final departments = await DepartmentStore().list();
-    final reminders = await ReminderStore().list();
-    var threads = 0;
-    final threadStore = ThreadStore();
-    for (final a in accounts) {
-      final last = await threadStore.lastMessage(a.id);
-      if (last != null) threads++;
+    try {
+      final accounts = await _api.listAccounts();
+      final conferences = await _api.listConferences();
+      final departments = await DepartmentStore().list();
+      final reminders = await ReminderStore().list();
+      var threads = 0;
+      final threadStore = ThreadStore();
+      for (final a in accounts) {
+        final last = await threadStore.lastMessage(a.id);
+        if (last != null) threads++;
+      }
+      _accountsCount = accounts.length;
+      _conferencesCount = conferences.length;
+      _departmentsCount = departments.length;
+      _remindersCount = reminders.length;
+      _threadsCount = threads;
+    } finally {
+      // The counts section flag must always clear.
+      _countsLoaded = true;
+      if (mounted) setState(() {});
     }
-    _accountsCount = accounts.length;
-    _conferencesCount = conferences.length;
-    _departmentsCount = departments.length;
-    _remindersCount = reminders.length;
-    _threadsCount = threads;
-    _countsLoaded = true;
-    if (mounted) setState(() {});
   }
 
   Future<void> _updateSettings(AppSettings next) async {
@@ -2147,8 +2185,11 @@ class _ProviderAccountsScreenState extends State<_ProviderAccountsScreen> {
   }
 
   Future<void> _load() async {
-    _accounts = await _api.listAccounts();
-    if (mounted) setState(() => _loaded = true);
+    try {
+      _accounts = await _api.listAccounts();
+    } finally {
+      if (mounted) setState(() => _loaded = true);
+    }
   }
 
   Future<void> _delete(AgentAccount a) async {

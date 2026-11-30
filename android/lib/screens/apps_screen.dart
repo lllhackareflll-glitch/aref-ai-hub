@@ -236,19 +236,30 @@ class _AppsScreenState extends State<AppsScreen> {
       ),
     );
     if (ok != true) return;
-    await _api.deleteAccount(account.id);
-    await _activity.record('حساب حذف شد', account.displayName);
-    final profile =
-        await ProfileBrowserService.deleteProfile(account.profileName);
-    await _load();
-    if (mounted && !profile.deleted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'حساب حذف شد؛ داده‌های مرورگرش کامل پاک نشد (${profile.status}) و بعد از بستن کامل مرورگر باید دوباره پاک شود.',
+    try {
+      await _api.deleteAccount(account.id);
+      await _activity.record('حساب حذف شد', account.displayName);
+      final profile =
+          await ProfileBrowserService.deleteProfile(account.profileName);
+      await _load();
+      if (mounted && !profile.deleted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'حساب حذف شد؛ داده‌های مرورگرش کامل پاک نشد (${profile.status}) و بعد از بستن کامل مرورگر باید دوباره پاک شود.',
+            ),
           ),
-        ),
-      );
+        );
+      }
+    } catch (_) {
+      // A storage failure used to leave the tap looking dead
+      // (no feedback at all). Tell the user and let them retry.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('حذف حساب ناموفق بود. دوباره تلاش کنید.')),
+        );
+      }
     }
   }
 

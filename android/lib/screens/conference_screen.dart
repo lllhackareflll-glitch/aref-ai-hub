@@ -341,8 +341,15 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
   }
 
   Future<void> _load() async {
-    rooms = await api.listConferences();
-    accounts = await api.listAccounts();
+    // Per-call guard (same as the messenger screen): one failing
+    // source leaves the other list intact and the screen shows,
+    // instead of a throw leaving the lists empty/stale.
+    try {
+      rooms = await api.listConferences();
+    } catch (_) {}
+    try {
+      accounts = await api.listAccounts();
+    } catch (_) {}
     if (mounted) setState(() {});
   }
 

@@ -298,6 +298,16 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   }
 
   Future<void> _configure(WebViewController controller) async {
+    // The whole platform setup gets ONE 10s budget: a wedged
+    // WebView2 (setJavaScriptMode / setUserAgent / delegates /
+    // capabilities) must not leave _initializing=true forever.
+    // A timeout throws into _init's catch, which shows the
+    // blocked view instead of a spinner. The 30s load watchdog
+    // and the spinner-only-during-init rule are untouched.
+    await _configureInner(controller).timeout(const Duration(seconds: 10));
+  }
+
+  Future<void> _configureInner(WebViewController controller) async {
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
     await controller.setUserAgent(_browserUserAgent());
     await controller.setNavigationDelegate(NavigationDelegate(
