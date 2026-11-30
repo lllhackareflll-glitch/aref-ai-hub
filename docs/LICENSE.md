@@ -49,6 +49,7 @@ Decoding: `plan = value // 100000`, `expiryDays = value % 100000`,
 | ---- | -------- | ------------------------ |
 | `1`  | 30 days  | issue date + 30 days |
 | `2`  | 90 days  | issue date + 90 days |
+| `6`  | 180 days (6 months — the standard / real license) | issue date + 180 days |
 | `3`  | 365 days | issue date + 365 days |
 | `9`  | lifetime | `2099-12-31` (never expires) |
 
@@ -95,7 +96,7 @@ Known FNV-1a 32-bit test vectors (use them to check your port):
 3. Recompute the checksum from the secret + payload; it must match
    characters 9–12.
 4. Decode the payload to `(plan, expiryDays)`; the plan must be one
-   of `1`, `2`, `3`, `9`.
+   of `1`, `2`, `6`, `3`, `9`.
 5. Expiry: plan `9` (lifetime) never expires. Otherwise the expiry
    date must not be before today (dates compared at midnight).
 
@@ -118,7 +119,7 @@ BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'  # RFC 4648
 EPOCH = date(2026, 1, 1)
 LIFETIME_EXPIRY = date(2099, 12, 31)
 
-PLAN_DAYS = {1: 30, 2: 90, 3: 365, 9: None}  # 9 = lifetime
+PLAN_DAYS = {1: 30, 2: 90, 6: 180, 3: 365, 9: None}  # 9 = lifetime
 
 def fnv1a_32(data: bytes) -> int:
     h = 2166136261  # 0x811c9dc5
@@ -142,7 +143,8 @@ def checksum_hex(payload: str) -> str:
     return format(h & 0xFFFF, '04X')
 
 def make_key(plan: int, issue_date: date = None) -> str:
-    """Issue a key. plan: 1 (30d), 2 (90d), 3 (365d), 9 (lifetime)."""
+    """Issue a key. plan: 1 (30d), 2 (90d), 6 (180d / 6 months),
+    3 (365d), 9 (lifetime)."""
     issue_date = issue_date or date.today()
     if plan == 9:
         expiry = LIFETIME_EXPIRY
@@ -156,9 +158,61 @@ def make_key(plan: int, issue_date: date = None) -> str:
 # Examples:
 # make_key(1)  -> 30-day key,  e.g. TB-AAAA-... (depends on issue date)
 # make_key(2)  -> 90-day key
+# make_key(6)  -> 6-month key (180 days, the standard license)
 # make_key(3)  -> 365-day key
 # make_key(9)  -> lifetime key, e.g. TB-AAAA-4JJT-0D66
 ```
+
+## Free trial (5 minutes, one per device) + bot enforcement
+
+A new user gets **5 minutes of free use** from the first launch
+without a license, on the phone and on the computer
+(`TrialService`, `android/lib/services/trial_service.dart`).
+The trial start time is recorded in secure storage
+(`turkbot_trial_start`) the first time the app runs without a
+license; the 5-minute timer runs from that moment and does not
+reset on app restart. After the 5 minutes the app locks and the
+License screen appears. A countdown banner on the dashboard shows
+the remaining time (mm:ss); tapping it opens the License screen.
+
+**One trial per device — how it is enforced (two layers):**
+
+1. **App (local timer):** the 5-minute timer above. It is honest
+   but limited: a purely local record CAN be erased by clearing
+   app data, so clearing data would restart the local 5-minute
+   timer. The app cannot prevent that on its own (there is no
+   app storage on Android/Windows that survives "Clear data").
+2. **Bot (authority):** the app passes its stable device ID to
+   the bot when the user taps «دریافت لایسنس از ربات تلگرام» —
+   the button opens
+   `https://t.me/VPN5G_IRBOT?start=<deviceId>` (URL-encoded;
+   plain `https://t.me/VPN5G_IRBOT` when the ID is unavailable).
+   The device ID is the Android ID on phones and the machine
+   device ID on Windows; both survive clearing app data. **The
+   bot must record the device ID (and the IP) when a trial or a
+   license is requested and refuse a second free trial / free
+   license for the same device (and the same IP).** That is what
+   makes "one free trial per device, clearing data does not help"
+   true: even if the local timer restarts, the bot will not issue
+   another free license to the same device.
+
+So: the app enforces the 5-minute timer locally and hands the bot
+a stable device ID; the bot is the authority that refuses
+duplicates. The bot should also record the device ID when it
+issues a paid license, so a key cannot be re-issued for free to
+the same device.
+
+## Pricing (shown in the app, set by the bot)
+
+The License screen shows a «تعرفه‌ها — قیمت از ربات» table with
+the plans (۳۰ روزه، ۹۰ روزه، ۶ ماهه، ۱ ساله، دائمی) and a
+«پیشنهاد» badge on the 6-month plan. **Prices are set by the bot,
+not by the app.** The app reads them from a single const map,
+`LicenseService.licensePrices` (plan code → display price). All
+values are currently `'—'` ("ask the bot"); the app displays
+«از ربات بپرسید» for those rows. Fill in real prices in that one
+map when the user provides them — no price numbers are invented
+anywhere in the app.
 
 ## How to issue a key to a user
 
@@ -172,7 +226,7 @@ def make_key(plan: int, issue_date: date = None) -> str:
    opens the dashboard. The key stays valid until its expiry date
    (lifetime keys never expire).
 
-## Verified sample key
+## Verified sample keys
 
 Plan 3 (365 days), issued 2026-11-30, expires **2027-11-30**:
 
@@ -180,7 +234,14 @@ Plan 3 (365 days), issued 2026-11-30, expires **2027-11-30**:
 TB-AAAA-JFU2-735D
 ```
 
-Generated by the Python code above and verified to pass the app's
-own validation logic (valid, plan `3`, expiry 2027-11-30; correctly
+Plan 6 (6 months / 180 days), issued 2026-11-30, expires
+**2027-05-29** (the standard / real license):
+
+```
+TB-AAAA-SKOB-3595
+```
+
+Both were generated by the Python code above and verified to pass
+the app's own validation logic (correct plan and expiry; correctly
 rejected after that date; a tampered key fails the checksum).
-Use it only for testing — do not publish it as a real license.
+Use them only for testing — do not publish them as real licenses.
