@@ -4,6 +4,8 @@ import '../services/api_client.dart';
 import '../services/geo_spoof_service.dart';
 import '../services/settings_service.dart';
 import 'geo_settings_screen.dart';
+import 'guide_screen.dart';
+import 'purple_style.dart';
 
 /// The menu's settings screen: default browser, default region,
 /// geo-spoof shortcut, delete-all-accounts, reset, about.
@@ -222,10 +224,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
                   const Divider(),
+                  ListTile(
+                    title: const Text('راهنما'),
+                    subtitle: const Text('راهنمای کامل همه بخش‌های برنامه'),
+                    trailing: const Icon(Icons.chevron_left),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const GuideScreen()),
+                    ),
+                  ),
                   const ListTile(
                     title: Text('درباره'),
                     subtitle: Text('TurkBot نسخه 0.1.0 — مرکز چندحسابه هوش مصنوعی'),
                   ),
+                  PurpleStyle.developerCredit(),
                 ],
               ),
       ),

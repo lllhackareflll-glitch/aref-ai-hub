@@ -3,7 +3,6 @@ import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/activity_service.dart';
 import '../services/api_client.dart';
-import 'profile_browser_screen.dart';
 import 'purple_style.dart';
 
 /// Agents page — the user's accounts as agents (reference right

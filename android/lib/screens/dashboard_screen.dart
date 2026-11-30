@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
@@ -5,12 +7,14 @@ import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/profile_browser_service.dart';
 import '../services/settings_service.dart';
+import '../services/trial_service.dart';
 import 'activity_screen.dart';
 import 'agents_screen.dart';
 import 'analytics_screen.dart';
 import 'conference_screen.dart';
 import 'extensions_screen.dart';
 import 'geo_settings_screen.dart';
+import 'guide_screen.dart';
 import 'permissions_screen.dart';
 import 'profile_browser_screen.dart';
 import 'purple_style.dart';
@@ -29,7 +33,20 @@ import 'settings_screen.dart';
 /// and navigation to ConferenceListScreen, SettingsScreen,
 /// ExtensionsScreen, GeoSettingsScreen and PermissionsScreen.
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  /// True when the user is in the 5-minute free trial (no license).
+  /// The banner counts the remaining trial time down and, when it
+  /// hits zero, [onTrialExpired] locks the app back to the license
+  /// screen. [onGoToLicense] opens the license screen on request
+  /// (trial banner tap).
+  final bool trialMode;
+  final VoidCallback? onTrialExpired;
+  final VoidCallback? onGoToLicense;
+  const DashboardScreen({
+    super.key,
+    this.trialMode = false,
+    this.onTrialExpired,
+    this.onGoToLicense,
+  });
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -42,6 +59,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<ActivityEntry> activities = [];
   bool showGuide = false;
 
+  /// Trial countdown (seconds left). Only used in trial mode.
+  int _trialRemaining = TrialService.trialDuration.inSeconds;
+  Timer? _trialTimer;
+
   /// 0 home, 1 agents, 2 conferences (pushed), 3 activity,
   /// 4 settings (pushed).
   int _tabIndex = 0;
@@ -50,6 +71,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _load();
+    if (widget.trialMode) _startTrialTimer();
+  }
+
+  @override
+  void dispose() {
+    _trialTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Counts the trial down once a second. At zero the timer stops
+  /// and the app locks (via [widget.onTrialExpired]).
+  Future<void> _startTrialTimer() async {
+    final remaining = await TrialService.trialRemainingSeconds();
+    if (!mounted) return;
+    setState(() => _trialRemaining = remaining);
+    if (remaining <= 0) {
+      widget.onTrialExpired?.call();
+      return;
+    }
+    _trialTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+      final left = await TrialService.trialRemainingSeconds();
+      if (!mounted) return;
+      if (left <= 0) {
+        _trialTimer?.cancel();
+        widget.onTrialExpired?.call();
+        return;
+      }
+      setState(() => _trialRemaining = left);
+    });
+  }
+
+  String get _trialClock {
+    final m = _trialRemaining ~/ 60;
+    final s = _trialRemaining % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
   Future<void> _load() async {
@@ -179,6 +235,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       children: [
         _header(),
+        if (widget.trialMode) ...[
+          const SizedBox(height: 12),
+          _trialBanner(),
+        ],
         const SizedBox(height: 20),
         if (showGuide) _guideCard(),
         Row(
@@ -261,7 +321,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
           )
         else
           for (final e in recent) _activityRow(e),
+        PurpleStyle.developerCredit(),
       ],
+    );
+  }
+
+  /// Trial countdown banner (trial mode only): remaining time in
+  /// mm:ss + a hint to get a license. Tapping opens the license
+  /// screen (via [widget.onGoToLicense]).
+  Widget _trialBanner() {
+    return InkWell(
+      borderRadius: BorderRadius.circular(PurpleStyle.cardRadius),
+      onTap: widget.onGoToLicense,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: PurpleStyle.glass(),
+        child: Row(
+          children: [
+            const Icon(Icons.timer_outlined, color: PurpleStyle.lavender),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'استفاده رایگان — $_trialClock مانده؛ برای ادامه لایسنس بگیرید',
+                style: const TextStyle(
+                  color: PurpleStyle.titleText,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            const Icon(Icons.chevron_left,
+                color: PurpleStyle.labelText, size: 18),
+          ],
+        ),
+      ),
     );
   }
 
@@ -340,7 +432,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     builder: (_) => const PermissionsScreen()),
               );
             } else if (value == 'guide') {
-              setState(() => showGuide = !showGuide);
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const GuideScreen()),
+              );
             }
           },
           itemBuilder: (context) => const [

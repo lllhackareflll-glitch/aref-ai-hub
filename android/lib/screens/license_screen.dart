@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/license_service.dart';
+import '../services/trial_service.dart';
+import 'guide_screen.dart';
+import 'purple_style.dart';
 
 /// License activation screen (dark purple, glass card).
 ///
@@ -12,7 +15,15 @@ import '../services/license_service.dart';
 /// via [LicenseService.activate].
 class LicenseScreen extends StatefulWidget {
   final VoidCallback onActivated;
-  const LicenseScreen({super.key, required this.onActivated});
+  /// Optional back button: shown when the user came from the free
+  /// trial and still has trial time left. Null when there is no
+  /// way back (trial over / no license at all).
+  final VoidCallback? onBack;
+  const LicenseScreen({
+    super.key,
+    required this.onActivated,
+    this.onBack,
+  });
 
   @override
   State<LicenseScreen> createState() => _LicenseScreenState();
@@ -23,12 +34,19 @@ class _LicenseScreenState extends State<LicenseScreen> {
   final _keyController = TextEditingController();
   String? _error;
   String? _expiredInfo;
+  String _deviceId = '';
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
     _loadStored();
+    _loadDeviceId();
+  }
+
+  Future<void> _loadDeviceId() async {
+    final id = await TrialService.getDeviceId();
+    if (mounted) setState(() => _deviceId = id);
   }
 
   @override
@@ -75,10 +93,89 @@ class _LicenseScreenState extends State<LicenseScreen> {
     }
   }
 
+  /// Open the bot with the device ID, so the bot knows which
+  /// device is asking and can enforce one free trial per device
+  /// (and per IP). Falls back to the plain bot link when the
+  /// device ID is unavailable.
   Future<void> _openBot() async {
+    final url = _deviceId.isEmpty
+        ? 'https://t.me/VPN5G_IRBOT'
+        : 'https://t.me/VPN5G_IRBOT?start=${Uri.encodeComponent(_deviceId)}';
     await launchUrl(
-      Uri.parse('https://t.me/VPN5G_IRBOT'),
+      Uri.parse(url),
       mode: LaunchMode.externalApplication,
+    );
+  }
+
+  /// Pricing table. Prices are set by the bot; the app shows
+  /// 'از ربات بپرسید' (the price map holds '—') until real prices
+  /// are provided. Plan 6 (6 months) is the standard license and
+  /// is badged 'پیشنهاد'.
+  Widget _pricingCard() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.06),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withOpacity(0.12)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'تعرفه‌ها — قیمت از ربات',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          for (final code in LicenseService.planOrder)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Text(
+                          LicenseService.planDisplayName(code),
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        if (code == '6') ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF7C4DFF),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'پیشنهاد',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Text(
+                    LicenseService.licensePrices[code] == '—'
+                        ? 'از ربات بپرسید'
+                        : LicenseService.licensePrices[code]!,
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -215,6 +312,8 @@ class _LicenseScreenState extends State<LicenseScreen> {
                               ),
                       ),
                       const SizedBox(height: 12),
+                      _pricingCard(),
+                      const SizedBox(height: 12),
                       OutlinedButton.icon(
                         onPressed: _openBot,
                         icon: const Icon(Icons.telegram, size: 20),
@@ -230,6 +329,30 @@ class _LicenseScreenState extends State<LicenseScreen> {
                           ),
                         ),
                       ),
+                      if (widget.onBack != null) ...[
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: widget.onBack,
+                          child: const Text(
+                            'بازگشت به دوره رایگان',
+                            style:
+                                TextStyle(color: Color(0xFFB388FF)),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 4),
+                      TextButton(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const GuideScreen()),
+                        ),
+                        child: const Text(
+                          'راهنما',
+                          style: TextStyle(color: Color(0xFFB388FF)),
+                        ),
+                      ),
+                      PurpleStyle.developerCredit(),
                     ],
                   ),
                 ),

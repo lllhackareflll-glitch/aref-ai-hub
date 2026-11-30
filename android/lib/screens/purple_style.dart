@@ -73,4 +73,17 @@ class PurpleStyle {
       ],
     );
   }
+
+  /// Developer credit line (small grey centred text), shown at the
+  /// bottom of pages and in guides.
+  static Widget developerCredit() {
+    return const Padding(
+      padding: EdgeInsets.only(top: 24, bottom: 8),
+      child: Text(
+        'برنامه‌نویس: عارف خیراندیش | تماس: 09117839401',
+        style: TextStyle(color: faintText, fontSize: 12),
+        textAlign: TextAlign.center,
+      ),
+    );
+  }
 }
