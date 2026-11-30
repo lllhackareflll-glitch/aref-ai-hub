@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -214,6 +215,14 @@ class _StartupErrorView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // First lines of the stack trace, so the exact location can
+    // be read from a screenshot — a bare "Null check operator"
+    // tells us nothing about WHERE it happened.
+    final stackLines = (details.stack?.toString() ?? '')
+        .split('\n')
+        .where((l) => l.trim().isNotEmpty)
+        .take(6)
+        .join('\n');
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Material(
@@ -238,6 +247,16 @@ class _StartupErrorView extends StatelessWidget {
                 style: const TextStyle(color: Colors.grey),
                 textAlign: TextAlign.center,
               ),
+              if (stackLines.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  stackLines,
+                  style: const TextStyle(color: Colors.grey, fontSize: 11),
+                  textAlign: TextAlign.left,
+                  maxLines: 6,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
               const SizedBox(height: 16),
               ElevatedButton(
                 onPressed: () => runApp(const ArefAiHubApp()),
@@ -264,8 +283,26 @@ class _StartupErrorApp extends StatelessWidget {
     // or broken: the in-app browser cannot be created at all. Say
     // so plainly and offer the download, instead of a cryptic
     // null error with no way forward.
-    final isWebView2Error = error.toString().contains('Null check operator') ||
-        error.toString().contains('WebView2');
+    //
+    // WebView2 is WINDOWS-ONLY. On Android a null check is a
+    // different bug entirely — showing the Windows WebView2
+    // download on a phone is nonsense (reported 2026-11-30).
+    // So the WebView2 diagnosis applies only on Windows; on
+    // mobile the message is generic and there is no WebView2
+    // download button.
+    final isWindows = Platform.isWindows;
+    final isWebView2Error = isWindows &&
+        (error.toString().contains('Null check operator') ||
+            error.toString().contains('WebView2'));
+    // First lines of the stack trace, so the exact location can
+    // be read from a screenshot — a bare "Null check operator"
+    // tells us nothing about WHERE it happened.
+    final stackLines = stack
+        .toString()
+        .split('\n')
+        .where((l) => l.trim().isNotEmpty)
+        .take(6)
+        .join('\n');
     return MaterialApp(
       title: 'TurkBot',
       debugShowCheckedModeBanner: false,
@@ -310,10 +347,23 @@ class _StartupErrorApp extends StatelessWidget {
                 Text(
                   isWebView2Error
                       ? 'مرورگر داخلی باز نشد — Microsoft Edge WebView2 Runtime روی کامپیوتر نصب نیست یا خراب است. آن را نصب کنید و دوباره تلاش کنید.'
-                      : 'اگر این خطا درباره WebView2 است، Microsoft Edge WebView2 Runtime را نصب کنید و دوباره تلاش کنید.',
+                      : isWindows
+                          ? 'اگر این خطا درباره WebView2 است، Microsoft Edge WebView2 Runtime را نصب کنید و دوباره تلاش کنید.'
+                          : 'خطایی در راه‌اندازی رخ داد. «تلاش دوباره» را بزنید؛ اگر دوباره همین خطا آمد، از این صفحه اسکرین‌شات بگیرید و بفرستید تا دقیق بررسی کنم.',
                   style: const TextStyle(color: Colors.grey),
                   textAlign: TextAlign.center,
                 ),
+                if (stackLines.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    stackLines,
+                    style:
+                        const TextStyle(color: Colors.grey, fontSize: 11),
+                    textAlign: TextAlign.left,
+                    maxLines: 6,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
                 const SizedBox(height: 16),
                 if (isWebView2Error) ...[
                   ElevatedButton(
