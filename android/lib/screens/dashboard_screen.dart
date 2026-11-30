@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/profile_browser_service.dart';
+import '../services/remote_config_service.dart';
 import '../services/settings_service.dart';
 import '../services/trial_service.dart';
 import 'activity_screen.dart';
@@ -63,6 +66,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _trialRemaining = TrialService.trialDuration.inSeconds;
   Timer? _trialTimer;
 
+  /// Promo announcement from the bot (announcements.json in the
+  /// repo). Null when there is none, or when the user dismissed
+  /// this one (its id is stored in secure storage).
+  Announcement? _announcement;
+  static const _storage = FlutterSecureStorage();
+  static const _dismissedKey = 'turkbot_announcement_dismissed';
+
   /// 0 home, 1 agents, 2 conferences (pushed), 3 activity,
   /// 4 settings (pushed).
   int _tabIndex = 0;
@@ -71,6 +81,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _load();
+    _loadAnnouncement();
     if (widget.trialMode) _startTrialTimer();
   }
 
@@ -128,6 +139,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
         activities = act;
       });
     }
+  }
+
+  /// Promo announcement from the bot (announcements.json in the
+  /// repo, updated by the bot). Shown only when there is an active
+  /// one AND the user has not dismissed this id. Never throws;
+  /// on any failure there is simply no banner.
+  Future<void> _loadAnnouncement() async {
+    try {
+      final a = await RemoteConfigService.fetchAnnouncement();
+      if (a == null || !mounted) return;
+      final dismissed = await _storage.read(key: _dismissedKey);
+      if (dismissed == a.id || !mounted) return;
+      setState(() => _announcement = a);
+    } catch (_) {
+      // No banner — the dashboard works without it.
+    }
+  }
+
+  /// Dismiss the banner and remember its id, so the same
+  /// announcement is not shown again.
+  Future<void> _dismissAnnouncement() async {
+    final a = _announcement;
+    if (a != null) {
+      await _storage.write(key: _dismissedKey, value: a.id);
+    }
+    if (mounted) setState(() => _announcement = null);
+  }
+
+  /// Tap on the banner (not the ×): open its link, if any.
+  Future<void> _openAnnouncementLink() async {
+    final link = _announcement?.link.trim() ?? '';
+    if (link.isEmpty) return;
+    await launchUrl(
+      Uri.parse(link),
+      mode: LaunchMode.externalApplication,
+    );
   }
 
   // --- Real stats (computed from local data, never hardcoded) ---
@@ -235,6 +282,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       children: [
         _header(),
+        if (_announcement != null) ...[
+          const SizedBox(height: 12),
+          _announcementBanner(),
+        ],
         if (widget.trialMode) ...[
           const SizedBox(height: 12),
           _trialBanner(),
@@ -323,6 +374,70 @@ class _DashboardScreenState extends State<DashboardScreen> {
           for (final e in recent) _activityRow(e),
         PurpleStyle.developerCredit(),
       ],
+    );
+  }
+
+  /// Promo announcement banner (from the bot). Gold/purple card
+  /// with the title + body. Tapping the card opens its link (if
+  /// any); the × dismisses it and remembers the id so it is not
+  /// shown again. It never blocks the UI.
+  Widget _announcementBanner() {
+    final a = _announcement!;
+    return InkWell(
+      borderRadius: BorderRadius.circular(PurpleStyle.cardRadius),
+      onTap: _openAnnouncementLink,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF7C4DFF), Color(0xFFB388FF)],
+          ),
+          borderRadius: BorderRadius.circular(PurpleStyle.cardRadius),
+          border: Border.all(color: const Color(0xFFFFD54F).withOpacity(0.6)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.campaign,
+                color: Color(0xFFFFD54F), size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (a.title.isNotEmpty)
+                    Text(
+                      a.title,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  if (a.body.isNotEmpty) ...[
+                    if (a.title.isNotEmpty) const SizedBox(height: 2),
+                    Text(
+                      a.body,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: _dismissAnnouncement,
+              child: const Padding(
+                padding: EdgeInsets.all(4),
+                child: Icon(Icons.close, color: Colors.white, size: 18),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

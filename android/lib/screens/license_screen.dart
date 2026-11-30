@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/license_service.dart';
+import '../services/remote_config_service.dart';
 import '../services/trial_service.dart';
 import 'guide_screen.dart';
 import 'purple_style.dart';
@@ -37,11 +38,32 @@ class _LicenseScreenState extends State<LicenseScreen> {
   String _deviceId = '';
   bool _busy = false;
 
+  /// Prices shown in the table. Starts as the hardcoded fallback
+  /// (identical to prices.json) and is replaced by the online
+  /// prices when the fetch succeeds. [_pricesOnline] tells the
+  /// label whether the values are live or the saved fallback.
+  Map<String, String> _prices = LicenseService.licensePrices;
+  bool _pricesOnline = false;
+
   @override
   void initState() {
     super.initState();
     _loadStored();
     _loadDeviceId();
+    _loadPrices();
+  }
+
+  /// Fetch the online prices (from prices.json in the repo, which
+  /// the bot updates). On failure the fallback prices stay, so the
+  /// table is never empty.
+  Future<void> _loadPrices() async {
+    final p = await RemoteConfigService.fetchPrices();
+    if (mounted) {
+      setState(() {
+        _prices = p;
+        _pricesOnline = RemoteConfigService.lastPricesOnline;
+      });
+    }
   }
 
   Future<void> _loadDeviceId() async {
@@ -107,10 +129,12 @@ class _LicenseScreenState extends State<LicenseScreen> {
     );
   }
 
-  /// Pricing table. Prices are set by the bot; the app shows
-  /// 'از ربات بپرسید' (the price map holds '—') until real prices
-  /// are provided. Plan 6 (6 months) is the standard license and
-  /// is badged 'پیشنهاد'.
+  /// Pricing table. Prices come from prices.json in the repo
+  /// (online, updated by the bot) with the hardcoded
+  /// LicenseService.licensePrices as the fallback, so the table
+  /// is never empty. Plan 6 (6 months) is the standard license
+  /// and is badged 'پیشنهاد'. A small label says whether the
+  /// prices are live ('قیمت به‌روز') or the saved fallback.
   Widget _pricingCard() {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -123,11 +147,22 @@ class _LicenseScreenState extends State<LicenseScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(
-            'تعرفه‌ها — قیمت از ربات',
+            'تعرفه‌ها',
             style: TextStyle(
               color: Colors.white,
               fontSize: 15,
               fontWeight: FontWeight.bold,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _pricesOnline ? 'قیمت به‌روز' : 'آفلاین — قیمت ذخیره‌شده',
+            style: TextStyle(
+              color: _pricesOnline
+                  ? const Color(0xFF81C784)
+                  : Colors.white.withOpacity(0.5),
+              fontSize: 12,
             ),
             textAlign: TextAlign.center,
           ),
@@ -166,9 +201,9 @@ class _LicenseScreenState extends State<LicenseScreen> {
                     ),
                   ),
                   Text(
-                    LicenseService.licensePrices[code] == '—'
-                        ? 'از ربات بپرسید'
-                        : LicenseService.licensePrices[code]!,
+                    _prices[code] ??
+                        LicenseService.licensePrices[code] ??
+                        '—',
                     style: const TextStyle(color: Colors.white70),
                   ),
                 ],
