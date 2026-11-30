@@ -2,7 +2,7 @@
 /// Sessions live in flutter_secure_storage, encrypted by the OS keystore.
 class AgentAccount {
   final String id;
-  final String providerSlug; // muse | grok | chatgpt | generic
+  final String providerSlug; // muse | grok | chatgpt | flow | gmail | outlook | generic
   final String displayName;
   final String status; // needs_login | connected | paused | expired
   final String region; // e.g. US-TX
@@ -17,6 +17,12 @@ class AgentAccount {
   /// the in-app browser anymore. Legacy 'webview' values stored by
   /// older versions resolve to Chrome (see resolveExternalBrowser).
   final String browser;
+  /// VPN kill switch: when true, this account's browser NEVER loads
+  /// unless a VPN is active (checked by VpnGuardService before any
+  /// controller is created or URL is loaded). Default false.
+  /// Stored in the account JSON, so it survives app restarts and
+  /// applies to old accounts as false.
+  final bool requireVpn;
 
   /// Stable, isolated browser-profile name for this account.
   ///
@@ -40,6 +46,7 @@ class AgentAccount {
     this.lastActivityAt,
     this.websiteUrl,
     this.browser = 'auto',
+    this.requireVpn = false,
   });
 
   factory AgentAccount.fromJson(Map<String, dynamic> j) => AgentAccount(
@@ -50,6 +57,7 @@ class AgentAccount {
         region: j['region'] as String? ?? 'US-TX',
         websiteUrl: j['website_url'] as String?,
         browser: j['browser'] as String? ?? 'auto',
+        requireVpn: j['require_vpn'] as bool? ?? false,
       );
 
   Map<String, dynamic> toJson() => {
@@ -60,5 +68,6 @@ class AgentAccount {
         'region': region,
         'website_url': websiteUrl,
         'browser': browser,
+        'require_vpn': requireVpn,
       };
 }
