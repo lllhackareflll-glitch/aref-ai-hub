@@ -152,6 +152,13 @@ class ProfileBrowserService {
   /// the profile itself first (see ProfileBrowserScreen._clearThisProfile).
   /// Returns (deleted, status-name) so the caller can explain the
   /// outcome honestly instead of claiming success.
+  ///
+  /// A profile that was never created (the account's workspace was
+  /// never opened) reports status 'notFound'. That is NOT a failure:
+  /// there is no browser data to delete, so the cleanup goal is
+  /// already met and the caller may proceed to delete the account.
+  /// Only a profile that still exists and still holds data
+  /// ('pending', 'requiresRestart', 'error') blocks the delete.
   static Future<({bool deleted, String status})> deleteProfile(
       String profileName) async {
     try {
@@ -162,9 +169,29 @@ class ProfileBrowserService {
       final result = await WebViewProfileManager()
           .requestDeletion(profileName)
           .timeout(const Duration(seconds: 10));
-      return (deleted: result.isDeleted, status: result.status.name);
+      final status = result.status.name;
+      // 'notFound' = no such profile (workspace never opened):
+      // nothing to delete, so the cleanup is complete.
+      if (!result.isDeleted && status == 'notFound') {
+        return (deleted: true, status: status);
+      }
+      return (deleted: result.isDeleted, status: status);
     } catch (_) {
       return (deleted: false, status: 'error');
+    }
+  }
+
+  /// Short Persian retry hint for a profile-delete failure, so the
+  /// caller shows the right advice for the actual status instead
+  /// of a generic "close the browser" line.
+  static String deleteFailureHint(String status) {
+    switch (status) {
+      case 'requiresRestart':
+        return 'برای حذف کامل، اپ را کاملاً ببندید و دوباره باز کنید، بعد دوباره تلاش کنید.';
+      case 'pending':
+        return 'مرورگر این حساب هنوز باز است؛ فضای کاری‌اش را ببندید و دوباره تلاش کنید.';
+      default:
+        return 'بعد از بستن کامل مرورگر دوباره تلاش کنید.';
     }
   }
 }
