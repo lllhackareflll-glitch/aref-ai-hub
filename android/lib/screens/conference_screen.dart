@@ -115,6 +115,8 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
     bool showAddAccount = false;
     String newProvider = 'muse';
     final newNameController = TextEditingController();
+    final newUrlController = TextEditingController();
+    bool requireVpn = false;
     bool addingAccount = false;
     const providers = {
       'muse': 'Muse Meta',
@@ -157,6 +159,30 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
               hintText: 'مثلاً Muse شخصی',
             ),
           ),
+          if (newProvider == 'generic') ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: newUrlController,
+              decoration: const InputDecoration(
+                labelText: 'آدرس وب‌سایت',
+                hintText: 'https://example.com',
+              ),
+              textDirection: TextDirection.ltr,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'هر سایتی را با آدرسش اضافه کنید — مثلاً جیمیل، تلگرام وب یا هر وب‌اپ دیگری. داخل TurkBot با پروفایل جداگانه خودش باز می‌شود.',
+              style: TextStyle(color: Colors.grey, fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 12),
+          SwitchListTile(
+            title: const Text('فقط با فیلترشکن باز شود'),
+            subtitle: const Text(
+                'اگر فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.'),
+            value: requireVpn,
+            onChanged: (v) => setDialogState(() => requireVpn = v),
+          ),
           const SizedBox(height: 12),
           ElevatedButton(
             onPressed: addingAccount
@@ -168,16 +194,33 @@ class _ConferenceListScreenState extends State<ConferenceListScreen> {
                           () => errorText = 'نام حساب را وارد کنید.');
                       return;
                     }
+                    if (newProvider == 'generic') {
+                      final url = newUrlController.text.trim();
+                      if (!url.startsWith('http://') &&
+                          !url.startsWith('https://')) {
+                        setDialogState(() => errorText =
+                            'آدرس وب‌سایت باید با http:// یا https:// شروع شود.');
+                        return;
+                      }
+                    }
                     setDialogState(() => addingAccount = true);
                     try {
-                      final account =
-                          await api.createAccount(newProvider, name);
+                      final account = await api.createAccount(
+                        newProvider,
+                        name,
+                        websiteUrl: newProvider == 'generic'
+                            ? newUrlController.text.trim()
+                            : null,
+                        requireVpn: requireVpn,
+                      );
                       accounts = await api.listAccounts();
                       setDialogState(() {
                         addingAccount = false;
                         showAddAccount = false;
                         errorText = null;
                         newNameController.clear();
+                        newUrlController.clear();
+                        requireVpn = false;
                         // Auto-select the new account so the user can
                         // continue creating right away.
                         selected.add(account.id);
