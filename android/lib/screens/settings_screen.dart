@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +23,7 @@ import '../services/trial_service.dart';
 import '../services/vault_service.dart';
 import 'account_dialogs.dart';
 import 'agent_chat_screen.dart';
+import 'departments_screen.dart';
 import 'geo_settings_screen.dart';
 import 'guide_screen.dart';
 import 'license_screen.dart';
@@ -58,6 +60,12 @@ const _sections = <_Section>[
 ];
 
 String _sectionTitle(String id) {
+  // On a phone this section is the phone section, not "This computer".
+  if (id == 'computer' &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS)) {
+    return 'این گوشی';
+  }
   for (final s in _sections) {
     if (s.id == id) return s.title;
   }
@@ -109,6 +117,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   GeoSpoofSettings _geo = const GeoSpoofSettings();
   String _deviceId = '';
+  String _deviceModel = '';
+
+  /// Mobile (Android/iOS) vs desktop (Windows): on a phone the
+  /// "This computer" section is a phone section instead.
+  bool get _isMobile =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
   LicenseResult? _storedLicense;
   int _trialRemaining = 300;
 
@@ -182,6 +197,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         guard(() async {
           _deviceId = await LicenseService.deviceId();
         }),
+        guard(() async {
+          _deviceModel = await _loadDeviceModel();
+        }),
         guard(_loadLicense),
         guard(_loadPrices),
         guard(_loadAccounts),
@@ -250,6 +268,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _countsLoaded = true;
       if (mounted) setState(() {});
     }
+  }
+
+  /// The phone model shown in the device section (e.g. "Pixel 7").
+  /// Empty on Windows (the section says "این کامپیوتر" there
+  /// instead) and whenever the platform info is unavailable.
+  Future<String> _loadDeviceModel() async {
+    try {
+      final info = DeviceInfoPlugin();
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final android = await info.androidInfo;
+        final brand = android.brand.trim();
+        final model = android.model.trim();
+        if (model.isEmpty) return '';
+        return brand.isEmpty ? model : '$brand $model';
+      }
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        final ios = await info.iosInfo;
+        return ios.model.trim();
+      }
+    } catch (_) {
+      // Fall through to the generic label.
+    }
+    return '';
   }
 
   Future<void> _updateSettings(AppSettings next) async {
@@ -780,7 +821,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _navTile(_Section s, {required bool wide}) {
     return ListTile(
       leading: Icon(
-        s.icon,
+        s.id == 'computer' && _isMobile ? Icons.phone_android : s.icon,
         color: _selectedSection == s.id && wide
             ? PurpleStyle.lavender
             : Colors.white70,
@@ -954,6 +995,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ]),
         _card([
+          _navRow(
+            title: 'دپارتمان‌ها',
+            subtitle: _departmentsCount == 0
+                ? 'گروه‌بندی ایجنت‌ها در نوار کناری'
+                : '$_departmentsCount دپارتمان — گروه‌بندی ایجنت‌ها',
+            onTap: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                    builder: (_) => const DepartmentsScreen()),
+              );
+              // Reload the counts when coming back (a department
+              // may have been added or deleted).
+              await _loadCounts();
+            },
+          ),
+        ]),
+        _card([
           _infoRow('درباره', 'TurkBot نسخه 0.1.0 — مرکز چندحسابه هوش مصنوعی'),
         ]),
         PurpleStyle.developerCredit(),
@@ -996,8 +1054,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _card([
-          _title('این کامپیوتر'),
-          _infoRow('نام کامپیوتر', 'این کامپیوتر'),
+          _title(_isMobile ? 'این گوشی' : 'این کامپیوتر'),
+          _infoRow(
+            _isMobile ? 'مدل گوشی' : 'نام کامپیوتر',
+            _isMobile
+                ? (_deviceModel.isEmpty ? 'این گوشی' : _deviceModel)
+                : 'این کامپیوتر',
+          ),
           _infoRow(
             'شناسه دستگاه',
             _deviceId.isEmpty ? '—' : _deviceId,
