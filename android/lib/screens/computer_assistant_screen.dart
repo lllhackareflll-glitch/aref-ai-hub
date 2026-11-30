@@ -80,19 +80,48 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
     final text = _commandController.text.trim();
     if (text.isEmpty || _running) return;
     final action = ComputerAssistantService.matchCommand(text);
-    if (action == null) {
-      setState(() {
-        _lastAction = null;
-        _lastResult = const ComputerActionResult(
-          success: false,
-          actionTitle: 'دستور ناشناخته',
-          output:
-              'این دستور را نمی‌شناسم. کارهایی که می‌توانم بکنم: از فهرست زیر یک کار را انتخاب کنید.',
-        );
-      });
+    if (action != null) {
+      await _run(action);
       return;
     }
-    await _run(action);
+    // No direct action matched: try a Windows Settings page.
+    // One message opens the page; the user does the task inside
+    // Settings — nothing is automated or submitted for them.
+    final page = ComputerAssistantService.matchSettingsPage(text);
+    if (page != null) {
+      setState(() {
+        _running = true;
+        _lastResult = null;
+        _lastAction = null;
+      });
+      try {
+        final ok =
+            await ComputerAssistantService.openSettingsPage(page.uri);
+        if (mounted) {
+          setState(() {
+            _lastResult = ComputerActionResult(
+              success: ok,
+              actionTitle: page.title,
+              output: ok
+                  ? 'صفحه «${page.title}» در تنظیمات ویندوز باز شد.'
+                  : 'باز کردن تنظیمات انجام نشد — این ویژگی فقط روی کامپیوتر (ویندوز) کار می‌کند.',
+            );
+          });
+        }
+      } finally {
+        if (mounted) setState(() => _running = false);
+      }
+      return;
+    }
+    setState(() {
+      _lastAction = null;
+      _lastResult = const ComputerActionResult(
+        success: false,
+        actionTitle: 'دستور ناشناخته',
+        output:
+            'این دستور را نمی‌شناسم. کارهایی که می‌توانم بکنم: از فهرست زیر یک کار یا یک صفحه تنظیمات را انتخاب کنید.',
+      );
+    });
   }
 
   Future<void> _openSettings(String uri) async {
@@ -321,7 +350,7 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
                         decoration: const InputDecoration(
                           hintText: 'به کامپیوتر بگو چه کار کند…',
                           helperText:
-                              'مثلاً: وای‌فای را خاموش کن، صدا را زیاد کن، کامپیوتر را قفل کن',
+                              'مثلاً: وای‌فای را خاموش کن، رمز عبور را عوض کن، به‌روزرسانی ویندوز را باز کن',
                           helperStyle: TextStyle(
                               color: Colors.grey, fontSize: 11),
                           border: InputBorder.none,
@@ -370,16 +399,83 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
               ),
               const SizedBox(height: 8),
               Expanded(
-                child: ListView.builder(
-                  itemCount: computerActions.length,
-                  itemBuilder: (context, i) =>
-                      _actionCard(computerActions[i]),
+                child: ListView(
+                  children: [
+                    ...computerActions.map(_actionCard),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'تنظیمات ویندوز:',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    ..._settingsListChildren(),
+                    PurpleStyle.developerCredit(),
+                  ],
                 ),
               ),
-              PurpleStyle.developerCredit(),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// The Settings pages, grouped by category in settingsCategories
+  /// order. Each group has its Persian header; each page is a
+  /// tappable row that opens that page in Windows Settings.
+  List<Widget> _settingsListChildren() {
+    final children = <Widget>[];
+    for (final entry in settingsCategories.entries) {
+      final pages =
+          settingsPages.where((p) => p.category == entry.key).toList();
+      if (pages.isEmpty) continue;
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 6),
+          child: Text(
+            entry.value,
+            style: const TextStyle(
+              color: PurpleStyle.lavender,
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      );
+      children.addAll(pages.map(_settingsPageCard));
+    }
+    return children;
+  }
+
+  Widget _settingsPageCard(SettingsPage page) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: PurpleStyle.glass(radius: 16),
+      child: ListTile(
+        title: Text(
+          page.title,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        subtitle: Text(
+          page.description,
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+        trailing: const Icon(
+          Icons.open_in_new,
+          color: PurpleStyle.labelText,
+          size: 20,
+        ),
+        // On Android the tap shows the same "Windows only"
+        // SnackBar — no fake success.
+        onTap: _running ? null : () => _openSettings(page.uri),
       ),
     );
   }

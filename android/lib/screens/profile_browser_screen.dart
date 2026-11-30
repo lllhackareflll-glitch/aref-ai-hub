@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -92,7 +93,16 @@ const _webRtcBlockJs = '''
 /// cache-miss is auto-retried up to 3 times with a short delay.
 class ProfileBrowserScreen extends StatefulWidget {
   final AgentAccount account;
-  const ProfileBrowserScreen({super.key, required this.account});
+  /// A message the user just sent in the agent chat. When the site
+  /// finishes loading, it is pre-filled into the site's chat box
+  /// (the user still taps the site's own Send button — the app
+  /// never submits for them).
+  final String? initialMessage;
+  const ProfileBrowserScreen({
+    super.key,
+    required this.account,
+    this.initialMessage,
+  });
   @override
   State<ProfileBrowserScreen> createState() => _ProfileBrowserScreenState();
 }
@@ -126,6 +136,12 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   String _injectJs = '';
   final _urlFieldController = TextEditingController();
   final _urlFieldFocus = FocusNode();
+  /// A message from the agent chat waiting to be pre-filled into
+  /// the site's chat box. Cleared once the delayed retries are
+  /// done, so a stale message can never fill a later page.
+  String? _pendingPrefill;
+  bool _prefillHintShown = false;
+  bool _prefillRetryScheduled = false;
 
   String get _url => providerUrlFor(widget.account);
 
@@ -133,6 +149,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
   void initState() {
     super.initState();
     _urlFieldController.text = _url;
+    _pendingPrefill = widget.initialMessage;
     _init();
   }
 
@@ -322,6 +339,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       onPageFinished: (_) async {
         _clearLoadTimer();
         _injectCustomJs();
+        _tryPrefill();
         if (!mounted) return;
         final url = await controller.currentUrl();
         if (url != null && !_urlFieldFocus.hasFocus) {
@@ -516,6 +534,80 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen> {
       await controller.runJavaScript(_injectJs);
     } catch (_) {
       // Page not ready yet: the onPageFinished injection retries it.
+    }
+  }
+
+  /// Pre-fills [_pendingPrefill] into the site's chat box — the
+  /// first visible, EMPTY textarea, or an empty contenteditable
+  /// box. Only <textarea>/contenteditable are targeted, never
+  /// <input>: a login page's email/password fields must never
+  /// receive the chat message. Only an empty box is filled, so a
+  /// re-run can never overwrite text the user already typed.
+  /// Uses the native value setter + an 'input' event so
+  /// React-based sites pick the text up. The user still taps the
+  /// site's own Send button — the app never submits for them.
+  /// Retried on page finish and twice more (2s, 5s) for
+  /// slow-rendering chat UIs, then the pending message is cleared.
+  Future<void> _tryPrefill() async {
+    final controller = _controller;
+    final message = _pendingPrefill;
+    if (controller == null || message == null || message.isEmpty) return;
+    final encoded = jsonEncode(message);
+    final js = '''
+      (function(){
+        try {
+          var msg = $encoded;
+          var el = null;
+          var tas = document.querySelectorAll('textarea');
+          for (var i = 0; i < tas.length; i++) {
+            var t = tas[i];
+            var r = t.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && !t.disabled && !t.readOnly && t.value.trim() === '') { el = t; break; }
+          }
+          if (!el) {
+            var ces = document.querySelectorAll('[contenteditable="true"]');
+            for (var j = 0; j < ces.length; j++) {
+              var c = ces[j];
+              var cr = c.getBoundingClientRect();
+              if (cr.width > 0 && cr.height > 0 && c.textContent.trim() === '') { el = c; break; }
+            }
+          }
+          if (!el) return;
+          el.focus();
+          if (el.tagName === 'TEXTAREA') {
+            var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+            if (setter) { setter.call(el, msg); } else { el.value = msg; }
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+          } else {
+            el.textContent = msg;
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+          }
+        } catch (e) {}
+      })()
+    ''';
+    try {
+      await controller.runJavaScript(js);
+    } catch (_) {
+      // Page not ready yet: the delayed retries try again.
+    }
+    if (!_prefillHintShown && mounted) {
+      _prefillHintShown = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('پیامت را در کادر سایت می‌گذارم — دکمه ارسال را در سایت بزن.'),
+        ),
+      );
+    }
+    if (!_prefillRetryScheduled) {
+      _prefillRetryScheduled = true;
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) _tryPrefill();
+      });
+      Future.delayed(const Duration(seconds: 5), () {
+        if (!mounted) return;
+        _tryPrefill();
+        _pendingPrefill = null;
+      });
     }
   }
 

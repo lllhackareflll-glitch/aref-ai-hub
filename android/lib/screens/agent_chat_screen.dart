@@ -61,6 +61,12 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   bool _briefExpanded = true;
   bool _pendingDelete = false;
   bool _askOpen = false;
+  /// The last message the user sent that has not been carried
+  /// into the workspace yet. When the workspace opens, the message
+  /// is pre-filled into the site's chat box so the user only taps
+  /// the site's own Send button — no re-typing, no going back
+  /// and forth between the chat and the site.
+  String? _pendingWorkspaceMessage;
   /// Guards _duplicate/_deleteAgent: a second tap cannot re-run
   /// while the first is in flight (the waits are bounded by the
   /// 3s HTTP timeout and the 10s deleteProfile timeout).
@@ -212,9 +218,18 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   }
 
   Future<void> _openWorkspace() async {
+    // The pending message goes with the user into the workspace
+    // and is pre-filled into the site's chat box there. It is
+    // consumed here so a later manual open does not re-fill a
+    // stale message (the message itself is safe in the thread).
+    final message = _pendingWorkspaceMessage;
+    _pendingWorkspaceMessage = null;
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ProfileBrowserScreen(account: _account),
+        builder: (_) => ProfileBrowserScreen(
+          account: _account,
+          initialMessage: message,
+        ),
       ),
     );
     if (!mounted) return;
@@ -486,8 +501,13 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     );
     await _reloadMessages();
     _scrollToBottom();
+    // The message goes with the user into the workspace: it is
+    // pre-filled into the site's chat box there, so there is no
+    // need to keep tapping "Open workspace" and re-typing it.
+    _pendingWorkspaceMessage = text;
     // Ask/Auto: Ask asks before opening the workspace, Auto
-    // opens it right away.
+    // opens it right away. (Auto is the default: the workspace
+    // is where the reply lives, so asking first is just friction.)
     if (_settings.askBeforeOpeningWorkspace) {
       if (mounted) setState(() => _askOpen = true);
       _scrollToBottom();
@@ -556,6 +576,16 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   /// No reply is ever generated or simulated by the app.
   Future<void> _showRecordReply() async {
     final controller = TextEditingController();
+    // If the user copied the agent's reply from the workspace,
+    // it is already on the clipboard: pre-fill it so recording
+    // the reply is one tap (just press "ثبت پاسخ").
+    try {
+      final clip = await Clipboard.getData(Clipboard.kTextPlain);
+      final clipText = clip?.text?.trim() ?? '';
+      if (clipText.isNotEmpty) controller.text = clipText;
+    } catch (_) {
+      // No clipboard access: the field just starts empty.
+    }
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
