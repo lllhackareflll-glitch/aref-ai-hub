@@ -68,15 +68,71 @@ day 698 after the epoch. The app computes the epoch in UTC, so
 daylight-saving time can never shift a day; the Python `date`
 arithmetic above is the same calendar-day count.
 
+## Device-bound keys — one key, ONE device (single-use)
+
+A license key works on **ONE device only**. The bot generates the
+key for a specific device id, and the checksum binds the key to
+that device (see "Checksum" below): the app recomputes the checksum
+with its OWN device id, so a key made for device A does **not**
+activate on device B. Sharing a key with another device fails
+validation with the message «این لایسنس برای دستگاه شما صادر نشده
+است. از ربات یک لایسنس مخصوص دستگاه خود بگیرید.» — the key is real,
+but it was issued for a different device (or is a pre-device-binding
+legacy key); it is still REJECTED.
+
+How the bot gets the device id: when the user taps «دریافت لایسنس
+از ربات تلگرام» in the app, the button opens
+`https://t.me/VPN5G_IRBOT?start=<deviceId>` — the device id arrives
+in the `/start` payload. The License screen also shows the device id
+(«شناسه دستگاه:» with a copy button) so the user can send it to the
+bot directly. The bot MUST use that device id when it calls
+`make_key(plan, device_id)`.
+
+The bot records every issued key: key, plan, Telegram user id,
+device id, issue date, expiry. It must NOT issue a second key for
+the same device + plan while one is still valid, unless the user
+explicitly renews. A key for a NEW device is a new key — the old
+key simply does not work on the new device (nothing is invalidated).
+
+**Legacy keys no longer activate.** Keys generated before device
+binding (their checksum was computed WITHOUT a device id) fail the
+device-bound check and are rejected with the "not issued for your
+device" message. That includes the two old test keys
+`TB-AAAA-JFU2-735D` (365-day) and `TB-AAAA-SKOB-3595` (6-month) —
+they must be re-issued as device-bound keys for the user's own
+device id. New device-bound test keys must be issued by the bot;
+there is no device-independent test key any more.
+
+Honest limit (unchanged): offline validation means the (obfuscated)
+secret is inside the app, and a determined decompiler could recover
+it. Device binding stops casual key SHARING (a shared key does not
+work on another device); it does not stop a determined attacker
+from forging a key for their own device if they recover the secret.
+For 100% bot-only enforcement the app must check each key online
+against the bot — a future step that needs a server URL.
+
 ## Checksum (FNV-1a 32-bit)
 
 ```
 hash = 2166136261                    # 0x811c9dc5 (offset basis)
-for each byte b of UTF-8(secret + payload):
+for each byte b of UTF-8(secret + payload + deviceId):
     hash = hash XOR b
     hash = (hash * 16777619) mod 2^32   # 0x01000193 (prime)
 checksum = low 16 bits of hash, as 4 uppercase hex chars (zero-padded)
 ```
+
+The checksum is **device-bound**: it is computed over
+`secret + payload + deviceId`, where `deviceId` is the stable
+per-device id (Android ID on phones, machine device ID on Windows,
+stored-UUID fallback — the same id `TrialService.getDeviceId()` and
+`LicenseService.deviceId()` return). The bot must generate the key
+with the SAME device id it received from the deep link
+(`t.me/VPN5G_IRBOT?start=<deviceId>`); the app recomputes the
+checksum with its own device id. The legacy checksum (over
+`secret + payload` only, no device) is still computed by the app,
+but ONLY to recognise a real-but-legacy / other-device key so it can
+show the specific "not issued for your device" message — a legacy
+match is still REJECTED, never accepted.
 
 The checksum uses a shared secret. The secret is held ONLY by the
 Telegram bot (VPN5G_IRBOT) and is stored obfuscated inside the app
@@ -97,8 +153,15 @@ Known FNV-1a 32-bit test vectors (use them to check your port):
    Must leave exactly 12 characters.
 2. Characters 1–8 must all be in the base32 alphabet; characters
    9–12 must all be hex.
-3. Recompute the checksum from the secret + payload; it must match
-   characters 9–12.
+3. Recompute the **device-bound** checksum from
+   secret + payload + this device's id; it must match characters
+   9–12. If it does not match, also compute the **legacy** checksum
+   (secret + payload, no device): if THAT matches, the key is real
+   but was issued for another device (or is a pre-device-binding
+   legacy key) — reject it with the specific «این لایسنس برای
+   دستگاه شما صادر نشده است. از ربات یک لایسنس مخصوص دستگاه خود
+   بگیرید.» message. If neither matches, reject with the generic
+   «کد اشتباه است» message.
 4. Decode the payload to `(plan, expiryDays)`; the plan must be one
    of `1`, `2`, `6`, `3`, `9`.
 5. Expiry: plan `9` (lifetime) never expires. Otherwise the expiry
@@ -115,9 +178,11 @@ dashboard) is wired in `main.dart`.
 Keys are generated ONLY by the Telegram bot (VPN5G_IRBOT). The
 generator code and the plain secret live in the bot's own private
 config — they are NOT in this repo and must never be committed
-here. The bot owner has the generator (a Python `make_key(plan)`
-function implementing the same FNV-1a + base32 scheme as the app).
-The app only validates keys; it never generates them.
+here. The bot owner has the generator (a Python
+`make_key(plan, device_id)` function implementing the same
+device-bound FNV-1a + base32 scheme as the app — the device id is
+REQUIRED; a key without it will not activate anywhere). The app
+only validates keys; it never generates them.
 
 If you are the bot owner and need the generator file, ask the
 assistant for the private bot file — it is kept outside the repo.
@@ -176,31 +241,60 @@ anywhere in the app.
 ## How to issue a key to a user
 
 1. The user pays / requests a license in the bot (VPN5G_IRBOT).
-2. The bot picks the plan the user bought and calls `make_key(plan)`.
+2. The bot takes the device id from the `/start` payload
+   (`t.me/VPN5G_IRBOT?start=<deviceId>`, or the id the user copied
+   from the License screen) and calls
+   `make_key(plan, device_id)`. A key is issued for THAT device
+   only.
 3. The bot sends the key to that user **privately** (one user, one
-   key; never post keys in a group or a public channel).
+   key; never post keys in a group or a public channel). The key
+   will not work on any other device.
 4. The user opens TurkBot, taps «دریافت لایسنس از ربات تلگرام» if
    needed, types (or pastes) the key, and taps «فعال‌سازی».
-5. The app validates offline and, on success, stores the key and
-   opens the dashboard. The key stays valid until its expiry date
-   (lifetime keys never expire).
+5. The app validates offline (device-bound checksum) and, on
+   success, stores the key and opens the dashboard. The key stays
+   valid until its expiry date (lifetime keys never expire).
 
-## Verified sample keys
+## Verified sample keys (generator self-test vectors)
 
-Plan 3 (365 days), issued 2026-11-30, expires **2027-11-30**:
-
-```
-TB-AAAA-JFU2-735D
-```
+These are the generator's self-test vectors for the FIXED test
+device id `TEST-DEVICE-001`. They prove the Dart and Python
+implementations agree (same payload, same device-bound checksum).
+**They are NOT usable keys**: they are bound to the fake test
+device id, so they will NOT activate on a real phone or computer.
+A real key must be generated by the bot for the user's actual
+device id.
 
 Plan 6 (6 months / 180 days), issued 2026-11-30, expires
-**2027-05-29** (the standard / real license):
+**2027-05-29** (the standard / real license), device
+`TEST-DEVICE-001`:
 
 ```
-TB-AAAA-SKOB-3595
+TB-AAAA-SKOB-839C
 ```
 
-Both were generated by the Python code above and verified to pass
-the app's own validation logic (correct plan and expiry; correctly
-rejected after that date; a tampered key fails the checksum).
-Use them only for testing — do not publish them as real licenses.
+Plan 3 (365 days), issued 2026-11-30, expires **2027-11-30**,
+device `TEST-DEVICE-001`:
+
+```
+TB-AAAA-JFU2-74A4
+```
+
+Lifetime, device `TEST-DEVICE-001`:
+
+```
+TB-AAAA-4JJT-13FD
+```
+
+The same plan/date for a DIFFERENT device id gives a different
+key (the payload is identical, only the checksum changes) — e.g.
+plan 6, 2026-11-30, device `TEST-DEVICE-999` is `TB-AAAA-SKOB-5322`.
+That is the device binding working: the key is valid on one device
+only.
+
+**Old test keys (no longer activate):** `TB-AAAA-JFU2-735D`
+(365-day) and `TB-AAAA-SKOB-3595` (6-month) were generated before
+device binding (legacy checksum, no device id). They fail the
+device-bound check and are rejected with the "not issued for your
+device" message. Do not use them; issue new device-bound keys
+instead.
