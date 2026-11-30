@@ -100,16 +100,16 @@ class ArefAiHubApp extends StatelessWidget {
   }
 }
 
-/// App root: license or 5-minute free trial, then the dashboard.
+/// App root: license or daily free plan, then the dashboard.
 ///
 /// - Valid license (from the Telegram bot) → Dashboard.
-/// - No license but the 5-minute trial still has time → Dashboard
-///   in trial mode (with a countdown banner; the trial is 5 minutes
-///   from first launch, one per device).
-/// - No license and the trial is over → License screen.
-/// The trial start is recorded on first launch without a license;
+/// - No license but today's 30-minute free plan still has time
+///   → Dashboard in trial mode (with a countdown banner showing
+///   the remaining minutes; the plan resets every day).
+/// - No license and today's free plan is used up → License screen.
+/// The free plan is started on first launch without a license;
 /// the bot (which receives the device ID) is the authority for
-/// one-trial-per-device — see TrialService.
+/// licenses — see TrialService.
 class _RootGate extends StatefulWidget {
   const _RootGate();
   @override
