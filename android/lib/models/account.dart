@@ -1,3 +1,5 @@
+import '../services/safe_decode.dart';
+
 /// One AI account. No passwords are stored here — only metadata.
 /// Sessions live in flutter_secure_storage, encrypted by the OS keystore.
 class AgentAccount {
@@ -23,6 +25,11 @@ class AgentAccount {
   /// Stored in the account JSON, so it survives app restarts and
   /// applies to old accounts as false.
   final bool requireVpn;
+  /// Block WebRTC peer connections for this account (default true).
+  /// Turning it off lets in-browser voice/video calls work, but a
+  /// site can then discover the real IP through ICE candidates
+  /// (D18) — the toggle must carry that warning in the UI.
+  final bool blockWebRtc;
   /// The model this agent should use, as chosen in the model
   /// picker (a display name, e.g. 'Grok 4.7'). Null = the
   /// provider's default (Auto). Stored preference only: TurkBot
@@ -101,6 +108,7 @@ class AgentAccount {
     this.websiteUrl,
     this.browser = 'auto',
     this.requireVpn = false,
+    this.blockWebRtc = true,
     this.model,
     this.departmentId,
     this.pinned = false,
@@ -119,6 +127,7 @@ class AgentAccount {
     String? websiteUrl,
     String? browser,
     bool? requireVpn,
+    bool? blockWebRtc,
     String? model,
     String? departmentId,
     bool? pinned,
@@ -143,6 +152,7 @@ class AgentAccount {
             clearWebsiteUrl ? null : (websiteUrl ?? this.websiteUrl),
         browser: browser ?? this.browser,
         requireVpn: requireVpn ?? this.requireVpn,
+        blockWebRtc: blockWebRtc ?? this.blockWebRtc,
         model: clearModel ? null : (model ?? this.model),
         departmentId:
             clearDepartment ? null : (departmentId ?? this.departmentId),
@@ -162,6 +172,11 @@ class AgentAccount {
   factory AgentAccount.fromJson(Map<String, dynamic> j) {
     final id = (j['id'] as Object?)?.toString() ?? '';
     if (id.isEmpty) throw ArgumentError('account without id');
+    DateTime? lastActivity;
+    final lastRaw = (j['last_activity_at'] as Object?)?.toString();
+    if (lastRaw != null && lastRaw.isNotEmpty) {
+      lastActivity = DateTime.tryParse(lastRaw);
+    }
     return AgentAccount(
       id: id,
       providerSlug:
@@ -169,15 +184,17 @@ class AgentAccount {
       displayName: (j['display_name'] as Object?)?.toString() ?? '',
       status: (j['status'] as Object?)?.toString() ?? 'needs_login',
       region: (j['region'] as Object?)?.toString() ?? 'US-TX',
+      lastActivityAt: lastActivity,
       websiteUrl: (j['website_url'] as Object?)?.toString(),
       browser: (j['browser'] as Object?)?.toString() ?? 'auto',
-      requireVpn: j['require_vpn'] as bool? ?? false,
+      requireVpn: safeBool(j['require_vpn']),
+      blockWebRtc: safeBool(j['block_webrtc'], true),
       model: (j['model'] as Object?)?.toString(),
       departmentId: (j['department_id'] as Object?)?.toString(),
-      pinned: j['pinned'] as bool? ?? false,
-      hidden: j['hidden'] as bool? ?? false,
-      unread: j['unread'] as bool? ?? false,
-      avatarColor: (j['avatar_color'] as num?)?.toInt(),
+      pinned: safeBool(j['pinned']),
+      hidden: safeBool(j['hidden']),
+      unread: safeBool(j['unread']),
+      avatarColor: safeIntOrNull(j['avatar_color']),
       instructions: (j['instructions'] as Object?)?.toString(),
     );
   }
@@ -188,9 +205,11 @@ class AgentAccount {
         'display_name': displayName,
         'status': status,
         'region': region,
+        'last_activity_at': lastActivityAt?.toIso8601String(),
         'website_url': websiteUrl,
         'browser': browser,
         'require_vpn': requireVpn,
+        'block_webrtc': blockWebRtc,
         'model': model,
         'department_id': departmentId,
         'pinned': pinned,
