@@ -187,44 +187,47 @@ only validates keys; it never generates them.
 If you are the bot owner and need the generator file, ask the
 assistant for the private bot file — it is kept outside the repo.
 
-## Free trial (5 minutes, one per device) + bot enforcement
+## Free plan (30 minutes per day) + bot enforcement
 
-A new user gets **5 minutes of free use** from the first launch
-without a license, on the phone and on the computer
+Without a license, the user gets **30 minutes of free use per
+calendar day** (local date), on the phone and on the computer
 (`TrialService`, `android/lib/services/trial_service.dart`).
-The trial start time is recorded in secure storage
-(`turkbot_trial_start`) the first time the app runs without a
-license; the 5-minute timer runs from that moment and does not
-reset on app restart. After the 5 minutes the app locks and the
-License screen appears. A countdown banner on the dashboard shows
-the remaining time (mm:ss); tapping it opens the License screen.
+Only foreground use counts (the app actually open); the
+remaining time is shown as a countdown banner on the dashboard
+(mm:ss), and tapping it opens the License screen. When today's
+30 minutes are used up, the app locks until tomorrow — or until
+a license is bought for unlimited use. The used-seconds counter
+is stored per day (`turkbot_trial_used_date`): at midnight local
+time it resets and a fresh 30 minutes begin.
 
-**One trial per device — how it is enforced (two layers):**
+**How it is enforced (two layers):**
 
-1. **App (local timer):** the 5-minute timer above. It is honest
-   but limited: a purely local record CAN be erased by clearing
-   app data, so clearing data would restart the local 5-minute
-   timer. The app cannot prevent that on its own (there is no
-   app storage on Android/Windows that survives "Clear data").
-2. **Bot (authority):** the app passes its stable device ID to
-   the bot when the user taps «دریافت لایسنس از ربات تلگرام» —
-   the button opens
+1. **App (local daily timer):** the 30-minute daily allowance
+   above. It is honest but limited: a purely local record CAN be
+   erased by clearing app data, so clearing data would restart
+   the local daily counter. The app cannot prevent that on its
+   own (there is no app storage on Android/Windows that survives
+   "Clear data"). Clearing data only resets the *free plan* on
+   that device — it never creates a license.
+2. **Bot (authority for licenses):** the app passes its stable
+   device ID to the bot when the user taps
+   «دریافت لایسنس از ربات تلگرام» — the button opens
    `https://t.me/VPN5G_IRBOT?start=<deviceId>` (URL-encoded;
    plain `https://t.me/VPN5G_IRBOT` when the ID is unavailable).
    The device ID is the Android ID on phones and the machine
    device ID on Windows; both survive clearing app data. **The
-   bot must record the device ID (and the IP) when a trial or a
-   license is requested and refuse a second free trial / free
-   license for the same device (and the same IP).** That is what
-   makes "one free trial per device, clearing data does not help"
-   true: even if the local timer restarts, the bot will not issue
-   another free license to the same device.
+   bot must record the device ID (and the IP) when a license is
+   requested, and issue each license for one device only.** The
+   bot no longer enforces a one-time free trial — the free plan
+   is daily and enforced locally. What the bot must still refuse
+   is issuing a *paid* license key for free, or re-issuing a key
+   to a different device.
 
-So: the app enforces the 5-minute timer locally and hands the bot
-a stable device ID; the bot is the authority that refuses
-duplicates. The bot should also record the device ID when it
-issues a paid license, so a key cannot be re-issued for free to
-the same device.
+So: the app enforces the 30-minute daily free plan locally and
+hands the bot a stable device ID; the bot is the authority for
+device-bound licenses. The bot should also record the device ID
+when it issues a paid license, so a key cannot be re-issued for
+free to the same device.
 
 ## Pricing (shown in the app, set by the bot)
 
