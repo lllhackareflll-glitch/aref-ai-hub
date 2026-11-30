@@ -166,7 +166,7 @@ class AppSettingsStore {
       textScale: (textScale == null || textScale < 0.85 || textScale > 1.3)
           ? 1.0
           : textScale,
-      askBeforeOpeningWorkspace: ask != 'false',
+      askBeforeOpeningWorkspace: ask == 'true',
       userName:
           (userName == null || userName.trim().isEmpty) ? 'طاها' : userName,
       showAnnouncements: showAnnouncements != 'false',
