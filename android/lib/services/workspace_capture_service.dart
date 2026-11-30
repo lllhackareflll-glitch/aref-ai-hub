@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_all/webview_all.dart';
 
 import 'thread_service.dart';
 

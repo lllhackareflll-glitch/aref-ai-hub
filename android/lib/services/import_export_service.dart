@@ -652,28 +652,6 @@ class ImportExportService {
     return written;
   }
 
-/// Finding 57a: the user's import choices, picked up front.
-class _ImportOptions {
-  final bool importAccounts;
-  final bool importConferences;
-  final bool importDepartments;
-  final bool importReminders;
-  final bool importSettings;
-  final String mergeOrReplace;
-  final bool importVault;
-  final bool importLicense;
-  const _ImportOptions({
-    required this.importAccounts,
-    required this.importConferences,
-    required this.importDepartments,
-    required this.importReminders,
-    required this.importSettings,
-    required this.mergeOrReplace,
-    required this.importVault,
-    required this.importLicense,
-  });
-}
-
   static Future<ImportResult> _importAccounts(dynamic rawList,
       {bool replace = false}) async {
     if (rawList is! List) return const ImportResult();
@@ -934,4 +912,28 @@ class _ImportOptions {
       reasons: reasons.take(3).toList(),
     );
   }
+}
+
+/// Finding 57a: the user's import choices, picked up front.
+/// Top-level (not inside ImportExportService): Dart does not allow
+/// a class declaration inside another class.
+class _ImportOptions {
+  final bool importAccounts;
+  final bool importConferences;
+  final bool importDepartments;
+  final bool importReminders;
+  final bool importSettings;
+  final String mergeOrReplace;
+  final bool importVault;
+  final bool importLicense;
+  const _ImportOptions({
+    required this.importAccounts,
+    required this.importConferences,
+    required this.importDepartments,
+    required this.importReminders,
+    required this.importSettings,
+    required this.mergeOrReplace,
+    required this.importVault,
+    required this.importLicense,
+  });
 }
