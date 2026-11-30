@@ -109,6 +109,76 @@ jobs:
           storeFile=turkbot-release.jks
           EOF
           ls -l android/app/turkbot-release.jks android/key.properties
+      - name: Configure release signing in generated build file
+        working-directory: android
+        run: |
+          python3 << 'EOF'
+          import os, sys
+          # The flutter create template signs release builds with the DEBUG key
+          # (buildTypes.release.signingConfig = signingConfigs.debug). A
+          # key.properties file alone does nothing -- the generated build file
+          # must load it and point release at a release signing config.
+          kts = 'android/app/build.gradle.kts'
+          groovy = 'android/app/build.gradle'
+          if os.path.exists(kts):
+              p, is_kts = kts, True
+          elif os.path.exists(groovy):
+              p, is_kts = groovy, False
+          else:
+              print('No android/app/build.gradle.kts or build.gradle found', file=sys.stderr)
+              sys.exit(1)
+          s = open(p).read()
+          if 'android {' not in s:
+              print('No "android {" block in ' + p, file=sys.stderr)
+              sys.exit(1)
+          if is_kts:
+              if 'import java.util.Properties' not in s:
+                  s = 'import java.util.Properties\nimport java.io.FileInputStream\n' + s
+              if 'keystoreProperties' not in s:
+                  loader = ('val keystoreProperties = Properties()\n'
+                            'val keystorePropertiesFile = rootProject.file("key.properties")\n'
+                            'if (keystorePropertiesFile.exists()) {\n'
+                            '    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n'
+                            '}\n')
+                  s = s.replace('android {', loader + 'android {', 1)
+              if 'create("release")' not in s:
+                  signing = ('    signingConfigs {\n'
+                             '        create("release") {\n'
+                             '            keyAlias = keystoreProperties["keyAlias"] as String?\n'
+                             '            keyPassword = keystoreProperties["keyPassword"] as String?\n'
+                             '            storeFile = keystoreProperties["storeFile"]?.let { file(it) }\n'
+                             '            storePassword = keystoreProperties["storePassword"] as String?\n'
+                             '        }\n'
+                             '    }\n')
+                  s = s.replace('android {', 'android {\n' + signing, 1)
+              s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
+              ok = 'signingConfigs.getByName("release")' in s and 'keystoreProperties' in s
+          else:
+              if 'keystoreProperties' not in s:
+                  loader = ("def keystoreProperties = new Properties()\n"
+                            "def keystorePropertiesFile = rootProject.file('key.properties')\n"
+                            "if (keystorePropertiesFile.exists()) {\n"
+                            "    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))\n"
+                            "}\n")
+                  s = s.replace('android {', loader + 'android {', 1)
+              if "keystoreProperties['keyAlias']" not in s:
+                  signing = ("    signingConfigs {\n"
+                             "        release {\n"
+                             "            keyAlias keystoreProperties['keyAlias']\n"
+                             "            keyPassword keystoreProperties['keyPassword']\n"
+                             "            storeFile keystoreProperties['storeFile'] ? file(keystoreProperties['storeFile']) : null\n"
+                             "            storePassword keystoreProperties['storePassword']\n"
+                             "        }\n"
+                             "    }\n")
+                  s = s.replace('android {', 'android {\n' + signing, 1)
+              s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
+              ok = 'signingConfigs.release' in s and 'keystoreProperties' in s
+          if not ok:
+              print('Release signing patch did not apply to ' + p, file=sys.stderr)
+              sys.exit(1)
+          open(p, 'w').write(s)
+          print('Release signing configured in ' + p)
+          EOF
       - name: Build release APK
         working-directory: android
         run: flutter build apk --release
@@ -116,8 +186,18 @@ jobs:
         working-directory: android
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
-          jarsigner -verify "$APK" || { echo "APK is not signed" >&2; exit 1; }
-          keytool -printcert -jarfile "$APK" | grep -i "SHA256" || true
+          # jarsigner/keytool only see v1 (JAR) signatures; this build signs v2/v3 only.
+          # apksigner is the correct verifier. Fail unless the cert SHA-256 matches the release keystore.
+          APKSIGNER=""
+          for d in "$ANDROID_HOME" "$ANDROID_SDK_ROOT" "$HOME/Android/Sdk" "/usr/lib/android-sdk" "/opt/android-sdk"; do
+            [ -n "$d" ] || continue
+            f=$(ls "$d"/build-tools/*/apksigner 2>/dev/null | head -n 1)
+            [ -n "$f" ] && APKSIGNER="$f" && break
+          done
+          if [ -z "$APKSIGNER" ]; then echo "apksigner not found (checked ANDROID_HOME, ANDROID_SDK_ROOT, ~/Android/Sdk, /usr/lib/android-sdk, /opt/android-sdk)" >&2; exit 1; fi
+          echo "apksigner: $APKSIGNER"
+          "$APKSIGNER" verify --print-certs "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | grep -i "e249b5720c5c6a3e2a5f5aff1b729ecb823a32e373aca324d59667d94460f7bf" || { echo "APK is NOT signed with the release keystore (expected SHA-256 e249b5...)" >&2; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: aref-ai-hub-apk
