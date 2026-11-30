@@ -702,6 +702,34 @@ class _BlockedView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isCacheMiss = errorText.contains('ERR_CACHE_MISS');
+    // An HTTP error is the server answering (403/500) — its text
+    // is Persian ('خطای HTTP ...'), never a network timeout.
+    final isHttpError = errorText.startsWith('خطای HTTP');
+    // A network/timeout failure: the page never arrived. On a
+    // computer this usually means the app's traffic is not going
+    // through the VPN: the VPN may be in proxy mode with the
+    // system proxy off, split-tunnelling may exclude this app,
+    // or a phone hotspot does NOT route tethered traffic through
+    // the phone's VPN, so the PC goes direct and the filtered
+    // site times out. This is NOT the service blocking the
+    // in-app browser, so it must not say that.
+    final isNetworkTimeout = !isCacheMiss &&
+        !isHttpError &&
+        (errorText.contains('Timeout') ||
+            errorText.contains('ERR_TIMED_OUT') ||
+            errorText.contains('ERR_NAME_NOT_RESOLVED') ||
+            errorText.contains('ERR_INTERNET_DISCONNECTED') ||
+            errorText.contains('ERR_CONNECTION'));
+    final String headline;
+    if (isCacheMiss) {
+      headline =
+          'صفحه باز نشد. «تلاش دوباره» را بزنید یا در مرورگر خارجی باز کنید.';
+    } else if (isNetworkTimeout) {
+      headline =
+          'صفحه باز نشد (تایم‌اوت) — به نظر می‌رسد ترافیک اپ از فیلترشکن رد نمی‌شود. در تنظیمات فیلترشکن کامپیوتر، حالت System Proxy یا TUN را روشن کنید (یا TurkBot را به لیست برنامه‌ها اضافه کنید). اگر با هات‌اسپات گوشی وصل هستید، فیلترشکن گوشی ترافیک کامپیوتر را پوشش نمی‌دهد.';
+    } else {
+      headline = 'این سرویس نمایش درون‌برنامه‌ای را مسدود کرده است.';
+    }
     return Container(
       color: Theme.of(context).scaffoldBackgroundColor,
       child: Center(
@@ -711,9 +739,7 @@ class _BlockedView extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                isCacheMiss
-                    ? 'صفحه باز نشد. «تلاش دوباره» را بزنید یا در مرورگر خارجی باز کنید.'
-                    : 'این سرویس نمایش درون‌برنامه‌ای را مسدود کرده است.',
+                headline,
                 textAlign: TextAlign.center,
               ),
               if (errorText.isNotEmpty) ...[
