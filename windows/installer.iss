@@ -9,6 +9,7 @@
 [Setup]
 AppName=TurkBot
 AppVersion=0.1.0
+AppId={{62C80506-4E5E-4590-A333-F227742F28CE}}
 PrivilegesRequired=admin
 DefaultDirName={autopf}\TurkBot
 DefaultGroupName=TurkBot
