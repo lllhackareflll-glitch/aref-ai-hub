@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'screens/license_screen.dart';
 import 'screens/messenger_screen.dart';
 import 'services/license_service.dart';
+import 'services/proxy_service.dart';
 import 'services/trial_service.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
@@ -13,6 +14,12 @@ import 'services/trial_service.dart';
 /// and uncaught async errors fall back to a startup error screen
 /// with the error text and a retry button.
 void main() {
+  // If the user enabled the VPN's local proxy (Settings →
+  // پروکسی فیلترشکن), hand it to WebView2 before any WebView is
+  // created, so the in-app browser uses the VPN even when the VPN
+  // has no System Proxy / TUN mode. Never throws and never blocks
+  // startup: a failure only means the proxy is not applied.
+  ProxyService.applyToWebView2();
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return _StartupErrorView(details: details);
   };
