@@ -192,13 +192,19 @@ assistant for the private bot file — it is kept outside the repo.
 Without a license, the user gets **30 minutes of free use per
 calendar day** (local date), on the phone and on the computer
 (`TrialService`, `android/lib/services/trial_service.dart`).
-Only foreground use counts (the app actually open); the
-remaining time is shown as a countdown banner on the dashboard
-(mm:ss), and tapping it opens the License screen. When today's
-30 minutes are used up, the app locks until tomorrow — or until
-a license is bought for unlimited use. The used-seconds counter
-is stored per day (`turkbot_trial_used_date`): at midnight local
-time it resets and a fresh 30 minutes begin.
+The 30 minutes are a WALL-CLOCK window: the countdown starts
+the first time the app is opened without a license today and
+keeps running even if the app is closed or the user leaves —
+exiting does NOT pause it. The remaining time is shown as a
+countdown banner on the dashboard (mm:ss), and tapping it opens
+the License screen. When today's 30 minutes are used up, the
+app locks (License screen, no way back without a license) until
+tomorrow, and the user is notified: an in-app notification
+("the free plan ended — the next 30 minutes arrive at
+midnight") plus the same message on the License screen. The
+window start is stored per day (`turkbot_trial_window_date` +
+`turkbot_trial_window_start`): at midnight local time it resets
+and a fresh 30 minutes begin.
 
 **How it is enforced (two layers):**
 
