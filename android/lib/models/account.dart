@@ -56,6 +56,12 @@ class AgentAccount {
   /// settings or from a template). Shown in the chat header
   /// greeting and in the agent's profile — never sent anywhere.
   final String? instructions;
+  /// Per-account location choice for this account's workspace
+  /// (see GeoSpoofSettings.presetLabels). Null = follow the
+  /// global geo setting; 'off' = no spoof (the site sees the
+  /// real location, so e.g. WhatsApp defaults to the user's own
+  /// country instead of America). Stored in the account JSON.
+  final String? geoPreset;
 
   /// Stable, isolated browser-profile name for this account.
   ///
@@ -116,6 +122,7 @@ class AgentAccount {
     this.unread = false,
     this.avatarColor,
     this.instructions,
+    this.geoPreset,
   });
 
   AgentAccount copyWith({
@@ -135,11 +142,13 @@ class AgentAccount {
     bool? unread,
     int? avatarColor,
     String? instructions,
+    String? geoPreset,
     bool clearModel = false,
     bool clearDepartment = false,
     bool clearAvatarColor = false,
     bool clearInstructions = false,
     bool clearWebsiteUrl = false,
+    bool clearGeoPreset = false,
   }) =>
       AgentAccount(
         id: id,
@@ -163,6 +172,8 @@ class AgentAccount {
             clearAvatarColor ? null : (avatarColor ?? this.avatarColor),
         instructions:
             clearInstructions ? null : (instructions ?? this.instructions),
+        geoPreset:
+            clearGeoPreset ? null : (geoPreset ?? this.geoPreset),
       );
 
   /// Lenient decode: wrong-typed or missing optional fields fall
@@ -196,6 +207,7 @@ class AgentAccount {
       unread: safeBool(j['unread']),
       avatarColor: safeIntOrNull(j['avatar_color']),
       instructions: (j['instructions'] as Object?)?.toString(),
+      geoPreset: (j['geo_preset'] as Object?)?.toString(),
     );
   }
 
@@ -217,5 +229,6 @@ class AgentAccount {
         'unread': unread,
         'avatar_color': avatarColor,
         'instructions': instructions,
+        'geo_preset': geoPreset,
       };
 }
