@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:webview_all/webview_all.dart';
 
+import 'notification_service.dart';
+import 'safe_decode.dart';
 import 'thread_service.dart';
 
 /// §1 — auto-save on entering / returning from a workspace
@@ -101,10 +103,14 @@ class WorkspaceCaptureService {
 
   /// Read the page once and save anything new to the agent's
   /// thread. Returns true when at least one message was saved.
-  /// Silent on every failure path.
+  /// Silent on every failure path. A newly saved AGENT reply
+  /// also raises a message notification (phone-shade model:
+  /// it stays until the user reads it) — the user's own
+  /// message never notifies.
   static Future<bool> captureOnce(
     WebViewController controller, {
     required String agentId,
+    String? accountName,
   }) async {
     try {
       final cap = await readPage(controller);
@@ -150,12 +156,33 @@ class WorkspaceCaptureService {
         );
       }
       if (assistantText != null) {
-        saved |= await _saveNew(
+        final savedReply = await _saveNew(
           store,
           agentId: agentId,
           role: 'agent',
           text: assistantText,
         );
+        saved |= savedReply;
+        if (savedReply) {
+          // A new reply arrived — notify, best-effort and
+          // silent: a notification failure must never break
+          // the capture. The body is an excerpt (300 chars),
+          // the full reply lives in the thread.
+          try {
+            final excerpt = assistantText.trim();
+            await NotificationService().add(AppNotification(
+              id: newId('notif'),
+              accountId: agentId,
+              accountName: (accountName ?? '').trim().isEmpty
+                  ? 'ایجنت'
+                  : accountName!.trim(),
+              body: excerpt.length > 300
+                  ? '${excerpt.substring(0, 300)}…'
+                  : excerpt,
+              createdAt: DateTime.now(),
+            ));
+          } catch (_) {}
+        }
       }
       return saved;
     } catch (_) {

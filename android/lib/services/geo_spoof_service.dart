@@ -44,6 +44,126 @@ class GeoSpoofSettings {
   window.__turkbotGeoSpoof = true;
 })();
 ''';
+
+  /// Per-account fake location (stored on the account as
+  /// `geo_preset`). Null = follow the global setting. 'off' = no
+  /// spoof for this account (the site sees the real location, so
+  /// e.g. WhatsApp defaults to the user's own country instead
+  /// of America). Any other key is a country below — the user
+  /// picks the country when adding the account (e.g. Rubika)
+  /// and saves it, so each app can have its own fake location
+  /// to get around that app's region limits.
+  ///
+  /// HONEST SCOPE: this spoofs GPS coordinates only. A site that
+  /// checks the IP address still sees the VPN/proxy IP, not this
+  /// country — so it helps where the app uses GPS, not where it
+  /// uses IP geolocation.
+  static const Map<String, String> presetLabels = {
+    'off': 'خاموش (موقعیت واقعی)',
+    'ir': 'ایران — تهران',
+    'us-ny': 'آمریکا — نیویورک',
+    'us-tx': 'آمریکا — تگزاس',
+    'us-ca': 'آمریکا — کالیفرنیا',
+    'gb': 'انگلستان — لندن',
+    'ae': 'امارات — دبی',
+    'sa': 'عربستان — ریاض',
+    'qa': 'قطر — دوحه',
+    'tr': 'ترکیه — استانبول',
+    'iq': 'عراق — بغداد',
+    'af': 'افغانستان — کابل',
+    'pk': 'پاکستان — کراچی',
+    'de': 'آلمان — برلین',
+    'fr': 'فرانسه — پاریس',
+    'nl': 'هلند — آمستردام',
+    'ch': 'سوئیس — زوریخ',
+    'it': 'ایتالیا — رم',
+    'es': 'اسپانیا — مادرید',
+    'se': 'سوئد — استکهلم',
+    'pl': 'لهستان — ورشو',
+    'ua': 'اوکراین — کیف',
+    'ru': 'روسیه — مسکو',
+    'ca': 'کانادا — تورنتو',
+    'br': 'برزیل — سائو پائولو',
+    'cn': 'چین — پکن',
+    'jp': 'ژاپن — توکیو',
+    'kr': 'کره جنوبی — سئول',
+    'in': 'هند — بمبئی',
+    'au': 'استرالیا — سیدنی',
+    'eg': 'مصر — قاهره',
+  };
+
+  /// Coordinates for each per-account preset key above.
+  static const Map<String, (double, double)> presetCoords = {
+    'ir': (35.6892, 51.3890),
+    'us-ny': (40.7128, -74.0060),
+    'us-tx': (31.0, -100.0),
+    'us-ca': (34.0522, -118.2437),
+    'gb': (51.5074, -0.1278),
+    'ae': (25.2048, 55.2708),
+    'sa': (24.7136, 46.6753),
+    'qa': (25.2854, 51.5310),
+    'tr': (41.0082, 28.9784),
+    'iq': (33.3152, 44.3661),
+    'af': (34.5553, 69.2075),
+    'pk': (24.8607, 67.0011),
+    'de': (52.5200, 13.4050),
+    'fr': (48.8566, 2.3522),
+    'nl': (52.3676, 4.9041),
+    'ch': (47.3769, 8.5417),
+    'it': (41.9028, 12.4964),
+    'es': (40.4168, -3.7038),
+    'se': (59.3293, 18.0686),
+    'pl': (52.2297, 21.0122),
+    'ua': (50.4501, 30.5234),
+    'ru': (55.7558, 37.6173),
+    'ca': (43.6532, -79.3832),
+    'br': (-23.5505, -46.6333),
+    'cn': (39.9042, 116.4074),
+    'jp': (35.6762, 139.6503),
+    'kr': (37.5665, 126.9780),
+    'in': (19.0760, 72.8777),
+    'au': (-33.8688, 151.2093),
+    'eg': (30.0444, 31.2357),
+  };
+
+  /// Settings for one per-account preset key. Unknown keys fall
+  /// back to no spoof rather than a wrong country.
+  static GeoSpoofSettings presetSettings(String preset) {
+    if (preset == 'off') return const GeoSpoofSettings(enabled: false);
+    final c = presetCoords[preset];
+    if (c == null) {
+      // Back-compat for the short-lived 5-preset keys.
+      switch (preset) {
+        case 'tehran':
+          return const GeoSpoofSettings(
+              enabled: true, latitude: 35.6892, longitude: 51.3890);
+        case 'newyork':
+          return const GeoSpoofSettings(
+              enabled: true, latitude: 40.7128, longitude: -74.0060);
+        case 'texas':
+          return const GeoSpoofSettings(
+              enabled: true, latitude: 31.0, longitude: -100.0);
+        case 'london':
+          return const GeoSpoofSettings(
+              enabled: true, latitude: 51.5074, longitude: -0.1278);
+        case 'dubai':
+          return const GeoSpoofSettings(
+              enabled: true, latitude: 25.2048, longitude: 55.2708);
+        default:
+          return const GeoSpoofSettings(enabled: false);
+      }
+    }
+    return GeoSpoofSettings(
+        enabled: true, latitude: c.$1, longitude: c.$2);
+  }
+
+  /// Effective geo settings for an account: its own preset wins;
+  /// a null preset falls back to the global setting.
+  static GeoSpoofSettings effectiveFor(
+      String? preset, GeoSpoofSettings global) {
+    if (preset == null) return global;
+    return presetSettings(preset);
+  }
 }
 
 /// Handy presets. Default is the user's home region: Texas, USA.
