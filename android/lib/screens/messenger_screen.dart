@@ -147,6 +147,11 @@ class _MessengerScreenState extends State<MessengerScreen> {
   Announcement? _announcement;
   static const _storage = FlutterSecureStorage();
   static const _dismissedKey = 'turkbot_announcement_dismissed';
+  /// Auto-hide the announcement banner 2 minutes after it is
+  /// shown (the user asked: once read, it should disappear
+  /// instead of sitting on the home page). The timer is
+  /// cancelled on manual dismiss and on dispose.
+  Timer? _announcementTimer;
 
   bool get _isWide => MediaQuery.of(context).size.width >= 700;
 
@@ -193,21 +198,24 @@ class _MessengerScreenState extends State<MessengerScreen> {
   @override
   void dispose() {
     _trialTimer?.cancel();
+    _announcementTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  /// Counts the trial down. At zero the timer stops and the app
-  /// locks (via [widget.onTrialExpired]).
+  /// Counts the trial down. At zero the timer stops, the user is
+  /// notified (in-app notification: when the free plan comes
+  /// back) and the app locks (via [widget.onTrialExpired]).
   /// - Ticks every 5s, not 1s: a 1s countdown does not need a
   ///   full-screen setState + storage read (L13).
   /// - In-flight guard + try/catch: overlapping ticks cannot pile
   ///   up, and a storage throw can no longer reach the zone error
   ///   screen (L13/D3).
-  /// - Each tick records 5 foreground seconds (D33): the plan
-  ///   expires after 30 minutes of USE today, not 30 minutes of
-  ///   wall-clock from first launch; tomorrow a fresh 30 minutes
-  ///   begin.
+  /// - The plan is a WALL-CLOCK window (TrialService): it runs
+  ///   from the first open of the day and keeps running while
+  ///   the app is closed. Each tick still records 5 foreground
+  ///   seconds (the accumulator is a floor for the remaining
+  ///   time), but the countdown itself no longer pauses on exit.
   bool _trialTickRunning = false;
 
   Future<void> _startTrialTimer() async {
@@ -215,6 +223,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
     if (!mounted) return;
     setState(() => _trialRemaining = remaining);
     if (remaining <= 0) {
+      await TrialService.recordTrialEndedNotification();
       widget.onTrialExpired?.call();
       return;
     }
@@ -228,6 +237,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
         if (!mounted) return;
         if (left <= 0) {
           _trialTimer?.cancel();
+          await TrialService.recordTrialEndedNotification();
           widget.onTrialExpired?.call();
           return;
         }
@@ -368,6 +378,13 @@ class _MessengerScreenState extends State<MessengerScreen> {
       final dismissed = await _storage.read(key: _dismissedKey);
       if (dismissed == a.id || !mounted) return;
       setState(() => _announcement = a);
+      // Auto-hide 2 minutes after the banner is shown: once the
+      // user has read it, it should disappear instead of sitting
+      // on the home page. Dismissing stores the id, so the same
+      // announcement never comes back.
+      _announcementTimer?.cancel();
+      _announcementTimer =
+          Timer(const Duration(minutes: 2), () => _dismissAnnouncement());
       _refreshBrief();
     } catch (_) {
       // No banner — the shell works without it.
@@ -377,6 +394,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// Dismiss the banner and remember its id, so the same
   /// announcement is not shown again.
   Future<void> _dismissAnnouncement() async {
+    _announcementTimer?.cancel();
     final a = _announcement;
     if (a != null) {
       await _storage.write(key: _dismissedKey, value: a.id);
@@ -2577,7 +2595,12 @@ class _MessengerScreenState extends State<MessengerScreen> {
       title = 'پلن رایگان روزانه';
       final expiredNote =
           (lic != null && lic.expired) ? ' • لایسنس قبلی منقضی شده' : '';
-      sub = '$_trialClock مانده امروز$expiredNote';
+      // When today's 30 minutes are used up, say so plainly
+      // and when the next 30 minutes arrive (midnight), instead
+      // of a bare 00:00.
+      sub = _trialRemaining <= 0
+          ? 'تموم شد — فردا ساعت ۱۲ شب ۳۰ دقیقه تازه$expiredNote'
+          : '$_trialClock مانده امروز$expiredNote';
       icon = Icons.timer_outlined;
     }
     return InkWell(

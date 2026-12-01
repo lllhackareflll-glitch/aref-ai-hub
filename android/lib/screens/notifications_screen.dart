@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../models/account.dart';
 import '../services/api_client.dart';
 import '../services/notification_service.dart';
+import '../services/trial_service.dart';
 import 'agent_chat_screen.dart';
+import 'license_screen.dart';
 import 'purple_style.dart';
 
 /// Message notifications — the phone-notification-shade page for
@@ -69,6 +71,20 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Future<void> _open(AppNotification n) async {
     await NotificationService().markRead(n.id);
+    // System notifications (e.g. "free plan ended", accountId
+    // 'system') have no account chat — tapping one opens the
+    // license screen so the user can get a license.
+    if (n.accountId == TrialService.endedNotificationAccountId) {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+            builder: (_) => LicenseScreen(onActivated: () async {
+                  await _load();
+                })),
+      );
+      await _load();
+      return;
+    }
     final account = _accounts[n.accountId];
     if (account == null) {
       if (mounted) {

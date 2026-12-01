@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/license_service.dart';
 import '../services/remote_config_service.dart';
+import '../services/trial_service.dart';
 import 'guide_screen.dart';
 import 'purple_style.dart';
 
@@ -37,6 +38,9 @@ class _LicenseScreenState extends State<LicenseScreen> {
   final _keyController = TextEditingController();
   String? _error;
   String? _expiredInfo;
+  /// Shown when today's 30-minute free plan is used up: the
+  /// plan ended and when the next 30 minutes arrive (midnight).
+  String? _trialEndedInfo;
   String _deviceId = '';
   bool _busy = false;
 
@@ -113,6 +117,18 @@ class _LicenseScreenState extends State<LicenseScreen> {
         });
       }
     }
+    // Free plan ended today: say so and when it comes back, so
+    // the lock screen never leaves the user guessing.
+    try {
+      final remaining = await TrialService.trialRemainingSeconds();
+      final used = await TrialService.hasUsedTrial();
+      if (remaining <= 0 && used && mounted) {
+        setState(() {
+          _trialEndedInfo =
+              'پلن رایگان امروز تموم شد — ${TrialService.timeUntilMidnightLabel()} (فردا ساعت ۱۲ شب) ۳۰ دقیقه تازه می‌گیری. برای استفاده نامحدود لایسنس بگیر.';
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _activate() async {
@@ -513,6 +529,14 @@ class _LicenseScreenState extends State<LicenseScreen> {
                         const SizedBox(height: 12),
                         Text(
                           _expiredInfo!,
+                          style: const TextStyle(color: Color(0xFFFFB74D)),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                      if (_trialEndedInfo != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _trialEndedInfo!,
                           style: const TextStyle(color: Color(0xFFFFB74D)),
                           textAlign: TextAlign.center,
                         ),
