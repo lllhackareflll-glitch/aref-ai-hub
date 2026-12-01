@@ -5,19 +5,15 @@ import 'package:http/http.dart' as http;
 
 import 'license_service.dart';
 
-/// Online prices + promo announcements, fetched from the GitHub
-/// repo so the Telegram bot (VPN5G_IRBOT) can change them and the
-/// app picks the new values up automatically — no app rebuild.
+/// Online prices + promo announcements, fetched from the PUBLIC
+/// GitHub repo turkbot-config so the Telegram bot (VPN5G_IRBOT)
+/// can change them and the app picks the new values up
+/// automatically — no app rebuild. The config repo is public on
+/// purpose (it holds only prices + announcements, no code and no
+/// secrets), so the unauthenticated raw.githubusercontent.com
+/// fetch works. The main app repo (aref-ai-hub) stays private.
 ///
-/// WARNING (D9): the repo is currently PRIVATE, so the
-/// unauthenticated raw.githubusercontent.com fetch below is ALWAYS
-/// 404 and the fallback prices are ALWAYS shown. Until the repo
-/// (or just prices.json / announcements.json) is made public, the
-/// fetch is authenticated, or the files move to a public host the
-/// bot can update, "the bot changes prices, the app picks them
-/// up" does NOT work — do not claim it in the UI or docs.
-///
-/// Source files (repo root, branch main):
+/// Source files (turkbot-config repo root, branch main):
 /// - prices.json — plan code -> price string
 /// - announcements.json — one active promo message (or empty)
 ///
@@ -58,9 +54,9 @@ class Announcement {
 
 class RemoteConfigService {
   static const String _pricesUrl =
-      'https://raw.githubusercontent.com/lllhackareflll-glitch/aref-ai-hub/main/prices.json';
+      'https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/prices.json';
   static const String _announcementsUrl =
-      'https://raw.githubusercontent.com/lllhackareflll-glitch/aref-ai-hub/main/announcements.json';
+      'https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/announcements.json';
 
   static const Duration _timeout = Duration(seconds: 6);
 
