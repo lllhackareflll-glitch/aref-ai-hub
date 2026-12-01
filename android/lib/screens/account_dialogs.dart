@@ -46,18 +46,35 @@ class AccountDialogs {
       providerLabels.entries.where(
           (e) => providerInfoFor(e.key)?.kind != 'api');
 
-  /// Finding 55: a custom URL must start with https:// and
-  /// have a real host. For a named provider the host must match
-  /// that provider's own site; 'generic' accepts any https host.
+  /// The user only types a domain (e.g. `google.com`) — `https://`
+  /// is added behind the scenes. A typed `http://` is upgraded to
+  /// `https://`, matching the app's https-only rule. A full URL
+  /// pasted with its scheme is kept as-is.
+  static String _normalizeAccountUrl(String url) {
+    var u = url.trim();
+    if (u.isEmpty) return u;
+    if (u.startsWith('http://')) {
+      u = 'https://${u.substring('http://'.length)}';
+    } else if (!u.startsWith('https://')) {
+      u = 'https://$u';
+    }
+    return u;
+  }
+
+  /// Finding 55: a custom URL must have a real host. The user
+  /// only types the domain — the scheme is added by
+  /// [_normalizeAccountUrl] behind the scenes. For a named
+  /// provider the host must match that provider's own site;
+  /// 'generic' accepts any https host.
   /// Returns the error string, or null when the URL is valid.
   static String? _validateAccountUrl(String providerSlug, String url) {
-    final u = url.trim();
-    if (!u.startsWith('https://')) {
-      return 'آدرس باید با https:// شروع شود و متعلق به ارائه‌دهنده باشد';
+    final u = _normalizeAccountUrl(url);
+    if (u.isEmpty) {
+      return 'آدرس را وارد کنید — مثلاً google.com';
     }
     final host = Uri.tryParse(u)?.host ?? '';
-    if (host.isEmpty) {
-      return 'آدرس باید با https:// شروع شود و متعلق به ارائه‌دهنده باشد';
+    if (host.isEmpty || (!host.contains('.') && host != 'localhost')) {
+      return 'آدرس معتبر نیست — فقط نام دامنه را بنویسید، مثلاً google.com';
     }
     if (providerSlug != 'generic') {
       final expected =
@@ -65,7 +82,7 @@ class AccountDialogs {
       if (expected.isNotEmpty &&
           host != expected &&
           !host.endsWith('.$expected')) {
-        return 'آدرس باید با https:// شروع شود و متعلق به ارائه‌دهنده باشد';
+        return 'آدرس باید متعلق به ارائه‌دهنده باشد';
       }
     }
     return null;
@@ -168,7 +185,7 @@ class AccountDialogs {
                         controller: urlController,
                         decoration: const InputDecoration(
                           labelText: 'آدرس وب‌سایت',
-                          hintText: 'https://example.com',
+                          hintText: 'google.com',
                         ),
                         textDirection: TextDirection.ltr,
                         onChanged: (_) => setDialogState(() {}),
@@ -185,7 +202,7 @@ class AccountDialogs {
                       ],
                       const SizedBox(height: 8),
                       const Text(
-                        'هر سایتی را با آدرسش اضافه کنید — مثلاً جیمیل، تلگرام وب یا هر وب‌اپ دیگری. داخل TurkBot با پروفایل جداگانه خودش باز می‌شود.',
+                        'فقط نام دامنه را بنویسید — مثلاً google.com؛ https:// خودش پشت پرده اضافه می‌شود. هر سایتی را با آدرسش اضافه کنید — مثلاً جیمیل، تلگرام وب یا هر وب‌اپ دیگری. داخل TurkBot با پروفایل جداگانه خودش باز می‌شود.',
                         style: TextStyle(color: Colors.grey, fontSize: 12),
                       ),
                     ],
@@ -290,7 +307,9 @@ class AccountDialogs {
     }
     String? websiteUrl;
     if (provider == 'generic') {
-      websiteUrl = urlController.text.trim();
+      // The user typed only the domain — the scheme is added
+      // behind the scenes, so the stored URL is always https.
+      websiteUrl = _normalizeAccountUrl(urlController.text.trim());
       // Finding 55 (backstop — the dialog already enforces it):
       // https only, with a real host.
       final urlProblem = _validateAccountUrl(provider, websiteUrl);
@@ -411,7 +430,7 @@ class AccountDialogs {
                       controller: urlController,
                       decoration: const InputDecoration(
                         labelText: 'آدرس وب‌سایت',
-                        hintText: 'https://example.com',
+                        hintText: 'google.com',
                       ),
                       textDirection: TextDirection.ltr,
                     ),
@@ -559,7 +578,10 @@ class AccountDialogs {
                   }
                   String? websiteUrl = account.websiteUrl;
                   if (account.providerSlug == 'generic') {
-                    websiteUrl = urlController.text.trim();
+                    // The user typed only the domain — the scheme
+                    // is added behind the scenes.
+                    websiteUrl =
+                        _normalizeAccountUrl(urlController.text.trim());
                     final urlProblem = _validateAccountUrl(
                         account.providerSlug, websiteUrl);
                     if (urlProblem != null) {
