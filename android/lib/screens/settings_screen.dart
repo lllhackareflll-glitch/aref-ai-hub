@@ -42,7 +42,12 @@ class _Section {
   final String id;
   final String title;
   final IconData icon;
-  const _Section(this.id, this.title, this.icon);
+
+  /// Advanced sections are hidden in simple mode and only appear
+  /// when Advanced mode is on — so the toggle visibly changes
+  /// Settings instead of being just a button.
+  final bool advanced;
+  const _Section(this.id, this.title, this.icon, {this.advanced = false});
 }
 
 const _sections = <_Section>[
@@ -50,9 +55,10 @@ const _sections = <_Section>[
   _Section('computer', 'این کامپیوتر', Icons.computer),
   _Section('devices', 'دستگاه‌ها', Icons.devices),
   _Section('ai', 'هوش مصنوعی', Icons.smart_toy),
-  _Section('vault', 'صندوق', Icons.vpn_key),
+  _Section('vault', 'صندوق', Icons.vpn_key, advanced: true),
   _Section('branding', 'برندینگ', Icons.palette),
-  _Section('import-export', 'وارد و صادر کردن', Icons.import_export),
+  _Section('import-export', 'وارد و صادر کردن', Icons.import_export,
+      advanced: true),
   _Section('features', 'امکانات', Icons.tune),
   _Section('account', 'حساب شما', Icons.person),
   _Section('plan', 'پلن و پرداخت', Icons.card_membership),
@@ -108,6 +114,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _loaded = false;
 
   String _selectedSection = 'general';
+
+  /// Sections shown in the nav. Advanced sections (Vault,
+  /// Import/Export) appear only when Advanced mode is on — so
+  /// the toggle visibly changes Settings instead of being just
+  /// a button. The section content itself is never deleted,
+  /// only hidden.
+  List<_Section> get _visibleSections => _sections
+      .where((s) => !s.advanced || settings.advancedMode)
+      .toList();
 
   List<AgentAccount> _accounts = [];
   bool _accountsLoaded = false;
@@ -760,13 +775,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         subtitle: const Text(
-          'در حالت ساده همه ایجنت‌ها از مدل پیش‌فرض استفاده می‌کنند؛ در حالت پیشرفته انتخاب‌کننده مدل و گزینه‌های بیشتر نشان داده می‌شود.',
+          'حالت پیشرفته بخش‌های صندوق و وارد/صادر کردن را نشان می‌دهد و در چت ایجنت انتخاب‌کننده مدل را باز می‌کند؛ در حالت ساده فقط بخش‌های روزمره دیده می‌شود.',
           style: TextStyle(color: PurpleStyle.labelText, fontSize: 11),
         ),
         value: settings.advancedMode,
         activeColor: PurpleStyle.accent,
         onChanged: (v) async {
           await _updateSettings(settings.copyWith(advancedMode: v));
+          // Turning advanced off while an advanced section is
+          // open must not leave the content showing a hidden
+          // section — fall back to General.
+          if (!v) {
+            final hidden = _sections
+                .where((s) => s.advanced)
+                .map((s) => s.id)
+                .contains(_selectedSection);
+            if (hidden) _selectedSection = 'general';
+          }
           refresh();
         },
       ),
@@ -854,7 +879,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         Expanded(
                           child: ListView(
                             padding: const EdgeInsets.symmetric(vertical: 8),
-                            children: _sections
+                            children: _visibleSections
                                 .map((s) => _navTile(s, wide: true))
                                 .toList(),
                           ),
@@ -906,7 +931,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : ListView(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 children:
-                    _sections.map((s) => _navTile(s, wide: false)).toList(),
+                    _visibleSections.map((s) => _navTile(s, wide: false)).toList(),
               ),
       ),
     );

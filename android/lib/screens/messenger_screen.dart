@@ -16,6 +16,8 @@ import '../services/api_client.dart';
 import '../services/brief_service.dart';
 import '../services/department_service.dart';
 import '../services/import_export_service.dart';
+import '../services/license_service.dart';
+import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../services/remote_config_service.dart';
@@ -37,6 +39,7 @@ import 'extensions_screen.dart';
 import 'geo_settings_screen.dart';
 import 'guide_screen.dart';
 import 'license_screen.dart';
+import 'notifications_screen.dart';
 import 'permissions_screen.dart';
 import 'profile_screen.dart';
 import 'published_apps_screen.dart';
@@ -130,6 +133,13 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// Trial countdown (seconds left). Only used in trial mode.
   int _trialRemaining = TrialService.trialDuration.inSeconds;
   Timer? _trialTimer;
+
+  /// The stored license (validated), or null when no key was ever
+  /// activated. Drives the plan card at the top of the home page.
+  LicenseResult? _license;
+
+  /// Unread message notifications (badge on the home bell).
+  int _unreadNotifications = 0;
 
   /// Promo announcement from the bot (announcements.json in the
   /// repo). Null when there is none, or when the user dismissed
@@ -245,9 +255,11 @@ class _MessengerScreenState extends State<MessengerScreen> {
     List<ActivityEntry> act = [];
     List<Reminder> rems = [];
     AppSettings s = const AppSettings();
-    // The 6 loads are independent: run them in parallel with
+    LicenseResult? lic;
+    int unreadNotifs = 0;
+    // The 8 loads are independent: run them in parallel with
     // Future.wait so the sidebar opens fast instead of waiting
-    // for 6 sequential awaits. Each keeps its own try/catch, so
+    // for 8 sequential awaits. Each keeps its own try/catch, so
     // one failing source does not fail the others (same as before,
     // just parallel).
     await Future.wait([
@@ -281,6 +293,16 @@ class _MessengerScreenState extends State<MessengerScreen> {
           s = await AppSettingsStore().load();
         } catch (_) {}
       }(),
+      () async {
+        try {
+          lic = await LicenseService().storedLicense();
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          unreadNotifs = await NotificationService().unreadCount();
+        } catch (_) {}
+      }(),
     ]);
     // One bulk read of the threads blob (L9, reuses E05): N
     // parallel lastMessage() calls each re-read + re-parsed it.
@@ -296,6 +318,8 @@ class _MessengerScreenState extends State<MessengerScreen> {
       activities = act;
       reminders = rems;
       settings = s;
+      _license = lic;
+      _unreadNotifications = unreadNotifs;
       lastMessages = lasts;
       _recomputeStats(acc, conf);
       if (_selectedAgentId != null &&
@@ -2229,14 +2253,14 @@ class _MessengerScreenState extends State<MessengerScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       children: [
+        // Plan status FIRST, at the top of the home page: which
+        // plan the user is on and how much time is left.
+        _planCard(),
+        const SizedBox(height: 12),
         _homeHeader(),
         if (_announcement != null) ...[
           const SizedBox(height: 12),
           _announcementBanner(),
-        ],
-        if (widget.trialMode) ...[
-          const SizedBox(height: 12),
-          _trialBanner(),
         ],
         if (briefItems.isNotEmpty) ...[
           const SizedBox(height: 20),
@@ -2525,26 +2549,75 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// Trial countdown banner (trial mode only): remaining time in
   /// mm:ss + a hint to get a license. Tapping opens the license
   /// screen (via [widget.onGoToLicense]).
-  Widget _trialBanner() {
+  /// Plan status at the TOP of the home page: which plan the user
+  /// is on and how much time is left. Free daily plan shows the
+  /// live countdown (ticked every 5s by the trial timer); a
+  /// license shows its plan name and days left (lifetime shows
+  /// no expiry). An expired stored license is noted, and the
+  /// free plan is what actually applies. Tapping opens the
+  /// license / plan screen.
+  Widget _planCard() {
+    final lic = _license;
+    final licensed =
+        lic != null && lic.valid && !lic.expired && lic.expiry != null;
+    final bool lifetime = licensed && lic!.plan == '9';
+    final String title;
+    final String sub;
+    final IconData icon;
+    if (licensed) {
+      title = 'لایسنس ${LicenseService.planDisplayName(lic!.plan ?? '')}';
+      if (lifetime) {
+        sub = 'دائمی — بدون انقضا';
+      } else {
+        final days = lic.expiry!.difference(DateTime.now()).inDays;
+        sub = days <= 0 ? 'امروز منقضی می‌شود' : '$days روز مانده';
+      }
+      icon = Icons.verified_outlined;
+    } else {
+      title = 'پلن رایگان روزانه';
+      final expiredNote =
+          (lic != null && lic.expired) ? ' • لایسنس قبلی منقضی شده' : '';
+      sub = '$_trialClock مانده امروز$expiredNote';
+      icon = Icons.timer_outlined;
+    }
     return InkWell(
       borderRadius: BorderRadius.circular(PurpleStyle.cardRadius),
-      onTap: widget.onGoToLicense,
+      onTap: () {
+        if (widget.onGoToLicense != null) {
+          widget.onGoToLicense!();
+        } else {
+          _pushAndReload(LicenseScreen());
+        }
+      },
       child: Container(
         padding:
             const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: PurpleStyle.glass(),
         child: Row(
           children: [
-            const Icon(Icons.timer_outlined,
-                color: PurpleStyle.lavender),
+            Icon(icon, color: PurpleStyle.lavender),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                'استفاده رایگان امروز — $_trialClock مانده؛ برای ادامه لایسنس بگیرید',
-                style: const TextStyle(
-                  color: PurpleStyle.titleText,
-                  fontSize: 13,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: PurpleStyle.titleText,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    sub,
+                    style: const TextStyle(
+                      color: PurpleStyle.labelText,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               ),
             ),
             const Icon(Icons.chevron_left,
@@ -2602,6 +2675,46 @@ class _MessengerScreenState extends State<MessengerScreen> {
               ),
             ],
           ),
+        ),
+        // Message notifications bell with the unread count:
+        // tapping opens the notification shade (grouped per app);
+        // the badge clears when the messages are read.
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.notifications,
+                  color: PurpleStyle.labelText),
+              tooltip: 'اعلان‌های پیام',
+              onPressed: () =>
+                  _pushAndReload(const NotificationsScreen()),
+            ),
+            if (_unreadNotifications > 0)
+              Positioned(
+                right: 6,
+                top: 6,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: Colors.red,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  constraints: const BoxConstraints(minWidth: 18),
+                  child: Text(
+                    _unreadNotifications > 99
+                        ? '99+'
+                        : '$_unreadNotifications',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
         IconButton(
           icon: const Icon(Icons.notifications_none,

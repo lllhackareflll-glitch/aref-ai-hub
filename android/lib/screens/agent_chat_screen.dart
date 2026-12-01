@@ -3,12 +3,14 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/account.dart';
 import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/brief_service.dart';
+import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
@@ -110,6 +112,29 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   }
 
   @override
+  void didUpdateWidget(AgentChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _reloadSettingsIfChanged();
+  }
+
+  /// The chat loads settings once in [_load]. When the user flips
+  /// Advanced mode in Settings and comes back to an already-open
+  /// chat (the wide layout keeps it alive in the main pane), the
+  /// model chip would stay hidden until the chat is reopened.
+  /// Re-read settings on every parent rebuild and apply them
+  /// when Advanced mode actually changed — setState only then,
+  /// so there is no rebuild loop.
+  Future<void> _reloadSettingsIfChanged() async {
+    try {
+      final fresh = await AppSettingsStore().load();
+      if (!mounted) return;
+      if (fresh.advancedMode != _settings.advancedMode) {
+        setState(() => _settings = fresh);
+      }
+    } catch (_) {}
+  }
+
+  @override
   void dispose() {
     _composerController.dispose();
     _composerFocus.dispose();
@@ -128,6 +153,12 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       // the messages are even shown (finding 5).
       final settings = await AppSettingsStore().load();
       await _reloadMessages();
+      // Opening the chat means its replies were read: clear
+      // this account's message notifications (best-effort).
+      try {
+        await NotificationService()
+            .markAllReadForAccount(_account.id);
+      } catch (_) {}
       await _reloadModel();
       if (!mounted) return;
       setState(() => _settings = settings);
@@ -814,6 +845,95 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     }
   }
 
+  /// A chat attachment is tappable: open it with the system's
+  /// default app, or save a copy to a storage location the user
+  /// picks (the system save dialog). A legacy name-only message
+  /// (no stored path) has nothing to open — say so honestly
+  /// instead of failing silently.
+  Future<void> _onAttachmentTap(ChatMessage m) async {
+    final name = m.attachmentName;
+    final path = m.attachmentPath;
+    if (name == null) return;
+    if (path == null || path.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('این فایل ذخیره نشده است — فقط نامش هست.')),
+        );
+      }
+      return;
+    }
+    final file = File(path);
+    if (!await file.exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('فایل پیدا نشد.')),
+        );
+      }
+      return;
+    }
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+          content: const Text('با این فایل چه کار کنم؟'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'open'),
+              child: const Text('باز کردن'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'save'),
+              child: const Text('ذخیره در...'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('لغو'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+    if (action == 'open') {
+      final result = await OpenFilex.open(path);
+      if (!mounted) return;
+      if (result.type != ResultType.done) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(
+                  'باز کردن فایل انجام نشد: ${result.message}')),
+        );
+      }
+      return;
+    }
+    // Save a copy to a location the user picks.
+    try {
+      final dest = await FilePicker.platform.saveFile(
+        dialogTitle: 'ذخیره فایل',
+        fileName: name,
+      );
+      if (dest == null) return; // The user cancelled.
+      await file.copy(dest);
+      if (!mounted) return;
+      final saved = await File(dest).exists();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(saved
+                ? 'فایل ذخیره شد.'
+                : 'ذخیره فایل انجام نشد.')),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره فایل انجام نشد.')),
+        );
+      }
+    }
+  }
+
   Future<void> _showMicSheet() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -1321,21 +1441,31 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
           ),
           if (m.attachmentName != null) ...[
             const SizedBox(height: 6),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.attach_file,
-                    size: 14, color: Colors.white70),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    m.attachmentName!,
-                    style: const TextStyle(
-                        color: Colors.white70, fontSize: 12),
-                    overflow: TextOverflow.ellipsis,
+            // The attachment is tappable: open it with the
+            // system's default app, or save a copy to a
+            // location the user picks.
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _onAttachmentTap(m),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.attach_file,
+                      size: 14, color: Colors.white70),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      m.attachmentName!,
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 12),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  const Icon(Icons.open_in_new,
+                      size: 12, color: Colors.white54),
+                ],
+              ),
             ),
           ],
         ],

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -297,7 +298,13 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// start/finish). [_init] calls it once at startup as today.
   Future<void> _applyRuntimeSettings() async {
     try {
-      final geo = await GeoSpoofStore().load();
+      final global = await GeoSpoofStore().load();
+      // Per-account location wins (e.g. WhatsApp set to 'off' so
+      // the site sees the real location and its country picker
+      // defaults to the user's own country, not America); a null
+      // preset falls back to the global setting.
+      final geo =
+          GeoSpoofSettings.effectiveFor(widget.account.geoPreset, global);
       _injectJs = [
         if (widget.account.blockWebRtc) _webRtcBlockJs,
         if (geo.enabled) geo.toJs(),
@@ -685,16 +692,26 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       onDownloadResult: (result) {
         if (!mounted) return;
         // Finding 41: say plainly whether the download landed or
-        // failed — never swallow the outcome.
+        // failed — never swallow the outcome. On success the
+        // SnackBar offers "save to...": the platform default puts
+        // the file in Downloads, and this copies it to a storage
+        // location the user picks.
         final failed = result.status.name.toLowerCase().contains('fail') ||
             result.status.name.toLowerCase().contains('cancel');
+        final path = result.path ?? '';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               failed
                   ? 'دانلود انجام نشد.'
-                  : 'دانلود ذخیره شد: ${result.path ?? ''}',
+                  : 'دانلود ذخیره شد: $path',
             ),
+            action: (!failed && path.isNotEmpty)
+                ? SnackBarAction(
+                    label: 'ذخیره در...',
+                    onPressed: () => _saveDownloadedFile(path),
+                  )
+                : null,
           ),
         );
       },
@@ -715,6 +732,45 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       // No custom file selector on this engine: the platform
       // default applies (Windows WebView2 shows its own file
       // dialog; an older Android WebView may ignore the tap).
+    }
+  }
+
+  /// Save a downloaded file to a storage location the user picks:
+  /// the platform default puts the download in Downloads, and
+  /// this copies it to the folder the user chooses in the system
+  /// save dialog. Verifies the copy before claiming success.
+  Future<void> _saveDownloadedFile(String sourcePath) async {
+    final source = File(sourcePath);
+    if (!await source.exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('فایل دانلودشده پیدا نشد.')),
+        );
+      }
+      return;
+    }
+    final name = sourcePath.split('/').last.split('\\').last;
+    try {
+      final dest = await FilePicker.platform.saveFile(
+        dialogTitle: 'ذخیره فایل',
+        fileName: name.isEmpty ? 'download' : name,
+      );
+      if (dest == null) return; // The user cancelled.
+      await source.copy(dest);
+      if (!mounted) return;
+      final saved = await File(dest).exists();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(saved
+                ? 'فایل ذخیره شد.'
+                : 'ذخیره فایل انجام نشد.')),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره فایل انجام نشد.')),
+        );
+      }
     }
   }
 
@@ -1013,6 +1069,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       return await WorkspaceCaptureService.captureOnce(
         controller,
         agentId: widget.account.id,
+        accountName: widget.account.displayName,
       ).timeout(const Duration(seconds: 10));
     } catch (_) {
       return false;

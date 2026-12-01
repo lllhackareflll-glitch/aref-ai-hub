@@ -4,6 +4,7 @@ import '../models/account.dart';
 import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/department_service.dart';
+import '../services/geo_spoof_service.dart';
 import '../services/provider_urls.dart';
 import '../services/settings_service.dart';
 
@@ -107,6 +108,7 @@ class AccountDialogs {
             : 'muse';
     String? model;
     String? deptId = departmentId;
+    String? geoPreset;
     if (deptId != null && !departments.any((d) => d.id == deptId)) {
       deptId = null;
     }
@@ -245,6 +247,31 @@ class AccountDialogs {
                           setDialogState(() => deptId = v),
                     ),
                     const SizedBox(height: 12),
+                    DropdownButtonFormField<String?>(
+                      value: geoPreset,
+                      decoration: const InputDecoration(
+                          labelText: 'موقعیت'),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('پیش‌فرض (تنظیمات عمومی)'),
+                        ),
+                        for (final e
+                            in GeoSpoofSettings.presetLabels.entries)
+                          DropdownMenuItem<String?>(
+                            value: e.key,
+                            child: Text(e.value),
+                          ),
+                      ],
+                      onChanged: (v) =>
+                          setDialogState(() => geoPreset = v),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'موقعیت این حساب در مرورگر داخلی: «خاموش» یعنی سایت موقعیت واقعی را می‌بیند و منوی کشورش روی کشور خودتان می‌ایستد، نه آمریکا.',
+                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
+                    const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
                       value: browser,
                       decoration: const InputDecoration(
@@ -328,12 +355,13 @@ class AccountDialogs {
           region: settings.defaultRegion,
           browser: browser,
           requireVpn: requireVpn);
-      // createAccount has no model/department parameters, so they
-      // are applied with a second update right after creation.
+      // createAccount has no model/department/location
+      // parameters, so they are applied with a second update
+      // right after creation.
       AgentAccount account = created;
-      if (model != null || deptId != null) {
-        final updated =
-            created.copyWith(model: model, departmentId: deptId);
+      if (model != null || deptId != null || geoPreset != null) {
+        final updated = created.copyWith(
+            model: model, departmentId: deptId, geoPreset: geoPreset);
         // SHARED A: the details save is verified.
         if (!await api.saveAccount(updated)) {
           throw StateError('ذخیره جزئیات حساب انجام نشد');
@@ -376,6 +404,7 @@ class AccountDialogs {
     final models = _modelsOf(account.providerSlug);
     String? model = account.model;
     String? deptId = account.departmentId;
+    String? geoPreset = account.geoPreset;
     if (deptId != null && !departments.any((d) => d.id == deptId)) {
       deptId = null;
     }
@@ -472,6 +501,31 @@ class AccountDialogs {
                     ],
                     onChanged: (v) =>
                         setDialogState(() => deptId = v),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String?>(
+                    value: geoPreset,
+                    decoration:
+                        const InputDecoration(labelText: 'موقعیت'),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('پیش‌فرض (تنظیمات عمومی)'),
+                      ),
+                      for (final e
+                          in GeoSpoofSettings.presetLabels.entries)
+                        DropdownMenuItem<String?>(
+                          value: e.key,
+                          child: Text(e.value),
+                        ),
+                    ],
+                    onChanged: (v) =>
+                        setDialogState(() => geoPreset = v),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'موقعیت این حساب در مرورگر داخلی: «خاموش» یعنی سایت موقعیت واقعی را می‌بیند و منوی کشورش روی کشور خودتان می‌ایستد، نه آمریکا.',
+                    style: TextStyle(color: Colors.grey, fontSize: 12),
                   ),
                   const SizedBox(height: 16),
                   const Text('رنگ آواتار',
@@ -600,6 +654,8 @@ class AccountDialogs {
                     clearModel: model == null,
                     departmentId: deptId,
                     clearDepartment: deptId == null,
+                    geoPreset: geoPreset,
+                    clearGeoPreset: geoPreset == null,
                     avatarColor: avatarColor,
                     clearAvatarColor: avatarColor == null,
                     instructions:
