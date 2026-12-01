@@ -2586,7 +2586,15 @@ class _MessengerScreenState extends State<MessengerScreen> {
         if (widget.onGoToLicense != null) {
           widget.onGoToLicense!();
         } else {
-          _pushAndReload(LicenseScreen());
+          // LicenseScreen requires onActivated (called when a
+          // key is activated): reload so the plan card updates
+          // to the new license; _pushAndReload reloads again
+          // on return.
+          _pushAndReload(
+            LicenseScreen(onActivated: () {
+              if (mounted) _load();
+            }),
+          );
         }
       },
       child: Container(
