@@ -2,9 +2,12 @@
 
 TurkBot is a local-first app with no backend server. To let the
 Telegram bot (**VPN5G_IRBOT**) change prices and send promo messages
-without rebuilding the app, two small JSON files live in the **repo
-root** (branch `main`). The app fetches them over the internet
-every time the relevant screen opens.
+without rebuilding the app, two small JSON files live in the
+**PUBLIC repo `turkbot-config`** (branch `main`). The config repo
+is public on purpose — it holds only prices + announcements, no
+code and no secrets — so the app can fetch them unauthenticated.
+The main app repo (`aref-ai-hub`) stays private. The app fetches
+them over the internet every time the relevant screen opens.
 
 ## The two files
 
@@ -13,7 +16,7 @@ every time the relevant screen opens.
 Raw URL (what the app fetches):
 
 ```text
-https://raw.githubusercontent.com/lllhackareflll-glitch/aref-ai-hub/main/prices.json
+https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/prices.json
 ```
 
 Format — plan code → price string (Persian digits + تومان).
@@ -41,7 +44,7 @@ treated as broken and the app falls back to its hardcoded prices.
 Raw URL (what the app fetches):
 
 ```text
-https://raw.githubusercontent.com/lllhackareflll-glitch/aref-ai-hub/main/announcements.json
+https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/announcements.json
 ```
 
 Format — a single active announcement. Empty `id` means "no
@@ -106,7 +109,9 @@ environment variable on the bot's server). It is never stored in
 the app, never in the repo, and never sent to the app. The bot
 needs a GitHub personal access token with `contents: write`
 (Contents: Read and write) on the repo
-`lllhackareflll-glitch/aref-ai-hub`.
+`lllhackareflll-glitch/turkbot-config` — note the token must list
+this repo in its scope (a token scoped only to `aref-ai-hub`
+cannot write here).
 
 Complete Python snippet for the bot (uses `requests`):
 
@@ -115,7 +120,7 @@ import base64, json, os
 import requests
 
 OWNER = "lllhackareflll-glitch"
-REPO = "aref-ai-hub"
+REPO = "turkbot-config"
 BRANCH = "main"
 TOKEN = os.environ["GITHUB_TOKEN"]  # bot config only — never in the app
 
