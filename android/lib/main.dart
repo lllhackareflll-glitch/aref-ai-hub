@@ -191,7 +191,11 @@ class _RootGateState extends State<_RootGate> {
       } catch (_) {
         licensed = false;
         trial = false;
-        break;
+        timedOut = true;
+        // Storage/platform error: retry once like a timeout, and
+        // never show the license wall on no evidence (Finding 30) —
+        // a transient check failure must not lock a paying user
+        // out of an app whose stored key is still valid.
       }
     }
     if (positiveResult) {
