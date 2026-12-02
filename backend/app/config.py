@@ -1,5 +1,12 @@
 """Application configuration. Secrets come only from the environment."""
+from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Export .env into os.environ: pydantic Settings reads .env for its
+# own fields only, but the council providers read API keys straight
+# from os.environ — without this, keys placed in backend/.env were
+# silently ignored (health kept reporting no_key).
+load_dotenv()
 
 
 class Settings(BaseSettings):
