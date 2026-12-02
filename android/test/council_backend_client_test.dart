@@ -6,6 +6,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+/// Builds a mock JSON response that survives non-Latin-1 text. The
+/// plain `http.Response(String, ...)` constructor encodes the body as
+/// Latin-1 and throws `Invalid argument (string): Contains invalid
+/// characters` on Persian text, which failed two tests in CI.
+http.Response _jsonResponse(Object value) => http.Response.bytes(
+      utf8.encode(jsonEncode(value)),
+      200,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
+
 void main() {
   group('CouncilBackendClient', () {
     test('createSession posts the contract body and returns the id',
@@ -50,8 +60,7 @@ void main() {
         baseUrl: 'https://council.example.com/',
         client: MockClient((request) async {
           expect(request.url.path, '/council/sessions/srv-1');
-          return http.Response(
-            jsonEncode({
+          return _jsonResponse({
               'sessionId': 'srv-1',
               'title': 'موضوع تست',
               'status': 'done',
@@ -102,9 +111,7 @@ void main() {
               },
               'tokenUsage': {'total': 1234, 'budget': 60000},
               'isArchived': false,
-            }),
-            200,
-          );
+            });
         }),
       );
 
@@ -136,8 +143,7 @@ void main() {
         baseUrl: 'https://council.example.com',
         client: MockClient((request) async {
           capturedQuery = request.url.query;
-          return http.Response(
-            jsonEncode([
+          return _jsonResponse([
               {
                 'sessionId': 'srv-1',
                 'title': 'الف',
@@ -149,9 +155,7 @@ void main() {
                 'tokenUsage': {'total': 0, 'budget': 60000},
                 'isArchived': true,
               },
-            ]),
-            200,
-          );
+            ]);
         }),
       );
 
