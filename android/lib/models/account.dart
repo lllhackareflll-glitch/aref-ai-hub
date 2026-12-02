@@ -62,6 +62,28 @@ class AgentAccount {
   /// real location, so e.g. WhatsApp defaults to the user's own
   /// country instead of America). Stored in the account JSON.
   final String? geoPreset;
+  /// Path of the account's profile photo, copied into the app's
+  /// own documents dir by AvatarService (never a raw gallery /
+  /// download path — those break when the file moves). Null =
+  /// the current letter + avatarColorValue avatar.
+  final String? avatarPath;
+  /// Desktop mode: the in-app browser sends a desktop Chrome
+  /// user agent for this account instead of the platform
+  /// WebView's own UA. WhatsApp Web needs it — a mobile UA never
+  /// shows its QR login. Default false (D20: every other account
+  /// keeps the platform UA).
+  final bool desktopMode;
+
+  /// True when the workspace for [url] must use a desktop Chrome
+  /// user agent: the account opted into desktop mode, or the site
+  /// is WhatsApp Web (its QR login never appears under a mobile
+  /// UA). Pure helper, unit-tested in whatsapp_web_test.dart.
+  static bool needsDesktopUserAgent(
+      {required bool desktopMode, required String url}) {
+    if (desktopMode) return true;
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return host == 'web.whatsapp.com';
+  }
 
   /// Stable, isolated browser-profile name for this account.
   ///
@@ -123,6 +145,8 @@ class AgentAccount {
     this.avatarColor,
     this.instructions,
     this.geoPreset,
+    this.avatarPath,
+    this.desktopMode = false,
   });
 
   AgentAccount copyWith({
@@ -143,12 +167,15 @@ class AgentAccount {
     int? avatarColor,
     String? instructions,
     String? geoPreset,
+    String? avatarPath,
+    bool? desktopMode,
     bool clearModel = false,
     bool clearDepartment = false,
     bool clearAvatarColor = false,
     bool clearInstructions = false,
     bool clearWebsiteUrl = false,
     bool clearGeoPreset = false,
+    bool clearAvatarPath = false,
   }) =>
       AgentAccount(
         id: id,
@@ -174,6 +201,9 @@ class AgentAccount {
             clearInstructions ? null : (instructions ?? this.instructions),
         geoPreset:
             clearGeoPreset ? null : (geoPreset ?? this.geoPreset),
+        avatarPath:
+            clearAvatarPath ? null : (avatarPath ?? this.avatarPath),
+        desktopMode: desktopMode ?? this.desktopMode,
       );
 
   /// Lenient decode: wrong-typed or missing optional fields fall
@@ -208,6 +238,8 @@ class AgentAccount {
       avatarColor: safeIntOrNull(j['avatar_color']),
       instructions: (j['instructions'] as Object?)?.toString(),
       geoPreset: (j['geo_preset'] as Object?)?.toString(),
+      avatarPath: safeStrOrNull(j['avatar_path']),
+      desktopMode: safeBool(j['desktop_mode']),
     );
   }
 
@@ -230,5 +262,7 @@ class AgentAccount {
         'avatar_color': avatarColor,
         'instructions': instructions,
         'geo_preset': geoPreset,
+        'avatar_path': avatarPath,
+        'desktop_mode': desktopMode,
       };
 }
