@@ -1,0 +1,111 @@
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../services/safe_decode.dart';
+
+/// Settings of the hosted AREF AI COUNCIL — stored in
+/// [FlutterSecureStorage] under the same key the council home
+/// screen has always used (`turkbot_council_settings`), so
+/// existing settings survive the migration. Keys this class
+/// does not own (today: `useMock`) are round-tripped untouched
+/// in [extras] instead of being wiped on save.
+///
+/// - [backendBaseUrl]: base URL of the hosted backend. Empty
+///   means "backend not configured" — the session room then
+///   shows that state instead of trying any request. No API key
+///   is ever stored here; keys stay in [CouncilKeyStore].
+/// - [maxRounds]: discussion rounds per session (1–5), default 5.
+/// - [tokenBudget]: token budget per session, default 60000.
+/// - [directCloudMode]: reserved flag for a future direct-cloud
+///   path (talk to a provider without the hosted backend).
+///   Default false; the hosted backend is the only live path
+///   today, so the flag currently changes no behaviour.
+class CouncilSettings {
+  static const _settingsKey = 'turkbot_council_settings';
+  static const _storage = FlutterSecureStorage();
+
+  final String backendBaseUrl;
+  final int maxRounds;
+  final int tokenBudget;
+  final bool directCloudMode;
+
+  /// Settings keys owned by other code, preserved verbatim.
+  final Map<String, dynamic> extras;
+
+  const CouncilSettings({
+    this.backendBaseUrl = '',
+    this.maxRounds = 5,
+    this.tokenBudget = 60000,
+    this.directCloudMode = false,
+    this.extras = const {},
+  });
+
+  /// True when a backend URL is set (non-empty after trimming).
+  bool get isBackendConfigured => backendBaseUrl.trim().isNotEmpty;
+
+  /// Backend base URL without a trailing slash ('' when unset).
+  String get normalizedBaseUrl =>
+      backendBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+  CouncilSettings copyWith({
+    String? backendBaseUrl,
+    int? maxRounds,
+    int? tokenBudget,
+    bool? directCloudMode,
+    Map<String, dynamic>? extras,
+  }) =>
+      CouncilSettings(
+        backendBaseUrl: backendBaseUrl ?? this.backendBaseUrl,
+        maxRounds: maxRounds ?? this.maxRounds,
+        tokenBudget: tokenBudget ?? this.tokenBudget,
+        directCloudMode: directCloudMode ?? this.directCloudMode,
+        extras: extras ?? this.extras,
+      );
+
+  /// Reads the stored settings. A missing, corrupt or
+  /// wrong-typed blob yields defaults, never a throw.
+  static Future<CouncilSettings> load() async {
+    try {
+      final raw = await _storage.read(key: _settingsKey);
+      if (raw == null || raw.isEmpty) return const CouncilSettings();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const CouncilSettings();
+      final map = Map<String, dynamic>.from(decoded);
+      final extras = Map<String, dynamic>.from(map)
+        ..remove('backendBaseUrl')
+        ..remove('maxRounds')
+        ..remove('tokenBudget')
+        ..remove('directCloudMode');
+      final maxRounds = safeInt(map['maxRounds'], 5).clamp(1, 5);
+      final tokenBudget = safeInt(map['tokenBudget'], 60000);
+      return CouncilSettings(
+        backendBaseUrl: safeStr(map['backendBaseUrl']).trim(),
+        maxRounds: maxRounds,
+        tokenBudget: tokenBudget <= 0 ? 60000 : tokenBudget,
+        directCloudMode: safeBool(map['directCloudMode']),
+        extras: extras,
+      );
+    } catch (_) {
+      return const CouncilSettings();
+    }
+  }
+
+  /// Persists the settings (merged with [extras] so keys owned
+  /// by other code survive). Best-effort: a storage failure is
+  /// swallowed, the in-memory values still drive the UI.
+  Future<void> save() async {
+    try {
+      final map = <String, dynamic>{
+        ...extras,
+        'backendBaseUrl': backendBaseUrl,
+        'maxRounds': maxRounds,
+        'tokenBudget': tokenBudget,
+        'directCloudMode': directCloudMode,
+      };
+      await _storage.write(key: _settingsKey, value: jsonEncode(map));
+    } catch (_) {
+      // Settings persistence is best-effort.
+    }
+  }
+}
