@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import '../council/council_plans.dart';
 import 'license_service.dart';
 
 /// Online prices + promo announcements, fetched from the PUBLIC
@@ -57,6 +58,8 @@ class RemoteConfigService {
       'https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/prices.json';
   static const String _announcementsUrl =
       'https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/announcements.json';
+  static const String _councilPlansUrl =
+      'https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/council_plans.json';
 
   static const Duration _timeout = Duration(seconds: 6);
 
@@ -103,6 +106,57 @@ class RemoteConfigService {
   /// fetch fails and shown while it is loading.
   static Map<String, String> _fallbackPrices() =>
       Map<String, String>.from(LicenseService.licensePrices);
+
+  /// True when the last fetchCouncilPlans() call loaded live values
+  /// from the repo (false = the fallback was used). The council
+  /// screen reads this after awaiting fetchCouncilPlans() to show a
+  /// "قیمت به‌روز" / "آفلاین" label.
+  static bool lastCouncilPlansOnline = false;
+
+  /// Fetch the current council plans from council_plans.json in
+  /// the public turkbot-config repo. On ANY failure returns the
+  /// hardcoded fallback plans ([CouncilPlans.fallback], approved
+  /// 2026-12-02). A partial file (any of the four plans missing
+  /// or unusable) is treated as broken and the full fallback is
+  /// used instead — the council pricing table is never half live.
+  ///
+  /// Expected file shape:
+  /// `{"currency": "تومان", "updated": "2026-12-02", "plans": {`
+  ///   `"1": {"sessions_per_day": 1, "price": "۵۰۰٬۰۰۰ تومان",`
+  ///   `"duration_days": 30}, ...}}`
+  static Future<Map<String, CouncilPlan>> fetchCouncilPlans() async {
+    lastCouncilPlansOnline = false;
+    try {
+      final url = '$_councilPlansUrl?t='
+          '${DateTime.now().millisecondsSinceEpoch}';
+      final res = await http
+          .get(Uri.parse(url))
+          .timeout(_timeout);
+      if (res.statusCode != 200) {
+        return Map<String, CouncilPlan>.from(CouncilPlans.fallback);
+      }
+      final data = jsonDecode(res.body);
+      if (data is! Map) {
+        return Map<String, CouncilPlan>.from(CouncilPlans.fallback);
+      }
+      final rawPlans = data['plans'];
+      if (rawPlans is! Map) {
+        return Map<String, CouncilPlan>.from(CouncilPlans.fallback);
+      }
+      final out = <String, CouncilPlan>{};
+      for (final code in CouncilPlans.planOrder) {
+        final plan = CouncilPlan.fromJson(code, rawPlans[code]);
+        if (plan == null) {
+          return Map<String, CouncilPlan>.from(CouncilPlans.fallback);
+        }
+        out[code] = plan;
+      }
+      lastCouncilPlansOnline = true;
+      return out;
+    } catch (_) {
+      return Map<String, CouncilPlan>.from(CouncilPlans.fallback);
+    }
+  }
 
   /// Announcement cache (L5/D40): one network fetch per 1h at
   /// most (finding 53: was 24h — a day-old promo is stale) — the
