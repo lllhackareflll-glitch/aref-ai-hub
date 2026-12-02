@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../../services/notification_service.dart';
 import '../../services/safe_decode.dart';
+import '../council_access_service.dart';
 import '../council_backend_client.dart';
 import '../council_settings.dart';
 import '../council_store.dart';
+import '../council_usage_service.dart';
 import '../models/council_agent.dart';
 import '../models/council_message.dart';
 import '../models/council_session.dart';
@@ -206,6 +208,17 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
       _showBackendSettingsDialog();
       return;
     }
+    // Paid gate: re-resolve the entitlement right before the
+    // backend call. Without access or quota, no request is sent
+    // at all — the room just shows why the session cannot start.
+    final access = await CouncilAccess.resolve();
+    if (!access.canStartSession) {
+      if (mounted) {
+        setState(() => _backendError = access.blockMessage);
+        _snack(access.blockMessage);
+      }
+      return;
+    }
     setState(() {
       _running = true;
       _backendError = null;
@@ -218,6 +231,11 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
         maxRounds: session.maxRounds,
         tokenBudget: session.tokenBudget,
       );
+      // The backend answered 201: this session consumed one of
+      // today's quota. Record it BEFORE saving, so the count and
+      // the stored session can never disagree about a started
+      // session.
+      await CouncilUsageService().recordSessionCreated();
       final updated = session.copyWith(
         backendSessionId: created.sessionId,
         status: 'active',

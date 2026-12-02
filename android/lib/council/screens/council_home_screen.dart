@@ -1,14 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../services/remote_config_service.dart';
 import '../../services/safe_decode.dart';
+import '../council_access_service.dart';
 import '../council_backend_client.dart';
+import '../council_code_service.dart';
 import '../council_key_store.dart';
+import '../council_plans.dart';
 import '../council_settings.dart';
 import '../council_store.dart';
 import '../models/council_agent.dart';
 import '../models/council_session.dart';
 import '../provider_manager.dart';
+import '../widgets/council_avatar.dart';
 import 'council_agent_screen.dart';
+import 'council_guide_screen.dart';
 import 'council_session_screen.dart';
 
 /// Labels for agent roles (shared wording with the session screen).
@@ -44,6 +52,14 @@ String councilFormatDate(DateTime d) {
 /// Home of AREF AI COUNCIL: API-key status, stats, test (Mock) mode,
 /// council settings, the session list, new-session creation and
 /// agent management.
+///
+/// The council is PAID: the free plan has no access. Access comes
+/// from a council activation code (CB-…, 1/3/5/10 sessions a day)
+/// or an active TurkBot licence (1 session a day). While locked
+/// ([CouncilAccess.kind] == 'none') the plans + activation form
+/// are the primary content, the new-session button becomes a gold
+/// "فعال‌سازی شورا" button and the backend health test is disabled
+/// (no backend calls in locked state).
 class CouncilHomeScreen extends StatefulWidget {
   const CouncilHomeScreen({super.key});
 
@@ -55,6 +71,11 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
   final CouncilStore _store = CouncilStore();
   final TextEditingController _backendUrlController =
       TextEditingController();
+  final TextEditingController _codeController = TextEditingController();
+
+  /// The activation card, so the locked-state bottom button can
+  /// scroll to it.
+  final GlobalKey _activationKey = GlobalKey();
 
   bool _loading = true;
   List<CouncilAgent> _agents = [];
@@ -67,6 +88,28 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
   bool _testing = false;
   bool _testingBackend = false;
   CouncilSettings _settings = const CouncilSettings();
+
+  /// Paid-council entitlement (resolved on every load).
+  CouncilAccess _access = const CouncilAccess(
+    kind: 'none',
+    dailyLimit: 0,
+    sessionsUsedToday: 0,
+    sessionsLeftToday: 0,
+  );
+
+  /// Council plans (online from turkbot-config when reachable,
+  /// otherwise the hardcoded approved fallback).
+  Map<String, CouncilPlan> _plans = CouncilPlans.fallback;
+  bool _plansOnline = false;
+
+  /// This device's id (shown in the locked state so the bot can
+  /// issue a device-bound code for it).
+  String _deviceId = '';
+  bool _deviceIdFailed = false;
+
+  bool _activating = false;
+  String? _activationError;
+  bool _removingCode = false;
 
   /// Archive filter for the session list: 'all' | 'active' |
   /// 'archived'.
@@ -81,6 +124,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
   @override
   void dispose() {
     _backendUrlController.dispose();
+    _codeController.dispose();
     super.dispose();
   }
 
@@ -176,6 +220,9 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
       final hasKey = await CouncilKeyStore.hasKey();
       final masked = await CouncilKeyStore.maskedKey();
       final settings = await CouncilSettings.load();
+      final access = await CouncilAccess.resolve();
+      final plans = await RemoteConfigService.fetchCouncilPlans();
+      final deviceId = await CouncilCodeService.deviceId();
       if (!mounted) return;
       _backendUrlController.text = settings.backendBaseUrl;
       setState(() {
@@ -187,6 +234,11 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
         _useMock = safeBool(settings.extras['useMock'], false);
         _maxRounds = settings.maxRounds;
         _tokenBudget = settings.tokenBudget;
+        _access = access;
+        _plans = plans;
+        _plansOnline = RemoteConfigService.lastCouncilPlansOnline;
+        _deviceId = deviceId;
+        _deviceIdFailed = deviceId.isEmpty;
         _loading = false;
       });
     } catch (_) {
@@ -204,6 +256,156 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
         apiKeyReader: () => CouncilKeyStore.readKey(),
         useMock: _useMock,
       );
+
+  // ---------------- Council activation ----------------
+
+  void _scrollToActivation() {
+    final ctx = _activationKey.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 400),
+      );
+    }
+  }
+
+  Future<void> _activateCouncil() async {
+    final code = _codeController.text.trim();
+    if (code.isEmpty) {
+      setState(() => _activationError = 'کد فعال‌سازی شورا را وارد کنید.');
+      return;
+    }
+    setState(() {
+      _activating = true;
+      _activationError = null;
+    });
+    try {
+      await CouncilCodeService().activate(code);
+      if (!mounted) return;
+      _codeController.clear();
+      _snack('شورا فعال شد — خوش آمدید!');
+      await _load();
+    } on CouncilCodeException catch (e) {
+      if (mounted) setState(() => _activationError = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() =>
+            _activationError = 'فعال‌سازی ناموفق بود. دوباره تلاش کنید.');
+      }
+    } finally {
+      if (mounted) setState(() => _activating = false);
+    }
+  }
+
+  Future<void> _removeCode() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: _surface,
+        title: const Text('حذف کد شورا؟',
+            style: TextStyle(color: Colors.white)),
+        content: const Text(
+          'کد فعال‌سازی شورا از این دستگاه حذف می‌شود و دسترسی پولی شورا از بین می‌رود. برای فعال‌سازی دوباره باید همان کد را دوباره وارد کنید.',
+          style: TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('لغو'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('حذف',
+                style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _removingCode = true);
+    try {
+      await CouncilCodeService().clearCode();
+      _snack('کد شورا حذف شد.');
+      await _load();
+    } catch (_) {
+      _snack('حذف کد ناموفق بود. دوباره تلاش کنید.');
+    } finally {
+      if (mounted) setState(() => _removingCode = false);
+    }
+  }
+
+  /// Opens the Telegram bot with this device's id, so the bot can
+  /// issue a device-bound council code for it. Mirrors the
+  /// licence screen: the id is awaited BEFORE building the deep
+  /// link, and the link is never opened with an empty start
+  /// parameter.
+  Future<void> _openBot() async {
+    final id = await CouncilCodeService.deviceId(
+        forceRefresh: _deviceId.isEmpty);
+    if (!mounted) return;
+    setState(() {
+      _deviceId = id;
+      _deviceIdFailed = id.isEmpty;
+    });
+    if (id.isEmpty) {
+      _snack('شناسه دستگاه خوانده نشد — دوباره تلاش کنید');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: _surface,
+          title: const Text(
+            'کد شورا برای کدام دستگاه؟',
+            style: TextStyle(color: Colors.white),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'کدی که می‌گیرید فقط روی همین دستگاه کار می‌کند:',
+                style: TextStyle(color: Colors.white70),
+              ),
+              const SizedBox(height: 12),
+              SelectableText(
+                id,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(color: Colors.white70),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'برای دستگاه دیگر باید از روی همان دستگاه کد بگیرید.',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: ElevatedButton.styleFrom(backgroundColor: _gold),
+              child: const Text('ادامه به ربات',
+                  style: TextStyle(color: Colors.black)),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final url =
+        'https://t.me/VPN5G_IRBOT?start=${Uri.encodeComponent(id)}';
+    await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    );
+  }
 
   // ---------------- API key ----------------
 
@@ -306,6 +508,12 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
   // ---------------- New session ----------------
 
   Future<void> _showNewSessionDialog() async {
+    // Paid gate first: no dialog at all without access or quota.
+    final access = await CouncilAccess.resolve();
+    if (!access.canStartSession) {
+      _snack(access.blockMessage);
+      return;
+    }
     if (_agents.length < 2) {
       _snack('برای ساخت جلسه دست‌کم ۲ ایجنت لازم است.');
       return;
@@ -314,7 +522,12 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
     final selected = <String>{
       for (final a in _agents) a.id,
     };
-    var rounds = _maxRounds;
+    // Paid default: 1 round (the user may raise it to 5) and a
+    // 15,000-token budget, so a paid session stays cheap. This
+    // does NOT change the CouncilSettings defaults (5 / 60000) or
+    // the settings sliders below.
+    var rounds = 1;
+    var tokenBudget = 15000;
     final created = await showDialog<CouncilSession>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -382,6 +595,33 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Text('بودجه توکن جلسه',
+                        style: TextStyle(color: Colors.white)),
+                    const SizedBox(width: 12),
+                    DropdownButton<int>(
+                      value: tokenBudget,
+                      dropdownColor: _surface,
+                      style: const TextStyle(color: Colors.white),
+                      items: [10000, 15000, 30000]
+                          .map((n) => DropdownMenuItem(
+                                value: n,
+                                child: Text(CouncilPlans.faDigits(n)),
+                              ))
+                          .toList(),
+                      onChanged: (v) => setDialogState(() {
+                        if (v != null) tokenBudget = v;
+                      }),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'پیش‌فرض پولی: ۱ دور و بودجه ۱۵٬۰۰۰ توکن تا جلسه ارزان بماند؛ اگر بحث عمیق‌تری می‌خواهید بیشتر کنید.',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
               ],
             ),
           ),
@@ -421,7 +661,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                     memberIds:
                         members.map((a) => a.id).toList(),
                     maxRounds: rounds,
-                    tokenBudget: _tokenBudget,
+                    tokenBudget: tokenBudget,
                     createdAt: DateTime.now(),
                   );
                   await _store.saveSession(session);
@@ -475,16 +715,11 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                   for (final a in _agents)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: CircleAvatar(
-                        backgroundColor: a.avatarColor != null
-                            ? Color(a.avatarColor!)
-                            : _gold,
-                        child: Text(
-                          a.name.trim().isEmpty ? '؟' : a.name.trim()[0],
-                          style: const TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.bold),
-                        ),
+                      leading: CouncilAvatar(
+                        avatarPath: a.avatarPath,
+                        avatarColor: a.avatarColor,
+                        name: a.name,
+                        radius: 20,
                       ),
                       title: Text(a.name,
                           style: const TextStyle(color: Colors.white)),
@@ -606,6 +841,24 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
     await _load();
   }
 
+  Future<void> _openAgentEditor(CouncilAgent a) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => CouncilAgentScreen(agent: a),
+      ),
+    );
+    if (changed == true) await _load();
+  }
+
+  Future<void> _openNewAgentEditor() async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => const CouncilAgentScreen(),
+      ),
+    );
+    if (changed == true) await _load();
+  }
+
   // ---------------- Sessions ----------------
 
   Future<void> _deleteSession(CouncilSession s) async {
@@ -674,6 +927,14 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
     await _load();
   }
 
+  void _openGuide() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const CouncilGuideScreen(),
+      ),
+    );
+  }
+
   // ---------------- Build ----------------
 
   @override
@@ -687,6 +948,8 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
     final doneCount = _sessions.where((s) => s.status == 'done').length;
     final totalTokens =
         _sessions.fold<int>(0, (sum, s) => sum + s.totalTokens);
+    final locked = !_access.hasAccess;
+    final limitReached = _access.hasAccess && !_access.canStartSession;
 
     return Scaffold(
       backgroundColor: _bg,
@@ -703,6 +966,75 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               children: [
+                // Hero.
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'AREF AI COUNCIL',
+                      style: TextStyle(
+                        color: _gold,
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'شش ایجنت مستقل درباره موضوع شما بحث می‌کنند، رأی می‌دهند و مدیر کل جمع‌بندی نهایی را می‌نویسد.',
+                      style: TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                // Plan card (entitled) or plans + activation (locked).
+                if (_access.hasAccess) _planCard() else _lockedCard(),
+                const SizedBox(height: 12),
+                // Agent cards row.
+                Row(
+                  children: [
+                    const Text('ایجنت‌های شورا',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 17)),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: _showAgentsManager,
+                      child: const Text('مدیریت',
+                          style: TextStyle(color: _gold)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 168,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (final a in _agents) _agentCard(a),
+                      _addAgentCard(),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.menu_book, color: _gold),
+                    label: const Text('راهنمای شورا',
+                        style: TextStyle(color: _gold)),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: _gold),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    onPressed: _openGuide,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (limitReached) ...[
+                  _limitNote(),
+                  const SizedBox(height: 12),
+                ],
                 _card(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -827,8 +1159,12 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                           ),
                           const SizedBox(width: 8),
                           OutlinedButton(
-                            onPressed:
-                                _testingBackend ? null : _testBackendHealth,
+                            // No backend calls while locked: the
+                            // health test stays disabled until the
+                            // council is activated.
+                            onPressed: locked || _testingBackend
+                                ? null
+                                : _testBackendHealth,
                             child: _testingBackend
                                 ? const SizedBox(
                                     width: 16,
@@ -841,6 +1177,14 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                           ),
                         ],
                       ),
+                      if (locked) ...[
+                        const SizedBox(height: 8),
+                        const Text(
+                          'تست سلامت بک‌اند بعد از فعال‌سازی شورا در دسترس است.',
+                          style:
+                              TextStyle(color: Colors.white54, fontSize: 12),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -998,19 +1342,36 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  icon: const Icon(Icons.forum, color: Colors.black),
-                  label: const Text('ساخت جلسه جدید',
-                      style: TextStyle(color: Colors.black)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _gold,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+              if (locked)
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.vpn_key, color: Colors.black),
+                    label: const Text('فعال‌سازی شورا',
+                        style: TextStyle(color: Colors.black)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _gold,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    onPressed: _scrollToActivation,
                   ),
-                  onPressed: _showNewSessionDialog,
+                )
+              else
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.forum, color: Colors.black),
+                    label: const Text('ساخت جلسه جدید',
+                        style: TextStyle(color: Colors.black)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _gold,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    // Disabled when today's quota is used up.
+                    onPressed:
+                        limitReached ? null : _showNewSessionDialog,
+                  ),
                 ),
-              ),
               const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
@@ -1026,6 +1387,367 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Plan card for an entitled device: plan label, sessions left
+  /// today with a progress bar, expiry date, and a "حذف کد"
+  /// action while a council code is active.
+  Widget _planCard() {
+    final limit = _access.dailyLimit;
+    final used = _access.sessionsUsedToday;
+    final left = _access.sessionsLeftToday;
+    final fraction =
+        limit > 0 ? (used / limit).clamp(0.0, 1.0) : 0.0;
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.verified, color: _gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _access.planLabel,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              if (_access.kind == 'councilCode')
+                TextButton(
+                  onPressed: _removingCode ? null : _removeCode,
+                  child: const Text('حذف کد',
+                      style: TextStyle(color: Colors.redAccent)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('جلسات امروز',
+                  style: TextStyle(color: Colors.white70)),
+              Text(
+                '${CouncilPlans.sessionsLabel(left)} مانده از ${CouncilPlans.sessionsLabel(limit)}',
+                style: const TextStyle(
+                    color: _gold, fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: fraction,
+            backgroundColor: Colors.white10,
+            color: _gold,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '$used از $limit جلسه امروز استفاده شده',
+            style: const TextStyle(color: Colors.white54, fontSize: 12),
+          ),
+          if (_access.expiry != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'تا تاریخ ${councilFormatDate(_access.expiry!)}',
+              style: const TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Locked state: the council plans + the activation form are
+  /// the primary content. No backend calls happen here.
+  Widget _lockedCard() {
+    return Container(
+      key: _activationKey,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _gold.withOpacity(0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.lock, color: _gold),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'شورا قفل است — پلن رایگان به شورا دسترسی ندارد',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            _plansOnline
+                ? 'قیمت به‌روز'
+                : 'قیمت‌های داخلی (به‌روزرسانی آنلاین فعلاً در دسترس نیست)',
+            style: TextStyle(
+              color: _plansOnline ? Colors.greenAccent : Colors.white54,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final code in CouncilPlans.planOrder)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      CouncilPlans.planDisplayName(code),
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ),
+                  Text(
+                    _plans[code]?.priceText ??
+                        CouncilPlans.fallback[code]!.priceText,
+                    style: const TextStyle(color: Colors.white70),
+                  ),
+                  const SizedBox(width: 6),
+                  const Text('۳۰ روزه',
+                      style: TextStyle(color: Colors.white38, fontSize: 12)),
+                ],
+              ),
+            ),
+          const SizedBox(height: 8),
+          const Text(
+            'کد فعال‌سازی شورا را از ربات تلگرام بگیرید و اینجا وارد کنید. کد فقط روی همین دستگاه کار می‌کند.',
+            style: TextStyle(color: Colors.white54, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          if (_deviceId.isNotEmpty) ...[
+            Row(
+              children: [
+                const Text('شناسه دستگاه:',
+                    style: TextStyle(color: Colors.white54, fontSize: 12)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SelectableText(
+                    _deviceId,
+                    textDirection: TextDirection.ltr,
+                    style: const TextStyle(
+                        color: Colors.white54, fontSize: 12),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.copy, size: 16, color: _gold),
+                  tooltip: 'کپی شناسه دستگاه',
+                  onPressed: () async {
+                    await Clipboard.setData(
+                        ClipboardData(text: _deviceId));
+                    _snack('شناسه دستگاه کپی شد.');
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ] else if (_deviceIdFailed) ...[
+            const Text('شناسه دستگاه خوانده نشد',
+                style: TextStyle(color: Colors.redAccent)),
+            TextButton(
+              onPressed: () async {
+                final id = await CouncilCodeService.deviceId(
+                    forceRefresh: true);
+                if (mounted) {
+                  setState(() {
+                    _deviceId = id;
+                    _deviceIdFailed = id.isEmpty;
+                  });
+                }
+              },
+              child: const Text('تلاش دوباره'),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: TextField(
+              controller: _codeController,
+              textCapitalization: TextCapitalization.characters,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                letterSpacing: 1.5,
+              ),
+              decoration: const InputDecoration(
+                hintText: 'CB-XXXX-XXXX-XXXX',
+                hintStyle: TextStyle(color: Colors.white38),
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _activateCouncil(),
+            ),
+          ),
+          if (_activationError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _activationError!,
+              style: const TextStyle(color: Colors.redAccent),
+              textAlign: TextAlign.center,
+            ),
+          ],
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: _activating ? null : _activateCouncil,
+              style:
+                  ElevatedButton.styleFrom(backgroundColor: _gold),
+              child: _activating
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.black),
+                    )
+                  : const Text('فعال‌سازی',
+                      style: TextStyle(color: Colors.black)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.telegram, size: 20),
+              label: const Text('خرید کد از ربات'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _gold,
+                side: BorderSide(color: _gold.withOpacity(0.6)),
+              ),
+              onPressed: _deviceId.isEmpty ? null : _openBot,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'دارنده لایسنس فعال TurkBot بدون کد شورا، روزی ۱ جلسه دارد.',
+            style: TextStyle(color: Colors.white54, fontSize: 12),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Note shown when today's quota is used up (midnight reset).
+  Widget _limitNote() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.amber.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.amber.withOpacity(0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.hourglass_bottom,
+              color: Colors.amber, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _access.blockMessage,
+              style: const TextStyle(color: Colors.amber, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One agent as a horizontal card: avatar (photo when set,
+  /// otherwise the letter on its colour), name, role label and
+  /// model. Tapping opens the agent editor.
+  Widget _agentCard(CouncilAgent a) {
+    return GestureDetector(
+      onTap: () => _openAgentEditor(a),
+      child: Container(
+        width: 150,
+        margin: const EdgeInsets.only(left: 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: _surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withOpacity(0.08)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CouncilAvatar(
+              avatarPath: a.avatarPath,
+              avatarColor: a.avatarColor,
+              name: a.name,
+              radius: 26,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              a.name,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              councilRoleLabels[a.role] ?? a.role,
+              style: const TextStyle(color: _gold, fontSize: 12),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              a.model,
+              style: const TextStyle(color: Colors.white54, fontSize: 11),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _addAgentCard() {
+    return GestureDetector(
+      onTap: _openNewAgentEditor,
+      child: Container(
+        width: 110,
+        margin: const EdgeInsets.only(left: 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+              color: _gold.withOpacity(0.5), style: BorderStyle.solid),
+        ),
+        child: const Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.add, color: _gold, size: 28),
+            SizedBox(height: 8),
+            Text(
+              'ایجنت جدید',
+              style: TextStyle(color: _gold, fontSize: 12),
+              textAlign: TextAlign.center,
+            ),
+          ],
         ),
       ),
     );
