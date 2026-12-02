@@ -1,0 +1,58 @@
+# Fly.io — دیپلوی رایگان بک‌اند AREF AI COUNCIL (FastAPI)
+#
+# استفاده: `fly launch --no-deploy` بعد `fly deploy`؛ سکرت‌ها فقط با
+# `fly secrets set KEY=value` داده می‌شوند و هرگز در این فایل نیستند.
+#
+# محدودیت‌های صادقانه tier رایگان Fly.io (۲۰۲۶-۱۲-۰۲):
+# - سهمیه رایگان: تا ۳ ماشین shared-cpu-1x با ۲۵۶ مگابایت RAM + تا ۳
+#   گیگابایت حجم (volume) در مجموع. ماشین با `auto_stop_machines`
+#   وقتی بی‌کار است متوقف می‌شود و با درخواست دوباره بالا می‌آید
+#   (cold start چند ثانیه‌ای)؛ `min_machines_running = 0` یعنی وقتی
+#   کسی استفاده نمی‌کند، هزینه صفر ولی بیداری کند است.
+# - دیتابیس این فایل SQLite روی یک volume یک‌گیگابایتی است (نه
+#   PostgreSQL مدیریت‌شده)؛ برای حجم کاری شورا کافی است ولی بک‌آپ
+#   منظم لازم دارد. اگر PostgreSQL مدیریت‌شده خواستید، آن سرویس
+#   جدا و خارج از سهمیه رایگان است.
+# - هیچ تضمینی برای uptime نیست؛ این «هاست رایگان» است، نه SLA.
+
+app = "turkbot-council"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  APP_ENV = "production"
+  # SQLite روی volume پایدار (به بخش mounts نگاه کنید).
+  DATABASE_URL = "sqlite:////data/aref_ai_hub.db"
+  # Ollama Cloud فقط اختیاری و پولی است؛ پیش‌فرض خاموش می‌ماند.
+  COUNCIL_ENABLE_OLLAMA = "false"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 0
+  [http_service.checks]
+    grace_period = "30s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+# دیسک پایدار ۱ گیگابایتی برای SQLite (داخل سهمیه رایگان ۳ گیگابایت).
+[[mounts]]
+  source = "council_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+# سکرت‌ها در این فایل نیستند — فقط با دستور زیر داده می‌شوند:
+#   fly secrets set APP_SECRET_KEY=... SESSION_ENCRYPTION_KEY=... \
+#     GROQ_API_KEY=... GEMINI_API_KEY=... OPENROUTER_API_KEY=... \
+#     CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=...
+# (OLLAMA_API_KEY فقط وقتی COUNCIL_ENABLE_OLLAMA=true است.)

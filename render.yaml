@@ -1,0 +1,56 @@
+# Render — دیپلوی رایگان بک‌اند AREF AI COUNCIL (FastAPI)
+#
+# استفاده: این فایل در ریشه ریپو می‌ماند و Render آن را از روی ریپو می‌خواند
+# (Blueprint). هیچ سکرتی در این فایل نیست: همه کلیدها با `sync: false`
+# تعریف شده‌اند و باید در داشبورد Render وارد شوند.
+#
+# محدودیت‌های صادقانه tier رایگان Render (۲۰۲۶-۱۲-۰۲):
+# - سرویس وب رایگان بعد از ~۱۵ دقیقه بی‌کاری sleep می‌شود؛ اولین درخواست
+#   بعد از خواب ~۳۰–۶۰ ثانیه طول می‌کشد (cold start).
+# - دیتابیس رایگان PostgreSQL بعد از ۹۰ روز منقضی می‌شود و باید دوباره
+#   ساخته شود؛ داده شورا روی آن برای نگهداری بلندمدت مناسب نیست —
+#   نسخه پشتیبان (export) را جدا نگه دارید.
+# - هیچ تضمینی برای uptime نیست؛ این «هاست رایگان» است، نه SLA.
+
+services:
+  - type: web
+    name: turkbot-council-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      # دیتابیس رایگان (۹۰ روزه — به کامنت بالای فایل نگاه کنید).
+      - key: DATABASE_URL
+        fromDatabase:
+          name: turkbot-council-db
+          property: connectionString
+      # --- سکرت‌های اپ (در داشبورد Render وارد شوند؛ اینجا فقط جای خالی است) ---
+      - key: APP_SECRET_KEY
+        sync: false
+      - key: SESSION_ENCRYPTION_KEY
+        sync: false
+      # --- کلیدهای استنتاج شورا (فقط در داشبورد Render؛ هرگز در ریپو/چت) ---
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      # Pollinations کلید نمی‌خواهد.
+      # Ollama Cloud فقط اختیاری و پولی است؛ پیش‌فرض خاموش می‌ماند.
+      - key: COUNCIL_ENABLE_OLLAMA
+        value: "false"
+      - key: OLLAMA_API_KEY
+        sync: false
+
+databases:
+  - name: turkbot-council-db
+    plan: free
