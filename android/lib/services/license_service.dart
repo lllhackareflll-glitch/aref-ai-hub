@@ -4,11 +4,21 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'device_id_service.dart';
 
-/// Offline license system for TurkBot — DEVICE-BOUND, single-use keys.
+/// Offline license system for TurkBot — DEVICE-BOUND keys, reusable
+/// on the same device.
 ///
 /// A user buys a license key from the Telegram bot VPN5G_IRBOT
 /// (https://t.me/VPN5G_IRBOT). The bot is the ONLY issuer; validation
 /// is fully offline — no server, no network, no new dependency.
+///
+/// A key bought for a phone stays usable on THAT phone: it is stored
+/// on activation, re-validated on every start, and re-entering the
+/// same key on the same phone always works — a restart, an app
+/// update or a drifted platform id never burns a purchased key.
+/// The device id the key was activated with is stored alongside the
+/// key (`turkbot_license_device_id`) and accepted as an alternative
+/// when the platform id later reads differently, so the key survives
+/// exactly the case that used to lock paying users out.
 ///
 /// A key works on ONE device only. The bot generates the key for a
 /// specific device id (the app sends its device id to the bot via the
@@ -50,6 +60,11 @@ import 'device_id_service.dart';
 /// written to GitHub or sent anywhere.
 class LicenseService {
   static const _storageKey = 'turkbot_license_key';
+  /// Device id the stored key was activated with (written by
+  /// [activate], cleared by [clearLicense]). See the class doc:
+  /// accepting it as an alternative keeps a purchased key usable
+  /// on the same phone when the platform id drifts.
+  static const _activationDeviceIdKey = 'turkbot_license_device_id';
   static const _storage = FlutterSecureStorage();
 
   /// Shared secret for the checksum, stored obfuscated (base64) so
@@ -74,6 +89,36 @@ class LicenseService {
   /// the user can copy it to the bot) and for callers that need it.
   static Future<String> deviceId({bool forceRefresh = false}) =>
       _deviceId(forceRefresh: forceRefresh);
+
+  /// Device id the stored key was activated with, or null when no
+  /// key was ever activated (or the stored id was cleared). Never
+  /// throws: a storage failure reads as "no stored id".
+  Future<String?> _storedActivationDeviceId() async {
+    try {
+      final v = await _storage.read(key: _activationDeviceIdKey);
+      return (v == null || v.isEmpty) ? null : v;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The device id a key's checksum matches: the current device id
+  /// first, then the id the key was activated with (if any). Null
+  /// when neither matches. Both ids are this phone — a key is
+  /// never accepted for another device.
+  Future<String?> _matchingDeviceId(String payload, String checksum) async {
+    final current = await _deviceId();
+    if (current.isNotEmpty && _checksumHex(payload, current) == checksum) {
+      return current;
+    }
+    final stored = await _storedActivationDeviceId();
+    if (stored != null &&
+        stored.isNotEmpty &&
+        _checksumHex(payload, stored) == checksum) {
+      return stored;
+    }
+    return null;
+  }
 
   /// Base32 alphabet (RFC 4648): A-Z plus 2-7.
   static const _base32Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -220,18 +265,23 @@ class LicenseService {
         error: 'فرمت لایسنس درست نیست. کلید باید به شکل TB-XXXX-XXXX-XXXX باشد.',
       );
     }
-    final deviceId = await _deviceId();
-    if (deviceId.isEmpty) {
-      // DeviceIdService never returns '' in practice; this is the
-      // safety net so a validation can never fail with the generic
-      // "wrong code" message when the real problem is the device
-      // id could not be read at all.
-      return const LicenseResult(
-        valid: false,
-        error: 'شناسه دستگاه خوانده نشد — دوباره تلاش کنید',
-      );
-    }
-    if (_checksumHex(payload, deviceId) != checksum) {
+    // A key is accepted when its checksum matches the current device
+    // id OR the id it was activated with: both are this phone, so a
+    // purchased key stays reusable here even if the platform id
+    // drifts later (OS update, transient platform-channel failure).
+    final matchedDeviceId = await _matchingDeviceId(payload, checksum);
+    if (matchedDeviceId == null) {
+      final currentDeviceId = await _deviceId();
+      if (currentDeviceId.isEmpty) {
+        // DeviceIdService never returns '' in practice; this is the
+        // safety net so a validation can never fail with the generic
+        // "wrong code" message when the real problem is the device
+        // id could not be read at all.
+        return const LicenseResult(
+          valid: false,
+          error: 'شناسه دستگاه خوانده نشد — دوباره تلاش کنید',
+        );
+      }
       if (_legacyChecksumHex(payload) == checksum) {
         return const LicenseResult(
           valid: false,
@@ -297,12 +347,21 @@ class LicenseService {
 
   /// Validate and, when valid and not expired, store the key.
   /// Throws [LicenseException] with a Persian message on failure.
+  /// Re-entering the same purchased key on the same phone always
+  /// works: [validate] accepts the activation device id, and the
+  /// stored id is refreshed here to the id that matched.
   Future<void> activate(String key) async {
     final result = await validate(key);
     if (!result.valid) {
       throw LicenseException(result.error ?? 'لایسنس معتبر نیست.');
     }
-    await _storage.write(key: _storageKey, value: format(normalise(key)));
+    final norm = normalise(key);
+    await _storage.write(key: _storageKey, value: format(norm));
+    final matched = await _matchingDeviceId(
+        norm.substring(0, 8), norm.substring(8, 12));
+    if (matched != null && matched.isNotEmpty) {
+      await _storage.write(key: _activationDeviceIdKey, value: matched);
+    }
   }
 
   /// Expiry of the currently stored valid license, or null.
@@ -315,6 +374,7 @@ class LicenseService {
   /// Remove the stored license (e.g. sign out / switch key).
   Future<void> clearLicense() async {
     await _storage.delete(key: _storageKey);
+    await _storage.delete(key: _activationDeviceIdKey);
   }
 }
 
