@@ -51,6 +51,12 @@ def seed():
         db.close()
 
 
+@app.get("/")
+def root():
+    # HF Spaces (and other hosts) health-check the root path; keep it tiny.
+    return {"status": "ok", "service": "turkbot-council"}
+
+
 @app.get("/health")
 def health():
     problems = settings.validate_production()
