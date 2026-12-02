@@ -235,7 +235,7 @@ const List<ProviderInfo> providerCatalog = [
   ),
   ProviderInfo(
     slug: 'whatsapp',
-    label: 'WhatsApp',
+    label: 'واتساپ وب',
     url: 'https://web.whatsapp.com/',
     kind: 'app',
     isFree: true,
@@ -396,7 +396,7 @@ const Map<String, String> providerLabels = {
   'drive': 'Google Drive',
   'github': 'GitHub',
   'telegram': 'Telegram',
-  'whatsapp': 'WhatsApp',
+  'whatsapp': 'واتساپ وب',
   'rubika': 'Rubika',
   'instagram': 'Instagram',
   'outlook': 'Outlook',
