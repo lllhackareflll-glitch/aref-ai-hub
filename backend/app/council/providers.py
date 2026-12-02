@@ -316,7 +316,29 @@ class ProviderChain:
 
     def _http(self) -> httpx.Client:
         if self._client is None:
-            self._client = httpx.Client(transport=self._transport, timeout=120.0)
+            # The runtime routes egress through an HTTP proxy whose
+            # no_proxy list httpx cannot parse (IPv6 entries break
+            # its URL parser with "Invalid port"). Passing the proxy
+            # explicitly makes httpx skip the broken environment
+            # proxy parsing; trust_env stays True (default) so the
+            # proxy's custom CA (from the environment) is still
+            # honoured for TLS verification — trust_env=False
+            # breaks TLS here (self-signed cert in chain).
+            # Only when no custom transport is given: an explicit
+            # proxy would bypass a MockTransport in tests.
+            proxy = None
+            if self._transport is None:
+                proxy = (
+                    os.environ.get("HTTPS_PROXY")
+                    or os.environ.get("https_proxy")
+                    or os.environ.get("HTTP_PROXY")
+                    or os.environ.get("http_proxy")
+                )
+            self._client = httpx.Client(
+                transport=self._transport,
+                timeout=120.0,
+                proxy=proxy or None,
+            )
         return self._client
 
     def close(self):
@@ -470,7 +492,7 @@ class ProviderChain:
                 json={"model": model, "messages": messages,
                       "max_tokens": max_tokens, "temperature": 0.7},
             )
-        except httpx.RequestError as exc:
+        except httpx.HTTPError as exc:
             raise ProviderError("network", f"{spec['name']}: {exc}") from exc
         self._raise_for_status(resp, spec["name"])
         data = resp.json()
@@ -503,7 +525,7 @@ class ProviderChain:
                       "generationConfig": {"maxOutputTokens": max_tokens,
                                            "temperature": 0.7}},
             )
-        except httpx.RequestError as exc:
+        except httpx.HTTPError as exc:
             raise ProviderError("network", f"gemini: {exc}") from exc
         self._raise_for_status(resp, "gemini")
         data = resp.json()
@@ -524,7 +546,7 @@ class ProviderChain:
                 headers={"Authorization": f"Bearer {key}"},
                 json={"messages": messages, "max_tokens": max_tokens},
             )
-        except httpx.RequestError as exc:
+        except httpx.HTTPError as exc:
             raise ProviderError("network", f"cloudflare: {exc}") from exc
         self._raise_for_status(resp, "cloudflare")
         data = resp.json()
@@ -542,7 +564,7 @@ class ProviderChain:
                 json={"messages": messages, "model": model,
                       "max_tokens": max_tokens},
             )
-        except httpx.RequestError as exc:
+        except httpx.HTTPError as exc:
             raise ProviderError("network", f"pollinations: {exc}") from exc
         self._raise_for_status(resp, "pollinations")
         content_type = resp.headers.get("content-type", "")
@@ -567,7 +589,7 @@ class ProviderChain:
                       "stream": False,
                       "options": {"num_predict": max_tokens}},
             )
-        except httpx.RequestError as exc:
+        except httpx.HTTPError as exc:
             raise ProviderError("network", f"ollama: {exc}") from exc
         self._raise_for_status(resp, "ollama")
         data = resp.json()
