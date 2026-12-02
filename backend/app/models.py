@@ -158,6 +158,14 @@ class ConferenceRoom(Base):
     """
 
     __tablename__ = "conference_rooms"
+
+    def __init__(self, **kwargs):
+        # Python-side defaults: SQLAlchemy Column(default=...) only applies
+        # at INSERT time, so an in-memory instance would otherwise read None.
+        kwargs.setdefault("status", "open")
+        kwargs.setdefault("stage", "discussion")
+        super().__init__(**kwargs)
+
     id = Column(String(36), primary_key=True, default=_uuid)
     user_id = Column(String(36), ForeignKey("users.id"), nullable=False)
     title = Column(String(500), nullable=False)

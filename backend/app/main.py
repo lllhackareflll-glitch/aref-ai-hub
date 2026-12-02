@@ -3,6 +3,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
+from .council import models as council_models  # noqa: F401  (registers tables)
+from .council.router import router as council_router
 from .database import Base, engine
 from .models import Provider
 from .routers import accounts, conferences, providers, tasks
@@ -18,7 +20,8 @@ app.add_middleware(
 app.include_router(providers.router)
 app.include_router(accounts.router)
 app.include_router(tasks.router)
-app.include_router(conferences.router)
+app.include_router(conferences.router)  # local conferences: untouched
+app.include_router(council_router)  # hosted AREF AI COUNCIL
 
 SEED_PROVIDERS = [
     ("muse", "Muse Meta", "https://muse.ai/"),
@@ -31,7 +34,13 @@ SEED_PROVIDERS = [
 @app.on_event("startup")
 def seed():
     Base.metadata.create_all(bind=engine)
+    # Council recovery: sessions stuck in `running` after a restart become
+    # `interrupted` (resumable via POST /council/sessions/{id}/resume).
+    from .council import recover_interrupted_sessions
+
+    recover_interrupted_sessions()
     from .database import SessionLocal
+
     db = SessionLocal()
     try:
         for slug, name, url in SEED_PROVIDERS:
