@@ -9,6 +9,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../council/council_store.dart';
+import '../council/models/council_session.dart';
+import '../council/screens/council_home_screen.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/activity_service.dart';
@@ -147,6 +150,11 @@ class _MessengerScreenState extends State<MessengerScreen> {
   Announcement? _announcement;
   static const _storage = FlutterSecureStorage();
   static const _dismissedKey = 'turkbot_announcement_dismissed';
+
+  /// Council sessions, for the sidebar section count only. Loaded
+  /// best-effort in [_load]: a failure leaves the count at 0 and
+  /// never breaks the home screen.
+  List<CouncilSession> _councilSessions = [];
   /// Auto-hide the announcement banner 2 minutes after it is
   /// shown (the user asked: once read, it should disappear
   /// instead of sitting on the home page). The timer is
@@ -267,6 +275,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
     AppSettings s = const AppSettings();
     LicenseResult? lic;
     int unreadNotifs = 0;
+    List<CouncilSession> councilSessions = [];
     // The 8 loads are independent: run them in parallel with
     // Future.wait so the sidebar opens fast instead of waiting
     // for 8 sequential awaits. Each keeps its own try/catch, so
@@ -313,6 +322,15 @@ class _MessengerScreenState extends State<MessengerScreen> {
           unreadNotifs = await NotificationService().unreadCount();
         } catch (_) {}
       }(),
+      () async {
+        try {
+          councilSessions = await CouncilStore()
+              .loadSessions()
+              .timeout(const Duration(seconds: 3));
+        } catch (_) {
+          councilSessions = [];
+        }
+      }(),
     ]);
     // One bulk read of the threads blob (L9, reuses E05): N
     // parallel lastMessage() calls each re-read + re-parsed it.
@@ -330,6 +348,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       settings = s;
       _license = lic;
       _unreadNotifications = unreadNotifs;
+      _councilSessions = councilSessions;
       lastMessages = lasts;
       _recomputeStats(acc, conf);
       if (_selectedAgentId != null &&
@@ -403,6 +422,20 @@ class _MessengerScreenState extends State<MessengerScreen> {
       setState(() => _announcement = null);
     }
     _refreshBrief();
+  }
+
+  /// Tap on the banner (not the ×): tapping the banner counts as
+  /// reading it, so it is dismissed for good first (its id is
+  /// stored, so it never comes back) and only then is its link
+  /// opened. The 2-minute auto-hide timer is untouched.
+  Future<void> _onAnnouncementTap() async {
+    final link = _announcement?.link.trim() ?? '';
+    await _dismissAnnouncement();
+    if (link.isEmpty) return;
+    await launchUrl(
+      Uri.parse(link),
+      mode: LaunchMode.externalApplication,
+    );
   }
 
   /// Tap on the banner (not the ×): open its link, if any.
@@ -1532,6 +1565,15 @@ class _MessengerScreenState extends State<MessengerScreen> {
                 if (_sectionExpanded('groups')) ...[
                   ..._groupsSectionBody(),
                 ],
+                _sectionHeader('council', 'شورا', _councilSessions.length),
+                if (_sectionExpanded('council'))
+                  _navRow(
+                    icon: Icons.forum,
+                    title: 'AREF AI COUNCIL',
+                    subtitle: 'جلسه شورا با هوش مصنوعی',
+                    onTap: () =>
+                        _pushAndReload(const CouncilHomeScreen()),
+                  ),
                 _sectionHeader('automations', 'خودکارسازی‌ها', 1),
                 if (_sectionExpanded('automations'))
                   _navRow(
@@ -2505,7 +2547,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
     final a = _announcement!;
     return InkWell(
       borderRadius: BorderRadius.circular(PurpleStyle.cardRadius),
-      onTap: _openAnnouncementLink,
+      onTap: _onAnnouncementTap,
       child: Container(
         padding:
             const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

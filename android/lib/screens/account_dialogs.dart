@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../council/avatar_service.dart';
 import '../models/account.dart';
 import '../services/activity_service.dart';
 import '../services/api_client.dart';
@@ -35,6 +38,95 @@ class AccountDialogs {
     0xFFF87171,
     0xFFA78BFA,
   ];
+
+  /// Profile-photo picker row, shared by the add and edit
+  /// dialogs: the current photo (or the letter + colour avatar),
+  /// «انتخاب عکس» (AvatarService picks, enforces the 2 MB cap
+  /// and copies into the app's documents dir) and «حذف عکس».
+  /// [onPicked] receives the saved path, or null to clear.
+  static Widget _avatarPickerRow(
+    BuildContext context, {
+    required String? avatarPath,
+    required String letter,
+    required int avatarColorValue,
+    required ValueChanged<String?> onPicked,
+  }) {
+    return Row(
+      children: [
+        CircleAvatar(
+          radius: 24,
+          backgroundColor: Color(avatarColorValue),
+          child: avatarPath != null
+              ? ClipOval(
+                  child: Image.file(
+                    File(avatarPath),
+                    width: 48,
+                    height: 48,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Text(
+                      letter,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ),
+                )
+              : Text(
+                  letter,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                  ),
+                ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'عکس پروفایل',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  OutlinedButton(
+                    onPressed: () async {
+                      try {
+                        final picked = await AvatarService
+                            .pickAndSaveAvatar();
+                        if (picked != null) onPicked(picked);
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                                content: Text(
+                                    'انتخاب عکس انجام نشد: $e')),
+                          );
+                        }
+                      }
+                    },
+                    child: const Text('انتخاب عکس'),
+                  ),
+                  if (avatarPath != null) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () => onPicked(null),
+                      child: const Text('حذف عکس'),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 
   static List<String> _modelsOf(String provider) =>
       providerInfoFor(provider)?.models ?? const [];
@@ -114,6 +206,10 @@ class AccountDialogs {
     }
     String browser = 'auto';
     bool requireVpn = settings.defaultRequireVpn;
+    String? avatarPath;
+    // WhatsApp Web only shows its QR login under a desktop user
+    // agent — the preset turns desktop mode on.
+    bool desktopMode = provider == 'whatsapp';
     final nameController = TextEditingController();
     final urlController = TextEditingController();
     // Finding 55: visible validation state, shown inline under
@@ -153,13 +249,18 @@ class AccountDialogs {
                       items: _addableProviders
                           .map((e) => DropdownMenuItem(
                                 value: e.key,
-                                child: Text(e.value),
+                                child: Text(e.key == 'whatsapp'
+                                    ? 'واتساپ وب'
+                                    : e.value),
                               ))
                           .toList(),
                       onChanged: (v) => setDialogState(() {
                         provider = v ?? 'muse';
                         // The model belongs to the old provider.
                         model = null;
+                        // WhatsApp Web only shows its QR login
+                        // under a desktop user agent.
+                        if (provider == 'whatsapp') desktopMode = true;
                       }),
                     ),
                     const SizedBox(height: 12),
@@ -181,6 +282,17 @@ class AccountDialogs {
                         ),
                       ),
                     ],
+                    const SizedBox(height: 12),
+                    _avatarPickerRow(
+                      context,
+                      avatarPath: avatarPath,
+                      letter: nameController.text.trim().isEmpty
+                          ? '؟'
+                          : nameController.text.trim()[0],
+                      avatarColorValue: _avatarColors.first,
+                      onPicked: (p) =>
+                          setDialogState(() => avatarPath = p),
+                    ),
                     if (provider == 'generic') ...[
                       const SizedBox(height: 12),
                       TextField(
@@ -295,6 +407,23 @@ class AccountDialogs {
                       onChanged: (v) =>
                           setDialogState(() => requireVpn = v),
                     ),
+                    SwitchListTile(
+                      title: const Text(
+                          'حالت دسکتاپ (User-Agent دسکتاپ)'),
+                      subtitle: const Text(
+                          'برای واتساپ وب روشن بماند — واتساپ وب با مرورگر موبایل کد QR نشان نمی‌دهد.'),
+                      value: desktopMode,
+                      onChanged: (v) =>
+                          setDialogState(() => desktopMode = v),
+                    ),
+                    if (provider == 'whatsapp') ...[
+                      const SizedBox(height: 4),
+                      const Text(
+                        'کد QR را با واتساپ گوشی‌ات اسکن کن — از بخش Linked Devices. در ایران بدون فیلترشکن باز نمی‌شود؛ «فقط با فیلترشکن باز شود» را هم روشن کن.',
+                        style:
+                            TextStyle(color: Colors.grey, fontSize: 12),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     const Text(
                       'هر حساب در مرورگر داخلی پروفایل جداگانه خودش را دارد و ورودش با حساب‌های دیگر قاطی نمی‌شود.',
@@ -355,13 +484,21 @@ class AccountDialogs {
           region: settings.defaultRegion,
           browser: browser,
           requireVpn: requireVpn);
-      // createAccount has no model/department/location
-      // parameters, so they are applied with a second update
-      // right after creation.
+      // createAccount has no model/department/location/avatar/
+      // desktop parameters, so they are applied with a second
+      // update right after creation.
       AgentAccount account = created;
-      if (model != null || deptId != null || geoPreset != null) {
+      if (model != null ||
+          deptId != null ||
+          geoPreset != null ||
+          avatarPath != null ||
+          desktopMode) {
         final updated = created.copyWith(
-            model: model, departmentId: deptId, geoPreset: geoPreset);
+            model: model,
+            departmentId: deptId,
+            geoPreset: geoPreset,
+            avatarPath: avatarPath,
+            desktopMode: desktopMode);
         // SHARED A: the details save is verified.
         if (!await api.saveAccount(updated)) {
           throw StateError('ذخیره جزئیات حساب انجام نشد');
@@ -409,6 +546,8 @@ class AccountDialogs {
       deptId = null;
     }
     int? avatarColor = account.avatarColor;
+    String? avatarPath = account.avatarPath;
+    bool desktopMode = account.desktopMode;
     String browser = account.browser;
     bool requireVpn = account.requireVpn;
     // Finding 54: the save error lives inside the dialog, so a
@@ -571,6 +710,17 @@ class AccountDialogs {
                       child: const Text('رنگ پیش‌فرض'),
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  _avatarPickerRow(
+                    context,
+                    avatarPath: avatarPath,
+                    letter: account.avatarLetter,
+                    avatarColorValue: avatarColor ??
+                        account.avatarColorValue,
+                    onPicked: (p) =>
+                        setDialogState(() => avatarPath = p),
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: instructionsController,
                     decoration: const InputDecoration(
@@ -588,6 +738,22 @@ class AccountDialogs {
                     onChanged: (v) =>
                         setDialogState(() => requireVpn = v),
                   ),
+                  SwitchListTile(
+                    title: const Text(
+                        'حالت دسکتاپ (User-Agent دسکتاپ)'),
+                    subtitle: const Text(
+                        'برای واتساپ وب روشن بماند — واتساپ وب با مرورگر موبایل کد QR نشان نمی‌دهد.'),
+                    value: desktopMode,
+                    onChanged: (v) =>
+                        setDialogState(() => desktopMode = v),
+                  ),
+                  if (account.providerSlug == 'whatsapp') ...[
+                    const SizedBox(height: 4),
+                    const Text(
+                      'کد QR را با واتساپ گوشی‌ات اسکن کن — از بخش Linked Devices. در ایران بدون فیلترشکن باز نمی‌شود؛ «فقط با فیلترشکن باز شود» را هم روشن کن.',
+                      style: TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     value: _browsers.containsKey(browser)
@@ -658,6 +824,9 @@ class AccountDialogs {
                     clearGeoPreset: geoPreset == null,
                     avatarColor: avatarColor,
                     clearAvatarColor: avatarColor == null,
+                    avatarPath: avatarPath,
+                    clearAvatarPath: avatarPath == null,
+                    desktopMode: desktopMode,
                     instructions:
                         instructions.isEmpty ? null : instructions,
                     clearInstructions: instructions.isEmpty,

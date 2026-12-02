@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../council/screens/council_session_screen.dart';
 import '../models/account.dart';
 import '../services/api_client.dart';
 import '../services/notification_service.dart';
@@ -11,13 +14,27 @@ import 'purple_style.dart';
 /// Message notifications — the phone-notification-shade page for
 /// all connected apps. Every new reply captured from an app's
 /// workspace lands here, grouped under that app, newest first.
-/// Unread notifications NEVER disappear on their own: they stay
-/// (even across restarts) until the user reads them — by opening
-/// the account's chat, tapping the notification, or swiping it
-/// away. Read ones move to the read section and can be cleared.
 ///
-/// Sliding: each card is Dismissible (swipe left/right to mark
-/// read, like dismissing a phone notification).
+/// NEW RULE (user order 2026-12-02 — replaces the build 0adaea0
+/// rule): a notification VANISHES COMPLETELY after 2 minutes
+/// OR after being read.
+///   * System/council entries (accountId 'system' / 'council'):
+///     auto-deleted 2 minutes after creation, even unread — the
+///     purge runs on every load of this page ([_load]) AND every
+///     30 seconds while the page stays open ([_purgeTimer]), so
+///     an expired entry vanishes even without a refresh.
+///   * Agent-reply entries: stay until read, and reading one
+///     (tap, swipe, or opening that account's chat) DELETES it.
+/// There is no "read" section anymore in practice — nothing is
+/// kept as read; the read grouping below only survives for
+/// legacy entries stored with read=true before the rule change.
+///
+/// Sliding: each card is Dismissible (swipe left/right to DELETE
+/// the notification, like dismissing a phone notification).
+/// Tapping: deletes the notification first, then routes — a
+/// council notification (targetType 'council') opens that
+/// council session room, a system one (e.g. free plan ended)
+/// opens the license screen, any other opens the account chat.
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
 
@@ -31,15 +48,62 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Map<String, AgentAccount> _accounts = {};
   bool _loading = true;
 
+  /// Purges expired system/council entries every 30 seconds
+  /// while this page is open, so they vanish without a refresh.
+  /// Cancelled in [dispose].
+  Timer? _purgeTimer;
+
   @override
   void initState() {
     super.initState();
     _load();
+    _purgeTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _purgeTick(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _purgeTimer?.cancel();
+    super.dispose();
+  }
+
+  /// One timer tick: drop expired system/council entries and
+  /// refresh the list only when something actually changed, so
+  /// the page does not rebuild every 30 seconds for nothing.
+  Future<void> _purgeTick() async {
+    if (!mounted) return;
+    try {
+      await NotificationService().purgeExpiredSystem();
+    } catch (_) {
+      return;
+    }
+    List<AppNotification> items;
+    try {
+      items = await NotificationService().list();
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    final before = _items.map((n) => n.id).toSet();
+    final after = items.map((n) => n.id).toSet();
+    if (before.length == after.length && before.containsAll(after)) {
+      return;
+    }
+    setState(() => _items = items);
   }
 
   Future<void> _load() async {
     List<AppNotification> items = [];
     List<AgentAccount> accounts = [];
+    try {
+      // New rule 2026-12-02: drop system/council entries older
+      // than 2 minutes before showing the list. While the page
+      // stays open, the 30-second [_purgeTimer] does the same
+      // without a refresh.
+      await NotificationService().purgeExpiredSystem();
+    } catch (_) {}
     try {
       items = await NotificationService().list();
     } catch (_) {}
@@ -65,12 +129,29 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _dismiss(AppNotification n) async {
-    await NotificationService().markRead(n.id);
+    // New rule 2026-12-02: swiping a notification DELETES it
+    // completely (markRead now deletes — see NotificationService).
+    await NotificationService().delete(n.id);
     await _load();
   }
 
   Future<void> _open(AppNotification n) async {
-    await NotificationService().markRead(n.id);
+    // New rule 2026-12-02: reading a notification DELETES it
+    // completely — delete first, then route to its destination.
+    await NotificationService().delete(n.id);
+    // Council notifications (e.g. "council session ended",
+    // targetType 'council', targetId = session id) open that
+    // session's room instead of an account chat.
+    if (n.targetType == 'council' && n.targetId != null) {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+            builder: (_) =>
+                CouncilSessionScreen(sessionId: n.targetId!)),
+      );
+      await _load();
+      return;
+    }
     // System notifications (e.g. "free plan ended", accountId
     // 'system') have no account chat — tapping one opens the
     // license screen so the user can get a license.
@@ -100,7 +181,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       MaterialPageRoute(builder: (_) => AgentChatScreen(account: account)),
     );
     // Back from the chat: the account's notifications were
-    // marked read there too — refresh the list.
+    // deleted there too (opening the chat reads them) — refresh.
     await _load();
   }
 
@@ -127,19 +208,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.symmetric(horizontal: 20),
         decoration: BoxDecoration(
-          color: PurpleStyle.okGreen.withOpacity(0.25),
+          color: Colors.red.withOpacity(0.25),
           borderRadius: BorderRadius.circular(PurpleStyle.cardRadius),
         ),
-        child: const Icon(Icons.check, color: PurpleStyle.okGreen),
+        child: const Icon(Icons.delete, color: Colors.redAccent),
       ),
       secondaryBackground: Container(
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.symmetric(horizontal: 20),
         decoration: BoxDecoration(
-          color: PurpleStyle.okGreen.withOpacity(0.25),
+          color: Colors.red.withOpacity(0.25),
           borderRadius: BorderRadius.circular(PurpleStyle.cardRadius),
         ),
-        child: const Icon(Icons.check, color: PurpleStyle.okGreen),
+        child: const Icon(Icons.delete, color: Colors.redAccent),
       ),
       onDismissed: (_) => _dismiss(n),
       child: InkWell(
@@ -320,7 +401,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     child: Padding(
                       padding: EdgeInsets.all(24),
                       child: Text(
-                        'اعلانی نیست — وقتی ایجنت‌ها جواب بدهند، پیامشان اینجا می‌آید و تا وقتی نخوانده‌اید نمی‌رود.',
+                        'اعلانی نیست — وقتی ایجنت‌ها جواب بدهند، پیامشان اینجا می‌آید و با خواندنش به‌کلی محو می‌شود.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                             color: PurpleStyle.labelText, fontSize: 14),

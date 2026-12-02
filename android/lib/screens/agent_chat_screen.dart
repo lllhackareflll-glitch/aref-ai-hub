@@ -488,6 +488,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         model: _account.model,
         instructions: _account.instructions,
         avatarColor: _account.avatarColor,
+        avatarPath: _account.avatarPath,
         departmentId: _account.departmentId,
       ));
       // Fix #6 (round-2 Tester FAIL): check the save result — a
@@ -1076,6 +1077,48 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
 
   // ---------- widgets ----------
 
+  /// Header avatar: the account's profile photo when one was
+  /// picked (with a fallback to the letter avatar when the file
+  /// is gone or unreadable), otherwise exactly the current
+  /// letter + colour avatar. Display only — no chat logic here.
+  Widget _headerAvatar() {
+    final path = _account.avatarPath;
+    if (path != null && path.isNotEmpty) {
+      return CircleAvatar(
+        radius: 18,
+        backgroundColor: Color(_account.avatarColorValue),
+        child: ClipOval(
+          child: Image.file(
+            File(path),
+            width: 36,
+            height: 36,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => Text(
+              _account.avatarLetter,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return CircleAvatar(
+      radius: 18,
+      backgroundColor: Color(_account.avatarColorValue),
+      child: Text(
+        _account.avatarLetter,
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.bold,
+          fontSize: 16,
+        ),
+      ),
+    );
+  }
+
   Widget _header() {
     return Container(
       height: 56,
@@ -1104,18 +1147,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
               }
             },
           ),
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: Color(_account.avatarColorValue),
-            child: Text(
-              _account.avatarLetter,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
-            ),
-          ),
+          _headerAvatar(),
           const SizedBox(width: 8),
           // Header-overflow fix: the account name keeps 2/3 of the
           // flexible space so the model chip below cannot squeeze

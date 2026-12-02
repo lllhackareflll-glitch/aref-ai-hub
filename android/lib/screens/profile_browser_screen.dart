@@ -29,6 +29,13 @@ import '../services/workspace_capture_service.dart';
 /// this — if a service refuses it, the fallback is a UA read from
 /// the actual WebView version at runtime, never another fixed
 /// string.
+///
+/// ONE exception (§17, WhatsApp Web): an account with
+/// `desktopMode` on — or any account whose site IS
+/// `web.whatsapp.com` — gets the desktop Chrome UA below.
+/// WhatsApp Web redirects a mobile UA to the app-download page
+/// and never shows its QR login, so without this the login is
+/// unreachable. Every other account keeps the platform UA (D20).
 
 /// Blocks WebRTC peer connections in every page the in-app browser
 /// loads, so a site cannot discover the device's real IP through
@@ -49,6 +56,14 @@ const _webRtcBlockJs = '''
   } catch (e) {}
 })();
 ''';
+
+/// Desktop Chrome user agent, applied ONLY when
+/// [AgentAccount.needsDesktopUserAgent] is true (desktop mode on,
+/// or the site is web.whatsapp.com — §17). A fixed string, used
+/// for one named purpose (the WhatsApp QR login), not a blanket
+/// override: D20 still applies to every other account.
+const _desktopUserAgent =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 /// The real in-app browser — one isolated profile per account.
 ///
@@ -558,8 +573,18 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
 
   Future<void> _configureInner(WebViewController controller) async {
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    // No setUserAgent call (D20): the platform WebView's own UA
-    // is used. See the note where _browserUserAgent used to be.
+    // Desktop UA (§17, WhatsApp Web): only for accounts that
+    // opted into desktop mode, or whose site IS web.whatsapp.com
+    // — its QR login never appears under a mobile UA. Everything
+    // else keeps the platform WebView's own UA (D20). A failure
+    // to set it is not fatal: the page loads with the platform
+    // UA instead of the screen failing.
+    if (AgentAccount.needsDesktopUserAgent(
+        desktopMode: widget.account.desktopMode, url: _url)) {
+      try {
+        await controller.setUserAgent(_desktopUserAgent);
+      } catch (_) {}
+    }
     await controller.setNavigationDelegate(NavigationDelegate(
       onProgress: (p) {
         if (mounted) setState(() => _progress = p);
