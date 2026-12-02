@@ -1,0 +1,8 @@
+# Keep the Fly/Render Docker build context tiny and secret-free.
+.venv/
+__pycache__/
+.pytest_cache/
+*.db
+.env
+.git/
+*.pyc
