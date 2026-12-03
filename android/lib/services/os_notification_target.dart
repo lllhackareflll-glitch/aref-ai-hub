@@ -51,13 +51,17 @@ class OsNotificationTarget {
   });
 
   /// Build the target from an in-app notification's routing
-  /// fields, mirroring NotificationsScreen._open:
+  /// fields, mirroring NotificationsScreen._open. Specific
+  /// targetTypes are checked FIRST: an announcement uses
+  /// accountId 'system' (like the trial-ended entry), so the
+  /// license/system catch-all must come AFTER the announcement
+  /// check, or announcements would route to the license screen.
   ///   * targetType 'council' -> the session room.
+  ///   * targetType 'announcement' -> the announcements screen.
+  ///   * targetType 'backup' / accountId 'backup' -> settings.
   ///   * targetType 'license' / accountId 'license' or 'system'
   ///     -> the license screen (the trial-ended notification
   ///     uses accountId 'system' and already routes to license).
-  ///   * targetType 'announcement' -> the announcements screen.
-  ///   * targetType 'backup' / accountId 'backup' -> settings.
   ///   * anything else -> that account's own chat.
   factory OsNotificationTarget.forNotification({
     required String notificationId,
@@ -72,15 +76,6 @@ class OsNotificationTarget {
         targetId: targetId,
       );
     }
-    if (targetType == 'license' ||
-        accountId == 'license' ||
-        accountId == 'system') {
-      return OsNotificationTarget(
-        kind: OsNotificationKind.license,
-        notificationId: notificationId,
-        targetId: targetId,
-      );
-    }
     if (targetType == 'announcement') {
       return OsNotificationTarget(
         kind: OsNotificationKind.announcement,
@@ -91,6 +86,15 @@ class OsNotificationTarget {
     if (targetType == 'backup' || accountId == 'backup') {
       return OsNotificationTarget(
         kind: OsNotificationKind.backup,
+        notificationId: notificationId,
+        targetId: targetId,
+      );
+    }
+    if (targetType == 'license' ||
+        accountId == 'license' ||
+        accountId == 'system') {
+      return OsNotificationTarget(
+        kind: OsNotificationKind.license,
         notificationId: notificationId,
         targetId: targetId,
       );
