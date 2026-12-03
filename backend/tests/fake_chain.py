@@ -102,3 +102,42 @@ def big_token_handler(prompt, call_index):
     """Each call burns 40,000 tokens: budget exhausts fast."""
     text, _, _ = default_handler(prompt, call_index)
     return text, 30000, 10000
+
+
+def garbage_first_vote_handler(prompt, call_index):
+    """First vote attempt per agent returns an unparsable answer (no
+    ``رأی:``); the retry (marked ``تلاش دوباره``) gets a proper vote.
+    Reproduces the live session where the manager answered its vote
+    with its role format instead of voting."""
+    if "رأی بده" in prompt and "تلاش دوباره" not in prompt:
+        return "نظر من این است که همه اعضا خوب هستند.", 100, 50
+    return default_handler(prompt, call_index)
+
+
+def always_garbage_vote_handler(prompt, call_index):
+    """Every vote attempt (including retries) is unparsable: the agent
+    abstains and only a system note is recorded, never an agent
+    message."""
+    if "رأی بده" in prompt:
+        return "نظر من این است که همه اعضا خوب هستند.", 100, 50
+    return default_handler(prompt, call_index)
+
+
+def empty_supervisor_handler(prompt, call_index):
+    """The supervisor's round-1 turn comes back empty (live session:
+    its vote turn was empty too). Empty replies must be failures, never
+    stored as empty thread messages."""
+    if ("رأی بده" in prompt or "بازبینی کن" in prompt
+            or "فقط به‌صورت JSON" in prompt):
+        return default_handler(prompt, call_index)
+    if "«ناظر ارشد»" in prompt:
+        return "", 100, 50
+    return default_handler(prompt, call_index)
+
+
+def small_token_handler(prompt, call_index):
+    """Same texts as the default handler, but only 1,000 tokens/call:
+    lets a tight budget bind on the summary reserve without the plain
+    budget being exhausted first."""
+    text, _, _ = default_handler(prompt, call_index)
+    return text, 800, 200

@@ -4,8 +4,10 @@ import json
 from app.council import orchestrator
 from app.council.models import CouncilMessage, CouncilSession, CouncilVote
 from tests.fake_chain import (
-    FakeChain, big_token_handler, consensus_handler,
-    default_handler, failing_member_handler, tie_handler,
+    FakeChain, always_garbage_vote_handler, big_token_handler,
+    consensus_handler, default_handler, empty_supervisor_handler,
+    failing_member_handler, garbage_first_vote_handler,
+    small_token_handler, tie_handler,
 )
 
 
@@ -241,3 +243,230 @@ def test_summary_call_uses_higher_token_cap(db_session, session_factory,
     assert SUMMARY_MAX_TOKENS in chain.max_tokens_seen
     assert 1500 in chain.max_tokens_seen
     assert chain.max_tokens_seen.count(SUMMARY_MAX_TOKENS) == 1
+
+
+# ---------------------------------------------------------------------------
+# Round-5 fix 2 (live session 2967201d, 2026-12-04): supervisor "نمی‌دانم.",
+# manager voting as a duplicate opinion, summary falling back with an
+# empty risks field, and the voting phase burning ~12,000 tokens.
+# ---------------------------------------------------------------------------
+
+def test_supervisor_prompt_has_round1_job_and_no_bare_nemidanam():
+    """Fix 1: the old shared rule ended with "بنویس نمی‌دانی", and in
+    parallel round 1 the supervisor has nothing to judge yet — so it
+    literally answered "نمی‌دانم.". The supervisor prompt now gives it
+    a round-1 job (criteria + risks to watch), and the shared rule
+    forbids a bare "نمی‌دانم" answer."""
+    from app.council.orchestrator import ROLE_PROMPT, _COMMON_RULES
+    assert "معیار" in ROLE_PROMPT["supervisor"]
+    assert "قضاوت می‌کنی" in ROLE_PROMPT["supervisor"]
+    assert "نمی‌دانم" not in ROLE_PROMPT["supervisor"]
+    assert "بنویس نمی‌دانی" not in _COMMON_RULES
+    assert "هرگز فقط «نمی‌دانم» ننویس" in _COMMON_RULES
+    assert "توافق مصنوعی ممنوع است" in _COMMON_RULES
+
+
+def test_prompt_total_chars_reduced():
+    """Fix 4: backend prompts are shorter than before the fix. Pre-fix
+    total (measured 2026-12-04, before editing): ROLE_PROMPT 1302 +
+    _COMMON_RULES 185 = 1487 chars. The big token win is structural
+    (compact voting context, see test_voting_uses_compact_context),
+    not this trim — the trim is recorded here so it cannot regress."""
+    from app.council.orchestrator import ROLE_PROMPT, _COMMON_RULES
+    pre_fix_total = 1487
+    total = (sum(len(t) for t in ROLE_PROMPT.values())
+             + len(_COMMON_RULES))
+    assert total < pre_fix_total, (
+        f"prompt total {total} not below pre-fix {pre_fix_total}")
+
+
+def test_manager_speaks_once_per_round(db_session, session_factory,
+                                       monkeypatch):
+    """Fix 2: in the live 1-round session the manager produced two
+    nearly identical agent turns — the second was its vote turn, which
+    ignored the vote format and was stored as a regular agent message.
+    Vote turns are now stored as type "vote" only when parsed, so the
+    manager has exactly one agent-type message per round (plus the
+    final summary message)."""
+    chain = FakeChain()
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    manager_agent = [m for m in msgs if m.agent_id == "manager"
+                     and m.type == "agent"]
+    assert len(manager_agent) == 1, (
+        f"manager agent turns: {len(manager_agent)}")
+    manager_votes = [m for m in msgs if m.agent_id == "manager"
+                     and m.type == "vote"]
+    assert len(manager_votes) == 1
+    assert "رأی:" in (manager_votes[0].content or "")
+    assert len(votes) == 6
+    assert not any((m.content or "").strip() == "" for m in msgs)
+
+
+def test_vote_retry_records_vote_without_duplicate_message(
+        db_session, session_factory, monkeypatch):
+    """Fix 2: a vote turn that ignores the format gets ONE retry with a
+    stricter instruction; the retry is stored as the vote, and no
+    duplicate-looking agent message is left in the thread."""
+    chain = FakeChain(garbage_first_vote_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert len(votes) == 6  # all six recorded after the retry
+    agent_turns = [m for m in msgs if m.type == "agent"]
+    # Round 1 (6) + supervisor review (1) only — no vote turn stored
+    # as an agent message.
+    assert len(agent_turns) == 7, f"agent turns: {len(agent_turns)}"
+    vote_msgs = [m for m in msgs if m.type == "vote"]
+    assert len(vote_msgs) == 6
+    assert not any("رأی نداد" in (m.content or "") for m in msgs)
+
+
+def test_unparsable_vote_becomes_abstain_note_not_message(
+        db_session, session_factory, monkeypatch):
+    """Fix 2: when even the retry is unparsable, the agent abstains:
+    a system note is recorded and NO agent message is stored for the
+    failed vote turn."""
+    chain = FakeChain(always_garbage_vote_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert len(votes) == 0
+    assert not [m for m in msgs if m.type == "vote"]
+    abstains = [m for m in msgs if "رأی نداد" in (m.content or "")]
+    assert len(abstains) == 6
+    agent_turns = [m for m in msgs if m.type == "agent"]
+    assert len(agent_turns) == 7  # round 1 (6) + supervisor review (1)
+    assert summary is not None  # the session still completes
+
+
+def test_empty_turn_stores_no_message(db_session, session_factory,
+                                      monkeypatch):
+    """Fix 1: an empty reply is a failure, never stored as an empty
+    thread message (live session: the supervisor's vote turn came back
+    empty and was stored as a 0-char message)."""
+    chain = FakeChain(empty_supervisor_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert not any((m.content or "").strip() == "" for m in msgs)
+    assert any("خالی بود" in (m.content or "") for m in msgs)
+    assert not [m for m in msgs if m.agent_id == "supervisor"
+                and m.type == "agent" and m.round == 1]
+
+
+def test_fallback_summary_never_empty(db_session, session_factory,
+                                      monkeypatch):
+    """Fix 3: the live fallback had risks == "" and bestSolution == just
+    an agent name. Risks, bestSolution, reasons and nextSteps are all
+    extracted from the recorded discussion (or given an honest default
+    sentence) — no section is ever empty."""
+    monkeypatch.setattr(orchestrator, "SessionLocal", session_factory)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        FakeChain(), max_rounds=1)
+    db = session_factory()
+    try:
+        db.add(CouncilMessage(
+            session_id=sid, agent_id="specialist", agent_name="عضو متخصص",
+            role="specialist", round=1, type="agent",
+            content="نکته تخصصی: ثبت طرح صنعتی ضروری است. ریسک اصلی هزینه "
+                    "حمل‌ونقل است. قدم بعدی عملی: ثبت طرح صنعتی."))
+        db.add(CouncilMessage(
+            session_id=sid, agent_id="researcher", agent_name="پژوهشگر",
+            role="researcher", round=1, type="agent",
+            content="مخالفم: گزینه الف ریسک زمانی دارد."))
+        db.add(CouncilMessage(
+            session_id=sid, agent_id="manager", agent_name="مدیر کل",
+            role="manager", round=1, type="agent",
+            content="معیار تصمیم: هزینه و سرعت."))
+        db.commit()
+        votes = [CouncilVote(session_id=sid, agent_id="chair",
+                             agent_name="رئیس شورا", choice="specialist",
+                             reason="تخصصی‌ترین است.")]
+        summary = orchestrator._fallback_summary(db, sid, votes)
+    finally:
+        db.close()
+    for key in orchestrator.SUMMARY_KEYS:
+        assert key in summary, f"missing {key}"
+        assert (summary[key] or "").strip() != "", f"empty {key}"
+    assert "نکته تخصصی" in summary["bestSolution"]
+    assert "specialist" not in summary["bestSolution"] or \
+        len(summary["bestSolution"]) > len("specialist")
+    assert "رئیس شورا" in summary["reasons"]
+    assert "مخالف" in summary["dissent"]
+    assert "ریسک" in summary["risks"] or "هزینه" in summary["risks"]
+    assert "قدم بعدی" in summary["nextSteps"]
+    # Degenerate case: a session with no votes and no discussion at
+    # all — still no empty section.
+    sid2 = _make_session(db_session, session_factory, monkeypatch,
+                         FakeChain(), max_rounds=1)
+    db = session_factory()
+    try:
+        empty = orchestrator._fallback_summary(db, sid2, [])
+    finally:
+        db.close()
+    assert (empty["risks"] or "").strip() != ""
+    assert (empty["bestSolution"] or "").strip() != ""
+    assert empty["reasons"] == "رأی ثبت نشد."
+    assert empty["confidence"] == "پایین"
+
+
+def test_summary_reserve_guarantees_model_summary(
+        db_session, session_factory, monkeypatch):
+    """Fix 3+5: with a tight budget, agent turns stop at
+    budget - SUMMARY_RESERVE_TOKENS instead of burning the budget the
+    summary needs. The summary then still gets a real model call (not
+    the fallback) while total usage stays within budget."""
+    from app.council.orchestrator import SUMMARY_RESERVE_TOKENS
+    assert SUMMARY_RESERVE_TOKENS == 3000  # SUMMARY_MAX_TOKENS + 500
+    chain = FakeChain(small_token_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1, token_budget=10000)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    # The summary came from the model, not the fallback.
+    assert summary["research"] == "یافته‌های پژوهش"
+    assert s.tokens_used <= s.token_budget
+    # Voting was cut short by the reserve (only the manager's vote fit),
+    # but the session still completed with a model summary.
+    assert len(votes) >= 1
+
+
+def test_voting_uses_compact_context(db_session, session_factory,
+                                     monkeypatch):
+    """Fix 4: vote calls carry one-line stances (~1,200 chars), not the
+    full ~6,300-char transcript. Measured on the prompt the chain
+    receives: every vote call's user message is far shorter than the
+    full discussion context."""
+    prompts = []
+
+    def recording_handler(prompt, call_index):
+        prompts.append(prompt)
+        return default_handler(prompt, call_index)
+
+    chain = FakeChain(recording_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, _, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert len(votes) == 6
+    vote_prompts = [p for p in prompts if "رأی بده" in p]
+    assert len(vote_prompts) == 6
+    for p in vote_prompts:
+        # Compact positions: user request + 6 one-line stances. The
+        # full transcript is NOT in the prompt: its lines carry the
+        # "[نام - دور N]:" label, which never appears here.
+        assert "دور 1]:" not in p
+        assert "درخواست کاربر" in p
+        assert len(p) < 2500, f"vote prompt too long: {len(p)} chars"
