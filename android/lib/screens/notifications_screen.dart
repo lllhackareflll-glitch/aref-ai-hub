@@ -241,6 +241,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       await _load();
       return;
     }
+    // Item 5: an announcement opens the announcements screen.
+    // Checked BEFORE the license/system branch below: a fresh
+    // announcement uses accountId 'system' (like the trial-ended
+    // entry), so the license catch-all would swallow it.
+    if (n.targetType == 'announcement') {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const AnnouncementsScreen()),
+      );
+      await _load();
+      return;
+    }
     // System notifications (e.g. "free plan ended", accountId
     // 'system') have no account chat — tapping one opens the
     // license screen so the user can get a license. Item 5: the
@@ -255,15 +267,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             builder: (_) => LicenseScreen(onActivated: () async {
                   await _load();
                 })),
-      );
-      await _load();
-      return;
-    }
-    // Item 5: an announcement opens the announcements screen.
-    if (n.targetType == 'announcement') {
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const AnnouncementsScreen()),
       );
       await _load();
       return;
