@@ -7,6 +7,16 @@ Cycle: validation -> round 1 (parallel, max 3 concurrent) -> rounds
 
 Rules:
 - Default token budget 60,000; warning at 80%, hard stop at 100%.
+- A SUMMARY_RESERVE_TOKENS budget is kept back for the manager
+  summary: agent turns stop at budget - reserve, so the summary is
+  never refused for lack of budget (the live session's summary fell
+  back to an auto-generated one because the budget was exhausted).
+- Voting uses one-line stances per agent, NOT the full transcript
+  (the full transcript cost ~3,500 input tokens per vote call).
+- A vote turn is stored only as type "vote" once parsed; an
+  unparsable vote gets one retry, then an abstain system note — never
+  a duplicate-looking agent message. Empty replies are failures, never
+  stored as empty messages.
 - Cancel: the run stops and the session ends cancelled with a cancel message.
 - One member failing never kills the session (its error is recorded
   as a system message and the cycle continues).
@@ -49,28 +59,48 @@ ROLE_PROMPT = {
     # extra word costs input tokens in every round. Each prompt states
     # only its own job (strict boundary), a fixed short output format
     # (concise + structured) and completeness (a missing angle is a
-    # defect; say what is unknown instead of guessing). The shared
+    # defect; say WHAT is unknown instead of guessing). The shared
     # rules (Persian, concise, dissent stated plainly, no artificial
     # agreement) live once in _COMMON_RULES and are appended by
     # _agent_messages — never duplicated inside the role prompts.
-    "manager": "تو «مدیر کل» هستی. در دورهای بحث فقط معیار تصمیم را مشخص می‌کنی و وارد جزئیات تخصصی نمی‌شوی؛ تصمیم نهایی و جمع‌بندی فقط در پایان جلسه با توست.\nقالب: «معیار تصمیم: … / نظر: …».",
-    "chair": "تو «رئیس شورا» هستی. بحث را مدیریت می‌کنی: موضوع را روشن می‌کنی و تمرکز را روی آن نگه می‌داری. راه‌حل نهایی را تو تعیین نمی‌کنی؛ فقط هنگام تساوی رأی، رأی تعیین‌کننده می‌دهی.\nقالب: «موضوع: … / نظر من: … / سؤال باز: …». اگر موضوع مبهم است، به‌جای حدس، سؤال بپرس.",
-    "supervisor": "تو «ناظر ارشد» هستی. فقط کیفیت استدلال و نتیجه را قضاوت می‌کنی؛ راه‌حل تازه پیشنهاد نمی‌دهی و بحث را از اول شروع نمی‌کنی.\nقالب: «حکم: تأیید / تأیید با اصلاح / رد — دلیل: … / بزرگ‌ترین ریسک: …». هر ادعای بی‌دلیل را نقص بنویس.",
-    "researcher": "تو «پژوهشگر» هستی. فقط گزینه‌ها و شواهد را گرد می‌کنی؛ تصمیم نمی‌گیری و مقایسه نهایی نمی‌کنی.\nقالب: «گزینه‌ها: … / مزایا و معایب هر گزینه: … / چه چیزی معلوم نیست: …». دست‌کم دو گزینه متفاوت بده؛ واقعیت را از حدس جدا کن.",
-    "analyst": "تو «تحلیلگر» هستی. فقط گزینه‌ها را با هزینه، زمان و ریسک مقایسه می‌کنی؛ تصمیم نمی‌گیری.\nقالب جدول: گزینه | هزینه | زمان | ریسک اصلی | نتیجه موردانتظار. برنده مقایسه را با دلیل بگو؛ عدد دقیق نداری، بازه بده و بدترین سناریو را هم بنویس.",
-    "specialist": "تو «عضو متخصص» هستی. فقط از زاویه تخصصت نظر کارشناسی می‌دهی؛ خارج از تخصصت نظر قطعی نده.\nقالب: «نکته تخصصی: … / دام یا خطای رایج: … / قدم بعدی عملی: …». نکته‌ای را که بقیه ندیده‌اند مشخص کن.",
+    # The supervisor is the exception that proves the rule: in round 1
+    # there is nothing to judge yet, so its job is to state the
+    # evaluation criteria and the risks to watch for (it used to answer
+    # "نمی‌دانم." — literally obeying the old shared rule).
+    "manager": "تو «مدیر کل» هستی. در بحث فقط معیار تصمیم را مشخص کن؛ وارد جزئیات تخصصی نشو. تصمیم نهایی و جمع‌بندی در پایان با توست.\nقالب: «معیار تصمیم: … / نظر: …».",
+    "chair": "تو «رئیس شورا» هستی. موضوع را روشن کن و تمرکز بحث را نگه دار. راه‌حل نهایی را تو تعیین نمی‌کنی؛ فقط هنگام تساوی رأی، رأی تعیین‌کننده می‌دهی.\nقالب: «موضوع: … / نظر من: … / سؤال باز: …». اگر موضوع مبهم است، سؤال بپرس نه حدس.",
+    "supervisor": "تو «ناظر ارشد» هستی. در دور بحث چیزی برای قضاوت نیست: معیارهای ارزیابی و ریسک‌های قابل‌بررسی را بنویس. در دور نقد کیفیت استدلال و نتیجه را قضاوت می‌کنی؛ راه‌حل تازه پیشنهاد نده.\nقالب: «معیارها: … / بزرگ‌ترین ریسک: …»؛ در نقد: «حکم: تأیید / اصلاح / رد — دلیل: …».",
+    "researcher": "تو «پژوهشگر» هستی. فقط گزینه‌ها و شواهد را گرد کن؛ تصمیم نمی‌گیری و مقایسه نهایی نمی‌کنی.\nقالب: «گزینه‌ها: … / مزایا و معایب: … / چه چیزی معلوم نیست: …». دست‌کم دو گزینه بده؛ واقعیت را از حدس جدا کن.",
+    "analyst": "تو «تحلیلگر» هستی. فقط گزینه‌ها را با هزینه، زمان و ریسک مقایسه کن؛ تصمیم نمی‌گیری.\nقالب جدول: گزینه | هزینه | زمان | ریسک اصلی | نتیجه موردانتظار. برنده را با دلیل بگو؛ عدد دقیق نداری بازه بده و بدترین سناریو را بنویس.",
+    "specialist": "تو «عضو متخصص» هستی. فقط از زاویه تخصصت نظر بده؛ خارج از تخصصت نظر قطعی نده.\nقالب: «نکته تخصصی: … / دام رایج: … / قدم بعدی عملی: …». نکته‌ای را که بقیه ندیده‌اند مشخص کن.",
 }
 
 # Shared rules for every agent call (appended once in _agent_messages).
+# Never write a bare "نمی‌دانم": if something is unknown, say precisely
+# WHAT is unknown and WHAT information is needed (the old wording —
+# "بنویس نمی‌دانی" — made the supervisor answer "نمی‌دانم." in round 1).
 _COMMON_RULES = (
-    "پاسخ فارسی، دقیق و مختصر بده؛ فقط بخش خودت را بنویس و حرف دیگران را "
-    "تکرار نکن. اگر با دیگران مخالفی، آن را صریح بگو؛ توافق مصنوعی ممنوع "
-    "است. چیزی را که نمی‌دانی حدس نزن؛ بنویس نمی‌دانی."
+    "فارسی و مختصر بنویس؛ فقط بخش خودت را بنویس. مخالفت را صریح بگو؛ "
+    "توافق مصنوعی ممنوع است. اگر چیزی را نمی‌دانی، بنویس چه چیزی معلوم "
+    "نیست و چه اطلاعاتی لازم است — هرگز فقط «نمی‌دانم» ننویس."
 )
 
 # Per-call output cap for regular agent turns. The manager summary
 # (8 sections, must be complete) gets SUMMARY_MAX_TOKENS instead.
 SUMMARY_MAX_TOKENS = 2500
+
+# Budget kept back for the manager summary. Agent turns (discussion,
+# voting, supervisor review) stop when tokens_used + this reserve
+# reaches the budget, so the summary — the deliverable that matters
+# most — is never refused for lack of budget. The summary call itself
+# is exempt: it may use the reserve (it cannot be cut mid-flight
+# anyway). The reserve covers the summary's output cap plus margin.
+SUMMARY_RESERVE_TOKENS = SUMMARY_MAX_TOKENS + 500
+
+# A vote is two lines ("رأی: <نام>" + one reason sentence). Capping it
+# low stops a rambling model from burning the 1500-token turn cap on a
+# vote — and a vote cut off mid-sentence still parses or gets retried.
+VOTE_MAX_TOKENS = 300
 
 # A user-edited custom system prompt (sent by the app) longer than
 # this is truncated: it is sent on every call of that agent, so an
@@ -192,6 +222,13 @@ def _budget_stop(session: CouncilSession) -> bool:
     return session.tokens_used >= session.token_budget
 
 
+def _agent_budget_stop(session: CouncilSession) -> bool:
+    """True when AGENT turns must stop so the summary keeps its reserve.
+    The summary call itself is exempt (see _call_agent) — it runs while
+    tokens_used < token_budget, even inside the reserve."""
+    return session.tokens_used + SUMMARY_RESERVE_TOKENS >= session.token_budget
+
+
 def _warn_if_needed(db, session: CouncilSession) -> None:
     # Atomic claim: only the thread whose UPDATE flips the flag emits
     # the warning, exactly once, and only when the fresh total is
@@ -235,19 +272,28 @@ class _Runner:
         return s is not None and s.status == "cancelled"
 
     def _call_agent(self, db, session, agent, prompt_messages,
-                    round_no, max_tokens: int = 1500) -> str | None:
+                    round_no, max_tokens: int = 1500,
+                    is_summary: bool = False) -> str | None:
         """One LLM call for one agent. Returns text or None on failure
         (failure is recorded, never fatal). The default 1500-token cap
         is for regular turns; the manager summary passes
         SUMMARY_MAX_TOKENS because 8 complete sections do not fit in
-        1500 (see _summarize)."""
+        1500 (see _summarize). Agent turns stop at the summary reserve
+        (see SUMMARY_RESERVE_TOKENS) so the summary is never refused
+        for lack of budget; only the summary call itself (is_summary)
+        is exempt from the reserve. An empty reply counts as a failure
+        — it used to be stored as an empty thread message (live session:
+        the supervisor's vote turn came back empty)."""
         # Fresh read: round 1 runs up to 3 threads in parallel, so the
         # caller's copy of the counters may be stale.
         session = self._load(db)
         if session is None:
             return None
         _warn_if_needed(db, session)
-        if _budget_stop(session):
+        if is_summary:
+            if _budget_stop(session):
+                return None
+        elif _agent_budget_stop(session):
             return None
         chain = self.chain or build_chain()
         try:
@@ -265,6 +311,12 @@ class _Runner:
                          f"خطای غیرمنتظره عضو {agent['name']}: {exc}",
                          round_no, "system")
             return None
+        text = (completion.text or "").strip()
+        if not text:
+            _add_message(db, session.id, agent["id"], agent["name"], "system",
+                         f"پاسخ {agent['name']} خالی بود؛ نادیده گرفته شد.",
+                         round_no, "system")
+            return None
         # Atomic increment: a plain `+=` on the stale ORM copy loses
         # other threads' increments (lost update), which made the
         # budget test flaky. Increment in the DB, then re-read and
@@ -280,17 +332,25 @@ class _Runner:
         if session is not None:
             _warn_if_needed(db, session)
         memory.remember(db, session.id, agent["id"], f"round_{round_no}",
-                        completion.text[:2000])
-        return completion.text
+                        text[:2000])
+        return text
 
-    def _agent_messages(self, agent, context, instruction, round_no):
+    def _agent_messages(self, agent, context, instruction, round_no,
+                        system_override: str | None = None):
         # A user-edited custom prompt (sent by the app, stored with the
         # session) replaces the default role prompt; otherwise the
         # backend ROLE_PROMPT applies. Either way the shared rules are
         # appended exactly once, so the no-fake-consensus rule holds
         # even when a custom prompt was edited to drop it.
-        role_text = (agent.get("system_prompt") or "").strip() or \
-            ROLE_PROMPT.get(agent["role"], ROLE_PROMPT["specialist"])
+        # system_override is for phases that are NOT a discussion turn
+        # (voting): the role format must not override the phase
+        # instruction — the live session's manager answered its vote
+        # with its role format ("معیار تصمیم: …") instead of voting.
+        if system_override is not None:
+            role_text = system_override
+        else:
+            role_text = (agent.get("system_prompt") or "").strip() or \
+                ROLE_PROMPT.get(agent["role"], ROLE_PROMPT["specialist"])
         return [
             {"role": "system",
              "content": f"{role_text}\nتو در «شورای هوش مصنوعی AREF» شرکت می‌کنی. "
@@ -299,18 +359,31 @@ class _Runner:
              "content": f"متن جلسه تا اینجا:\n{context}\n\nدستور دور {round_no}: {instruction}"},
         ]
 
-    def _run_one_agent(self, agent, instruction, round_no):
-        """Thread-safe single-agent turn (own DB session)."""
+    def _run_one_agent(self, agent, instruction, round_no, store=True,
+                       system_override=None, context_override=None,
+                       max_tokens: int = 1500):
+        """Thread-safe single-agent turn (own DB session). With
+        store=False the turn is NOT saved as a thread message — the
+        caller decides what to store (voting stores only a parsed vote,
+        so a failed/unparsable vote turn never pollutes the thread as a
+        duplicate-looking agent message). context_override replaces the
+        full transcript (voting uses one-line stances instead)."""
         db = self._db()
         try:
             session = self._load(db)
             if session is None or session.status != "running":
                 return None
-            context = _context_text(db, self.session_id)
-            messages = self._agent_messages(agent, context, instruction, round_no)
-            text = self._call_agent(db, session, agent, messages, round_no)
+            context = (context_override if context_override is not None
+                       else _context_text(db, self.session_id))
+            messages = self._agent_messages(agent, context, instruction,
+                                            round_no,
+                                            system_override=system_override)
+            text = self._call_agent(db, session, agent, messages, round_no,
+                                    max_tokens=max_tokens)
             if text is None:
                 return None
+            if not store:
+                return {"id": None, "content": text}
             db2 = self._db()
             try:
                 session2 = self._load(db2)
@@ -361,6 +434,11 @@ class _Runner:
                 if _budget_stop(session):
                     self._finish_budget(db, session, agents)
                     return
+                if _agent_budget_stop(session):
+                    # Reserve reached: stop discussing, but do NOT end
+                    # with a fallback summary — voting and the model
+                    # summary still run (they are cheaper than a round).
+                    break
                 session.current_round = round_no
                 db.commit()
                 instruction = (
@@ -394,7 +472,7 @@ class _Runner:
             # Supervisor: at most ONE extra round.
             supervisor = next((a for a in agents if a["role"] == "supervisor"),
                               None)
-            if supervisor is not None and not _budget_stop(session):
+            if supervisor is not None and not _agent_budget_stop(session):
                 session.current_round += 1
                 db.commit()
                 self._run_one_agent(
@@ -435,8 +513,32 @@ class _Runner:
         )
         return msg.content if msg else ""
 
+    def _compact_positions(self, db, session, agents) -> str:
+        """One-line stance per agent, for voting calls only. Voting with
+        the full transcript burned ~3,500 input tokens PER vote call in
+        the live session (the whole ~6,300-char discussion, in Persian,
+        times 6 voters) — about 12,000 tokens to produce a single valid
+        vote. A voter only needs each member's stance plus the request:
+        ~1,200 chars total instead of ~6,300."""
+        user_text = self._user_message(db)
+        lines = [f"درخواست کاربر: {user_text[:300]}"]
+        for agent in agents:
+            msg = (
+                db.query(CouncilMessage)
+                .filter(CouncilMessage.session_id == session.id,
+                        CouncilMessage.agent_id == agent["id"],
+                        CouncilMessage.type == "agent")
+                .order_by(CouncilMessage.created_at.desc())
+                .first()
+            )
+            stance = ((msg.content or "").strip().replace("\n", " ")[:150]
+                      if msg else "—")
+            lines.append(f"{agent['name']} ({agent['id']}): {stance}")
+        return "\n".join(lines)
+
     def _voting(self, db, session, agents):
         votes = []
+        positions = self._compact_positions(db, session, agents)
         for agent in agents:
             if self._is_cancelled(db):
                 return votes
@@ -444,28 +546,60 @@ class _Runner:
             instruction = (
                 "رأی بده: کدام عضو باید مجری کار شود؟ فقط با این قالب بنویس: "
                 f"«رأی: <نام>» و یک جمله دلیل. رأی به خودت ممنوع است. اعضا: {names}")
-            msg = self._run_one_agent(agent, instruction, session.current_round)
+            # Vote mode: the role format must NOT override the vote
+            # instruction (live session: the manager answered its vote
+            # with its role format, so its vote was dropped and the
+            # turn polluted the thread as a duplicate opinion).
+            system_override = (
+                f"تو «{agent['name']}» هستی. این نوبت فقط رأی است؛ قالب "
+                "نقش خود را کنار بگذار و فقط «رأی: <نام>» + یک جمله دلیل بنویس.")
+            msg = self._run_one_agent(
+                agent, instruction, session.current_round, store=False,
+                system_override=system_override, context_override=positions,
+                max_tokens=VOTE_MAX_TOKENS)
             if msg is None:
                 continue
             choice = parse_vote(msg["content"], agents)
+            content = msg["content"]
+            if choice is None:
+                # One retry with a stricter instruction. A vote turn
+                # that ignores the format is NOT stored as an agent
+                # message — it would look like a second discussion turn.
+                retry_instruction = (
+                    "تلاش دوباره — رأی بده: فقط همین دو خط را بنویس، هیچ "
+                    "متن دیگری ننویس: «رأی: <نام>» و «دلیل: …». رأی به "
+                    f"خودت ممنوع است. اعضا: {names}")
+                retry = self._run_one_agent(
+                    agent, retry_instruction, session.current_round,
+                    store=False, system_override=system_override,
+                    context_override=positions, max_tokens=VOTE_MAX_TOKENS)
+                if retry is not None:
+                    choice = parse_vote(retry["content"], agents)
+                    content = retry["content"]
             if choice is None or choice == agent["id"]:
                 # Unparsable or self-vote: ignored (counts as abstain).
+                # Recorded as a system note, not as an agent message.
                 if choice == agent["id"]:
                     _add_message(db, session.id, agent["id"], agent["name"],
                                  "system",
                                  f"رأی {agent['name']} به خودش باطل شد.",
                                  session.current_round, "system")
+                else:
+                    _add_message(db, session.id, agent["id"], agent["name"],
+                                 "system",
+                                 f"{agent['name']} رأی نداد "
+                                 "(پاسخ در قالب رأی نبود).",
+                                 session.current_round, "system")
                 continue
-            reason = msg["content"].strip().splitlines()[-1][:500]
+            reason = content.strip().splitlines()[-1][:500]
             vote = CouncilVote(session_id=session.id, agent_id=agent["id"],
                                agent_name=agent["name"], choice=choice,
                                reason=reason)
             db.add(vote)
-            # The agent's own message becomes the vote message (no duplicate).
-            stored = db.query(CouncilMessage).filter(
-                CouncilMessage.id == msg["id"]).first()
-            if stored is not None:
-                stored.type = "vote"
+            # The vote turn is stored as type "vote" (not "agent"), so
+            # the thread never shows a discussion turn that is a vote.
+            _add_message(db, session.id, agent["id"], agent["name"],
+                         agent["role"], content, session.current_round, "vote")
             db.commit()
             votes.append(vote)
         memory.remember(db, session.id, None, "votes",
@@ -515,9 +649,13 @@ class _Runner:
                 f"رأی‌ها: {vote_text}")
             messages = self._agent_messages(manager, context, instruction,
                                             session.current_round)
+            # is_summary=True: the summary may use the reserve — agent
+            # turns already stopped at budget - reserve, so this call
+            # is what the reserve was kept for.
             text = self._call_agent(db, session, manager, messages,
                                     session.current_round,
-                                    max_tokens=SUMMARY_MAX_TOKENS)
+                                    max_tokens=SUMMARY_MAX_TOKENS,
+                                    is_summary=True)
             if text:
                 summary = _parse_summary_json(text)
         if summary is None:
@@ -542,7 +680,8 @@ class _Runner:
         """Hard stop at 100% of the token budget: partial summary, done."""
         votes = db.query(CouncilVote).filter(
             CouncilVote.session_id == session.id).all()
-        summary = _fallback_summary(db, self.session_id, votes)
+        summary = _fallback_summary(db, self.session_id, votes,
+                                    budget_exhausted=True)
         summary["risks"] = (summary.get("risks", "")
                             + " [بودجه توکن جلسه به پایان رسید؛ جمع‌بندی ناقص است.]").strip()
         session.summary_json = json.dumps(summary, ensure_ascii=False)
@@ -574,28 +713,96 @@ def _parse_summary_json(text: str) -> dict | None:
     return {k: str(data.get(k, "")) for k in SUMMARY_KEYS}
 
 
-def _fallback_summary(db, session_id: str, votes) -> dict:
-    context = _context_text(db, session_id, limit_chars=4000)
-    dissent = "مخالفت ثبت نشد."
-    # Preserve real dissent: any agent message containing disagreement words.
+def _fallback_summary(db, session_id: str, votes,
+                      budget_exhausted: bool = False) -> dict:
+    """Last-resort summary when the manager's model call fails. No
+    section is ever empty: risks, bestSolution, reasons and nextSteps
+    are all extracted from the recorded discussion (or given an honest
+    default sentence). The live session's fallback had an empty risks
+    field and bestSolution = just an agent name — both are fixed here.
+    Confidence reflects the discussion, not the fallback itself."""
+    user_msg = (db.query(CouncilMessage)
+                .filter(CouncilMessage.session_id == session_id,
+                        CouncilMessage.type == "user")
+                .order_by(CouncilMessage.created_at)
+                .first())
+    request = (user_msg.content or "")[:500] if user_msg else ""
+    agent_msgs = (db.query(CouncilMessage)
+                  .filter(CouncilMessage.session_id == session_id,
+                          CouncilMessage.type == "agent")
+                  .order_by(CouncilMessage.created_at)
+                  .all())
+    # Dissent: preserve real disagreement words.
     disagree_words = ["مخالف", "موافق نیستم", "اشتباه", "خطر", "ضعف"]
     notes = []
-    for m in db.query(CouncilMessage).filter(
-            CouncilMessage.session_id == session_id,
-            CouncilMessage.type == "agent").all():
+    for m in agent_msgs:
         if any(w in (m.content or "") for w in disagree_words):
             notes.append(f"{m.agent_name}: {(m.content or '')[:200]}")
-    if notes:
-        dissent = "\n".join(notes)
+    dissent = "\n".join(notes) if notes else "مخالفت ثبت نشد."
+    # Risks: risk-related sentences from the discussion; never empty.
+    risk_words = ["ریسک", "خطر", "هزینه", "مشکل", "ضعف", "محدودیت",
+                  "مالیات", "قانونی", "تاخیر", "تأخیر", "وابستگی", "شکست"]
+    risk_lines = []
+    for m in agent_msgs:
+        for sentence in re.split(r"[.؟!\n]", m.content or ""):
+            s = sentence.strip()
+            if len(s) > 20 and any(w in s for w in risk_words):
+                risk_lines.append(f"{m.agent_name}: {s[:200]}")
+                if len(risk_lines) >= 5:
+                    break
+        if len(risk_lines) >= 5:
+            break
+    risks = ("\n".join(risk_lines) if risk_lines else
+             "ریسک مشخصی در بحث ثبت نشد؛ پیش از اجرا ریسک‌های مالی و "
+             "حقوقی را جداگانه بررسی کنید.")
+    # Best solution: the winning agent's own words, not just its name.
+    best = ""
+    if votes:
+        winner_msgs = [m for m in agent_msgs
+                       if m.agent_id == votes[0].choice]
+        if winner_msgs:
+            best = (f"{winner_msgs[-1].agent_name}: "
+                    f"{(winner_msgs[-1].content or '')[:400]}")
+        else:
+            best = votes[0].choice
+    if not best:
+        manager_msgs = [m for m in agent_msgs if m.role == "manager"]
+        best = ((manager_msgs[-1].content or "")[:400]
+                if manager_msgs else "")
+    if not best:
+        best = "در بحث راه‌حل مشخصی ثبت نشد؛ بازبینی انسانی لازم است."
+    # Reasons: the actual vote reasons, not just a count.
+    if votes:
+        reasons = "\n".join(
+            f"{v.agent_name} → {v.choice}: {v.reason}" for v in votes)
+    else:
+        reasons = "رأی ثبت نشد."
+    # Next steps: "قدم بعدی عملی" lines from the discussion.
+    steps = []
+    for m in agent_msgs:
+        for line in (m.content or "").splitlines():
+            if ("قدم بعدی" in line or "قدم‌های بعدی" in line
+                    or "گام بعدی" in line):
+                steps.append(line.strip()[:200])
+        if len(steps) >= 4:
+            break
+    next_steps = ("\n".join(steps) if steps
+                  else "بازبینی انسانی نتیجه پیش از اجرا.")
+    if budget_exhausted:
+        confidence = "پایین"
+    elif votes and len(agent_msgs) >= 4:
+        confidence = "متوسط"
+    else:
+        confidence = "پایین"
     return {
-        "requestSummary": context[:800],
+        "requestSummary": request or "درخواست کاربر ثبت شده است.",
         "research": "جمع‌بندی خودکار از متن جلسه (مدل در دسترس نبود).",
-        "bestSolution": (votes[0].choice if votes else ""),
-        "reasons": f"رأی‌ها: {len(votes)} رأی ثبت شد.",
+        "bestSolution": best,
+        "reasons": reasons,
         "dissent": dissent,
-        "risks": "",
-        "confidence": "low (fallback)",
-        "nextSteps": "بازبینی انسانی نتیجه پیش از اجرا.",
+        "risks": risks,
+        "confidence": confidence,
+        "nextSteps": next_steps,
     }
 
 
