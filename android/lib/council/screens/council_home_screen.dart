@@ -616,11 +616,14 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
       for (final a in _agents) a.id,
     };
     // Paid default: 1 round (the user may raise it to 5) and a
-    // 15,000-token budget, so a paid session stays cheap. This
-    // does NOT change the CouncilSettings defaults (5 / 60000) or
-    // the settings sliders below.
+    // 20,000-token budget. A complete 1-round session measures
+    // ~17,000 tokens (live test 2026-12-04), so the old 15,000
+    // default guaranteed an over-budget report; 20,000 fits a
+    // complete session while staying cheap. This does NOT change
+    // the CouncilSettings defaults (5 / 60000) or the settings
+    // sliders below.
     var rounds = 1;
-    var tokenBudget = 15000;
+    var tokenBudget = 20000;
     final created = await showDialog<CouncilSession>(
       context: context,
       builder: (context) => StatefulBuilder(
@@ -698,7 +701,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                       value: tokenBudget,
                       dropdownColor: _surface,
                       style: const TextStyle(color: Colors.white),
-                      items: [10000, 15000, 30000]
+                      items: [10000, 15000, 20000, 30000]
                           .map((n) => DropdownMenuItem(
                                 value: n,
                                 child: Text(CouncilPlans.faDigits(n)),
