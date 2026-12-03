@@ -53,3 +53,8 @@ dev_dependencies:
   flutter_lints: ^4.0.0
 flutter:
   uses-material-design: true
+  assets:
+    # Brand glyphs (official logos). The whole brand directory
+    # is bundled, so every logo in android/assets/brand/ is
+    # available (whatsapp, instagram, muse, gemini, ...).
+    - assets/brand/
