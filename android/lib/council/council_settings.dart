@@ -11,10 +11,15 @@ import '../services/safe_decode.dart';
 /// does not own (today: `useMock`) are round-tripped untouched
 /// in [extras] instead of being wiped on save.
 ///
-/// - [backendBaseUrl]: base URL of the hosted backend. Empty
-///   means "backend not configured" — the session room then
-///   shows that state instead of trying any request. No API key
-///   is ever stored here; keys stay in [CouncilKeyStore].
+/// - [backendBaseUrl]: base URL of the hosted backend. Defaults
+///   to [defaultBackendUrl] (the live PythonAnywhere backend),
+///   so a fresh install works with no manual entry — a user who
+///   just bought a licence or a council code is never stuck on
+///   an empty backend field. A stored non-empty URL always wins
+///   over the default; an empty or missing stored value falls
+///   back to the default (an empty string is "nothing stored",
+///   not a deliberate backend choice). No API key is ever stored
+///   here; keys stay in [CouncilKeyStore].
 /// - [maxRounds]: discussion rounds per session (1–5), default 5.
 /// - [tokenBudget]: token budget per session, default 60000.
 /// - [directCloudMode]: reserved flag for a future direct-cloud
@@ -22,6 +27,12 @@ import '../services/safe_decode.dart';
 ///   Default false; the hosted backend is the only live path
 ///   today, so the flag currently changes no behaviour.
 class CouncilSettings {
+  /// Default base URL of the live hosted council backend
+  /// (PythonAnywhere, free tier). Public URL — no key, secret
+  /// or token lives here or anywhere in the app code.
+  static const defaultBackendUrl =
+      'https://nefrin2love.pythonanywhere.com';
+
   static const _settingsKey = 'turkbot_council_settings';
   static const _storage = FlutterSecureStorage();
 
@@ -34,7 +45,7 @@ class CouncilSettings {
   final Map<String, dynamic> extras;
 
   const CouncilSettings({
-    this.backendBaseUrl = '',
+    this.backendBaseUrl = defaultBackendUrl,
     this.maxRounds = 5,
     this.tokenBudget = 60000,
     this.directCloudMode = false,
@@ -42,9 +53,13 @@ class CouncilSettings {
   });
 
   /// True when a backend URL is set (non-empty after trimming).
+  /// True on a fresh install: the default backend URL counts
+  /// as configured, so health test and session creation work
+  /// with no manual entry.
   bool get isBackendConfigured => backendBaseUrl.trim().isNotEmpty;
 
-  /// Backend base URL without a trailing slash ('' when unset).
+  /// Backend base URL without a trailing slash (the default
+  /// URL when nothing was ever stored).
   String get normalizedBaseUrl =>
       backendBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
 
@@ -64,7 +79,11 @@ class CouncilSettings {
       );
 
   /// Reads the stored settings. A missing, corrupt or
-  /// wrong-typed blob yields defaults, never a throw.
+  /// wrong-typed blob yields defaults, never a throw. An empty
+  /// or missing stored backend URL falls back to
+  /// [defaultBackendUrl]; only a stored non-empty URL wins over
+  /// the default, so a user who configured a different backend
+  /// keeps it untouched.
   static Future<CouncilSettings> load() async {
     try {
       final raw = await _storage.read(key: _settingsKey);
@@ -79,8 +98,10 @@ class CouncilSettings {
         ..remove('directCloudMode');
       final maxRounds = safeInt(map['maxRounds'], 5).clamp(1, 5);
       final tokenBudget = safeInt(map['tokenBudget'], 60000);
+      final storedUrl = safeStr(map['backendBaseUrl']).trim();
       return CouncilSettings(
-        backendBaseUrl: safeStr(map['backendBaseUrl']).trim(),
+        backendBaseUrl:
+            storedUrl.isEmpty ? defaultBackendUrl : storedUrl,
         maxRounds: maxRounds,
         tokenBudget: tokenBudget <= 0 ? 60000 : tokenBudget,
         directCloudMode: safeBool(map['directCloudMode']),
