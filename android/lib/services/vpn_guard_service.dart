@@ -135,8 +135,8 @@ class VpnGuardService {
       if (proxy != null && proxy.enabled && Platform.isWindows) {
         final client = HttpClient();
         client.findProxy = (uri) =>
-            '${proxy!.type == 'socks5' ? 'SOCKS5' : 'PROXY'} '
-            '${proxy!.host}:${proxy!.port}';
+            '${proxy.type == 'socks5' ? 'SOCKS5' : 'PROXY'} '
+            '${proxy.host}:${proxy.port}';
         client.connectionTimeout = _requestTimeout;
         try {
           final request = await client.getUrl(Uri.parse(url));
