@@ -77,6 +77,11 @@ class ConferenceRoom {
   /// reopened room keeps collecting replies to the same message.
   final String? pendingMessage; // last broadcast message text
   final String? collectSinceIso; // when it was sent (ISO 8601)
+  /// Path of the room's profile photo, copied into the app's own
+  /// documents dir by AvatarService (same pattern as
+  /// [AgentAccount.avatarPath]). Null = the first letter of the
+  /// title on the gold colour.
+  final String? avatarPath;
 
   const ConferenceRoom({
     required this.id,
@@ -95,6 +100,7 @@ class ConferenceRoom {
     this.currentRound = 1,
     this.pendingMessage,
     this.collectSinceIso,
+    this.avatarPath,
   });
 
   ConferenceRoom copyWith({
@@ -113,10 +119,12 @@ class ConferenceRoom {
     int? currentRound,
     String? pendingMessage,
     String? collectSinceIso,
+    String? avatarPath,
     bool clearExecutor = false,
     bool clearSupervisor = false,
     bool clearChief = false,
     bool clearFinalConclusion = false,
+    bool clearAvatarPath = false,
   }) =>
       ConferenceRoom(
         id: id,
@@ -138,6 +146,8 @@ class ConferenceRoom {
         currentRound: currentRound ?? this.currentRound,
         pendingMessage: pendingMessage ?? this.pendingMessage,
         collectSinceIso: collectSinceIso ?? this.collectSinceIso,
+        avatarPath:
+            clearAvatarPath ? null : (avatarPath ?? this.avatarPath),
       );
 
   /// Lenient decode: wrong-typed or missing optional fields fall
@@ -178,6 +188,7 @@ class ConferenceRoom {
       currentRound: (j['current_round'] as num?)?.toInt() ?? 1,
       pendingMessage: (j['pending_message'] as Object?)?.toString(),
       collectSinceIso: (j['collect_since'] as Object?)?.toString(),
+      avatarPath: (j['avatar_path'] as Object?)?.toString(),
     );
   }
 
@@ -198,6 +209,7 @@ class ConferenceRoom {
         'current_round': currentRound,
         'pending_message': pendingMessage,
         'collect_since': collectSinceIso,
+        'avatar_path': avatarPath,
       };
 
   static String encodeList(List<ConferenceRoom> rooms) =>
