@@ -4,7 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../services/safe_decode.dart';
 
-/// Settings of the hosted AREF AI COUNCIL — stored in
+/// Settings of the hosted شورای مشاوره هوش مصنوعی — stored in
 /// [FlutterSecureStorage] under the same key the council home
 /// screen has always used (`turkbot_council_settings`), so
 /// existing settings survive the migration. Keys this class

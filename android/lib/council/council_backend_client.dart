@@ -348,7 +348,7 @@ class CouncilBackendCreatedSession {
   }
 }
 
-/// HTTP client for the hosted AREF AI COUNCIL backend. The app
+/// HTTP client for the hosted شورای مشاوره هوش مصنوعی backend. The app
 /// never talks to a provider API directly for council work; all
 /// orchestration runs server-side and this client only creates
 /// sessions, polls their state and sends/cancels/archives them.

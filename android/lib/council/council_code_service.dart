@@ -13,7 +13,7 @@ import 'council_plans.dart';
 /// A user buys a council plan from the Telegram bot VPN5G_IRBOT
 /// (https://t.me/VPN5G_IRBOT). The bot is the ONLY issuer;
 /// validation is fully offline — no server, no network, no new
-/// dependency. A council code unlocks the AREF AI COUNCIL for 30
+/// dependency. A council code unlocks the شورای مشاوره هوش مصنوعی for 30
 /// days with a fixed number of council sessions per day:
 ///
 ///   plan '1'  = 1 session/day  — ۵۰۰٬۰۰۰ تومان / ماه
