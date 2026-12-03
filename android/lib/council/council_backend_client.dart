@@ -348,6 +348,37 @@ class CouncilBackendCreatedSession {
   }
 }
 
+/// One pending council code of `GET /council/codes/pending` — a
+/// CB- code the Telegram bot registered for this device right
+/// after issuing it, so the app can activate it without the user
+/// typing it (auto-activation, Item 1a). The app still validates
+/// it locally (checksum + device binding + expiry) before
+/// activating, exactly like a manually typed code.
+class CouncilPendingCode {
+  final String code;
+  final String plan;
+  final DateTime? expiresAt;
+
+  const CouncilPendingCode({
+    required this.code,
+    required this.plan,
+    this.expiresAt,
+  });
+
+  factory CouncilPendingCode.fromJson(Map<String, dynamic> j) {
+    // Deliberately NOT safeDate(): its fallback is DateTime.now(),
+    // which would fake an expiry. An unparseable expiry is null
+    // and the local validator then rejects the code.
+    final rawExpiry = j['expiresAt'];
+    return CouncilPendingCode(
+      code: safeStr(j['code']),
+      plan: safeStr(j['plan']),
+      expiresAt:
+          rawExpiry is String ? DateTime.tryParse(rawExpiry) : null,
+    );
+  }
+}
+
 /// HTTP client for the hosted شورای مشاوره هوش مصنوعی backend. The app
 /// never talks to a provider API directly for council work; all
 /// orchestration runs server-side and this client only creates
@@ -422,6 +453,79 @@ class CouncilBackendClient {
     throw const BackendException('پاسخ بک‌اند خوانا نبود.');
   }
 
+  /// Sends one request and returns the raw response. Only transport
+  /// failures raise here ([BackendUnavailable]); HTTP statuses are
+  /// the caller's to interpret — the pending-code calls need to
+  /// tell 404 ("no pending code") apart from a real error.
+  Future<http.Response> _send(
+      Future<http.Response> Function() call) async {
+    try {
+      return await call().timeout(timeout);
+    } on TimeoutException {
+      throw const BackendUnavailable(
+          'بک‌اند پاسخ نداد — اتصال را بررسی کنید و دوباره تلاش کنید.');
+    } on SocketException {
+      throw const BackendUnavailable(
+          'بک‌اند در دسترس نیست — اتصال را بررسی کنید.');
+    } on http.ClientException {
+      throw const BackendUnavailable(
+          'بک‌اند در دسترس نیست — اتصال را بررسی کنید.');
+    }
+  }
+
+  /// `GET {baseUrl}/council/codes/pending?deviceId=…` — the
+  /// auto-activation pickup (Item 1a). Returns null when this
+  /// device has no pending code (HTTP 404): that is the normal
+  /// "nothing to auto-activate" case, not an error. Any other
+  /// failure raises [BackendUnavailable]/[BackendException] and
+  /// the caller must fail silently (manual entry stays available).
+  Future<CouncilPendingCode?> getPendingCode(String deviceId) async {
+    final res = await _send(() => _client.get(
+          _uri('/council/codes/pending', {'deviceId': deviceId}),
+        ));
+    if (res.statusCode == 404) return null;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      if (res.statusCode >= 500) {
+        throw const BackendUnavailable(
+            'بک‌اند خطا داد — بعداً تلاش کنید.');
+      }
+      throw BackendException('خطای بک‌اند (${res.statusCode}).');
+    }
+    if (res.body.isEmpty) return null;
+    try {
+      return CouncilPendingCode.fromJson(
+          _asMap(jsonDecode(res.body)));
+    } on FormatException {
+      throw const BackendException('پاسخ بک‌اند خوانا نبود.');
+    }
+  }
+
+  /// `POST {baseUrl}/council/codes/consume` — tells the backend a
+  /// pending code was activated locally, so it can never be
+  /// claimed again. Returns false on HTTP 404 (already consumed /
+  /// expired / never registered — the local activation already
+  /// stands, so this is not an error for the caller). Best-effort:
+  /// callers must ignore transport failures here.
+  Future<bool> consumePendingCode({
+    required String deviceId,
+    required String code,
+  }) async {
+    final res = await _send(() => _client.post(
+          _uri('/council/codes/consume'),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({'deviceId': deviceId, 'code': code}),
+        ));
+    if (res.statusCode == 404) return false;
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      if (res.statusCode >= 500) {
+        throw const BackendUnavailable(
+            'بک‌اند خطا داد — بعداً تلاش کنید.');
+      }
+      throw BackendException('خطای بک‌اند (${res.statusCode}).');
+    }
+    return true;
+  }
+
   /// `GET {baseUrl}/council/health`
   Future<CouncilBackendHealth> getHealth() async {
     final decoded = await _request(
@@ -430,10 +534,19 @@ class CouncilBackendClient {
   }
 
   /// `POST {baseUrl}/council/sessions`
+  ///
+  /// [agents] is the full per-agent spec list (`id`, `name`, `role`,
+  /// `systemPrompt`) built from the stored [CouncilAgent]s: the
+  /// backend uses each agent's `systemPrompt` live instead of its
+  /// own built-in role prompt, so a prompt the user edited in the
+  /// app actually takes effect. [agentIds] is still sent alongside,
+  /// so a backend that predates the `agents` field keeps working
+  /// from the ids (it resolves `council-agent-<role>` to the role).
   Future<CouncilBackendCreatedSession> createSession({
     required String title,
     required String message,
     List<String>? agentIds,
+    List<Map<String, dynamic>>? agents,
     int maxRounds = 5,
     int tokenBudget = 60000,
     bool enableOllama = false,
@@ -449,6 +562,9 @@ class CouncilBackendClient {
     };
     if (agentIds != null && agentIds.isNotEmpty) {
       body['agentIds'] = agentIds;
+    }
+    if (agents != null && agents.isNotEmpty) {
+      body['agents'] = agents;
     }
     final decoded = await _request(() => _client.post(
           _uri('/council/sessions'),
