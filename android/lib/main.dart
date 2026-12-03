@@ -6,9 +6,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'council/council_backend_client.dart';
+import 'council/council_code_service.dart';
+import 'council/council_settings.dart';
+import 'council/screens/council_session_screen.dart';
+import 'models/account.dart';
+import 'screens/agent_chat_screen.dart';
+import 'screens/announcements_screen.dart';
+import 'screens/backup_screen.dart';
 import 'screens/license_screen.dart';
 import 'screens/messenger_screen.dart';
+import 'screens/settings_screen.dart';
+import 'services/api_client.dart';
+import 'services/backup_service.dart';
 import 'services/license_service.dart';
+import 'services/notification_service.dart';
+import 'services/os_notification_service.dart';
+import 'services/os_notification_target.dart';
 import 'services/proxy_service.dart';
 import 'services/trial_service.dart';
 
@@ -26,8 +40,25 @@ bool _startupComplete = false;
 /// Root navigator, so the zone handler can show a SnackBar for a
 /// post-startup uncaught error without a BuildContext (D3).
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
+
+/// Item 5: cold start from a notification tap — set in main()
+/// from the launch details, consumed by _RootGate once it has
+/// decided licensed / trial (never on the license wall).
+OsNotificationLaunch? _pendingNotificationLaunch;
+
+/// Item 5: re-run the root gate's license check (set by
+/// _RootGateState, so a license activated from a notification
+/// route lands on the dashboard instead of a stale license
+/// screen).
+Future<void> Function()? _rerunRootGateCheck;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Launch-time council auto-activation (Item 1a). Best-effort
+  // and never blocks startup: any failure is silent and the
+  // manual CB- field in the council section stays the fallback.
+  // The council home screen runs the same check on every open.
+  unawaited(_activatePendingCouncilCode());
   // If the user enabled the VPN's local proxy (Settings →
   // پروکسی فیلترشکن), hand it to WebView2 before any WebView is
   // created, so the in-app browser uses the VPN even when the VPN
@@ -43,6 +74,26 @@ Future<void> main() async {
   } catch (_) {
     // Proxy not applied; the app keeps its previous behaviour.
   }
+  // ---- Item 5: live (local) OS notifications ----
+  // Wired before runApp, so no event created afterwards can miss
+  // the OS mirror. All of it is best-effort: any failure leaves
+  // the in-app notification centre working on its own, and the
+  // app never blocks startup on notifications.
+  try {
+    NotificationService.osNotifier =
+        OsNotificationService.showForNotification;
+    NotificationService.osCanceller = OsNotificationService.cancelFor;
+    await OsNotificationService.init(
+      onAction: _handleOsNotificationAction,
+    );
+    _pendingNotificationLaunch =
+        await OsNotificationService.consumeLaunchTarget();
+  } catch (_) {
+    // OS notifications stay off; in-app notifications unaffected.
+  }
+  // Item 5: warn once when the stored license is about to expire
+  // (fire-and-forget; the check itself never throws).
+  unawaited(LicenseService().checkExpiringAndNotify());
   ErrorWidget.builder = (FlutterErrorDetails details) {
     return _StartupErrorView(details: details);
   };
@@ -67,6 +118,145 @@ Future<void> main() async {
       }
     },
   );
+}
+
+/// Item 5: the ONE place that handles OS notification responses
+/// while the app is alive (foreground callback of
+/// OsNotificationService; the background-isolate twin lives in
+/// os_notification_service.dart and only records replies /
+/// deletes — it never navigates).
+Future<void> _handleOsNotificationAction(
+  OsNotificationAction action,
+) async {
+  try {
+    switch (action.kind) {
+      case OsNotificationActionKind.markRead:
+        await NotificationService().delete(action.target.notificationId);
+        await OsNotificationService.cancelFor(
+          action.target.notificationId,
+        );
+        break;
+      case OsNotificationActionKind.reply:
+        final text = action.replyText;
+        if (text != null && text.isNotEmpty) {
+          // Android inline reply: record it WITHOUT opening the
+          // app (account: saved to the thread + staged for the
+          // workspace; council: staged for the session composer).
+          await OsNotificationService.saveInlineReply(
+            action.target,
+            text,
+          );
+          final context = _rootNavigatorKey.currentContext;
+          if (context != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(action.target.kind ==
+                        OsNotificationKind.council
+                    ? 'پاسخ ذخیره شد — با باز کردن جلسه شورا، در کادر پیام می‌آید.'
+                    : 'پاسخ ثبت شد — با باز کردن فضای کاری، در سایت ارسال می‌شود.'),
+              ),
+            );
+          }
+        } else {
+          // No inline input (the device does not support inline
+          // reply): open the target with the composer focused.
+          await _openNotificationTarget(
+            action.target,
+            focusComposer: true,
+          );
+        }
+        break;
+      case OsNotificationActionKind.tap:
+        await _openNotificationTarget(action.target);
+        break;
+    }
+  } catch (_) {}
+}
+
+/// Item 5: open the right place for an OS notification target —
+/// always that notification's own account / session, never
+/// another account's workspace (per-account isolation).
+Future<void> _openNotificationTarget(
+  OsNotificationTarget target, {
+  bool focusComposer = false,
+}) async {
+  final navigator = _rootNavigatorKey.currentState;
+  if (navigator == null) return;
+  try {
+    switch (target.kind) {
+      case OsNotificationKind.council:
+        final sessionId = target.targetId;
+        if (sessionId == null) return;
+        await navigator.push(
+          MaterialPageRoute(
+            builder: (_) => CouncilSessionScreen(
+              sessionId: sessionId,
+              focusComposer: focusComposer,
+            ),
+          ),
+        );
+        break;
+      case OsNotificationKind.license:
+      case OsNotificationKind.system:
+        // The license screen's onActivated re-runs the root gate
+        // and pops this route, so an activation lands on the
+        // dashboard instead of a stale license screen.
+        await navigator.push(
+          MaterialPageRoute(
+            builder: (_) => LicenseScreen(
+              onActivated: () {
+                _rerunRootGateCheck?.call();
+                _rootNavigatorKey.currentState?.pop();
+              },
+            ),
+          ),
+        );
+        break;
+      case OsNotificationKind.announcement:
+        await navigator.push(
+          MaterialPageRoute(
+            builder: (_) => const AnnouncementsScreen(),
+          ),
+        );
+        break;
+      case OsNotificationKind.backup:
+        await navigator.push(
+          MaterialPageRoute(
+            builder: (_) => const SettingsScreen(),
+          ),
+        );
+        break;
+      case OsNotificationKind.account:
+        final accountId = target.accountId;
+        if (accountId == null) return;
+        final accounts = await ApiClient().listAccounts();
+        AgentAccount? account;
+        for (final a in accounts) {
+          if (a.id == accountId) account = a;
+        }
+        if (account == null) {
+          final context = _rootNavigatorKey.currentContext;
+          if (context != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('این حساب دیگر وجود ندارد.'),
+              ),
+            );
+          }
+          return;
+        }
+        await navigator.push(
+          MaterialPageRoute(
+            builder: (_) => AgentChatScreen(
+              account: account!,
+              showBackButton: true,
+              focusComposer: focusComposer,
+            ),
+          ),
+        );
+        break;
+    }
+  } catch (_) {}
 }
 
 class ArefAiHubApp extends StatelessWidget {
@@ -140,7 +330,33 @@ class _RootGateState extends State<_RootGate> {
   @override
   void initState() {
     super.initState();
+    // Item 5: let a license activated from a notification route
+    // re-run this gate (see _openNotificationTarget).
+    _rerunRootGateCheck = _check;
     _check();
+    _maybeOfferBackupRestore();
+  }
+
+  @override
+  void dispose() {
+    _rerunRootGateCheck = null;
+    super.dispose();
+  }
+
+  /// Item 2 (C4): first-login restore offer. Secondary path — the
+  /// primary path is the offer in AccountScreen right after
+  /// sign-in. Only fires when signed in + this install has no
+  /// local data + a server backup exists; opens BackupScreen when
+  /// the user taps «بازیابی».
+  Future<void> _maybeOfferBackupRestore() async {
+    await Future<void>.delayed(const Duration(seconds: 1));
+    if (!mounted) return;
+    final restore = await BackupService.maybeOfferRestore(context);
+    if (restore && mounted) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const BackupScreen()),
+      );
+    }
   }
 
   Future<void> _check() async {
@@ -216,6 +432,20 @@ class _RootGateState extends State<_RootGate> {
         _showLicense = false;
         _checkingTimedOut = timedOut && trial;
         _checkTimedOut = timedOut && !positiveResult && !trial;
+      });
+    }
+    // Item 5: cold start from a notification tap — route once
+    // the gate has decided, and only past the gate (licensed /
+    // trial). On the license wall the launch stays pending for
+    // the next successful check (e.g. after activation).
+    final launch = _pendingNotificationLaunch;
+    if (launch != null && mounted && (licensed || trial)) {
+      _pendingNotificationLaunch = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _openNotificationTarget(
+          launch.target,
+          focusComposer: launch.focusComposer,
+        );
       });
     }
   }
@@ -511,5 +741,33 @@ class _StartupErrorApp extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// One-shot launch-time council auto-activation (Item 1a): picks up
+/// a CB- code the Telegram bot registered for this device, validates
+/// it locally and activates it. Silent on every failure.
+Future<void> _activatePendingCouncilCode() async {
+  try {
+    final settings = await CouncilSettings.load();
+    if (!settings.isBackendConfigured) return;
+    final deviceId = await CouncilCodeService.deviceId();
+    if (deviceId.isEmpty) return;
+    final client =
+        CouncilBackendClient(baseUrl: settings.normalizedBaseUrl);
+    final pending = await client.getPendingCode(deviceId);
+    if (pending == null) return;
+    final result = await CouncilCodeService().validate(pending.code);
+    if (!result.valid) return;
+    await CouncilCodeService().activate(pending.code);
+    try {
+      await client.consumePendingCode(
+          deviceId: deviceId, code: pending.code);
+    } catch (_) {
+      // Best-effort: local activation stands; the council screen's
+      // check retries the consume.
+    }
+  } catch (_) {
+    // Silent: manual entry stays the fallback.
   }
 }
