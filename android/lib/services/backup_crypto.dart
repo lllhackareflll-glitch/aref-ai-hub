@@ -29,7 +29,7 @@ import 'package:cryptography_plus/cryptography_plus.dart';
 ///   WITH the blob — it is not a secret — so the same password
 ///   can re-derive the key on any device.
 ///
-/// Needs `cryptography_plus: ^2.7.0` in pubspec.yaml (the
+/// Needs `cryptography_plus: ^3.0.0` in pubspec.yaml (the
 /// maintained fork of `cryptography`, same API). The plain
 /// `cryptography: ^2.9.0` package is a drop-in alternative with
 /// the import `package:cryptography/cryptography.dart`.
