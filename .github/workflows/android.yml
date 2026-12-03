@@ -114,6 +114,53 @@ jobs:
             echo "minSdk 24 was not set in android/app/build.gradle.kts or android/app/build.gradle" >&2
             exit 1
           fi
+      - name: Enable core library desugaring for flutter_local_notifications
+        working-directory: android
+        run: |
+          python3 << 'EOF'
+          import os, sys
+          # flutter_local_notifications 20.x uses java.time APIs, which need
+          # core library desugaring when minSdk < 26 (ours is 24). Without
+          # it the release build fails at :app:checkReleaseAarMetadata with
+          # "Dependency ':flutter_local_notifications' requires core library
+          # desugaring to be enabled for :app" (Android #57, 2026-12-04).
+          kts = 'android/app/build.gradle.kts'
+          groovy = 'android/app/build.gradle'
+          if os.path.exists(kts):
+              p, is_kts = kts, True
+          elif os.path.exists(groovy):
+              p, is_kts = groovy, False
+          else:
+              print('No android/app/build.gradle.kts or build.gradle found', file=sys.stderr)
+              sys.exit(1)
+          s = open(p).read()
+          if is_kts:
+              flag = 'isCoreLibraryDesugaringEnabled = true'
+              dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")'
+          else:
+              flag = 'coreLibraryDesugaringEnabled true'
+              dep = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'"
+          if flag not in s:
+              marker = 'compileOptions {'
+              if marker not in s:
+                  print('No compileOptions block in ' + p, file=sys.stderr)
+                  sys.exit(1)
+              s = s.replace(marker, marker + '\n        ' + flag, 1)
+          if 'desugar_jdk_libs' not in s:
+              if 'dependencies {}' in s:
+                  s = s.replace('dependencies {}', 'dependencies {\n    ' + dep + '\n}', 1)
+              elif 'dependencies {' in s:
+                  s = s.replace('dependencies {', 'dependencies {\n    ' + dep, 1)
+              else:
+                  print('No dependencies block in ' + p, file=sys.stderr)
+                  sys.exit(1)
+          open(p, 'w').write(s)
+          s = open(p).read()
+          if flag not in s or 'desugar_jdk_libs' not in s:
+              print('Desugaring patch did not apply to ' + p, file=sys.stderr)
+              sys.exit(1)
+          print('Core library desugaring enabled in ' + p)
+          EOF
       - name: Analyze Dart code
         working-directory: android
         run: flutter analyze --no-fatal-infos
