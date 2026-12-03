@@ -55,7 +55,11 @@ dependencies:
   # cryptography_plus: PBKDF2 + AES-256-GCM for the encrypted cloud
   # backup (Item 2, round 5) — the maintained fork of
   # `cryptography`, same API.
-  cryptography_plus: ^2.7.0
+  # ^3.0.0 (not ^2.7.0): v2 depends on `js ^0.7.1`, which clashes
+  # with flutter_secure_storage_web's `js ^0.6.3` and failed
+  # version solving in CI (Windows #154, Android #54 on a336957).
+  # v3 drops `js` entirely (uses `web` instead), so it resolves.
+  cryptography_plus: ^3.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
