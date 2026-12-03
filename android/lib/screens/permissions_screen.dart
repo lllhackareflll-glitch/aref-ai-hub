@@ -10,8 +10,12 @@ import '../services/browser_launcher.dart';
 /// the app's system settings page instead. Nothing is requested
 /// automatically — the user taps each one.
 ///
-/// Gmail is not a device permission: it is an account login, so its
-/// row opens gmail.com in Chrome for the user to sign in there.
+/// Only permissions the app really uses are listed here (and only
+/// these are declared in the Android manifest — see
+/// .github/workflows/android.yml). Phone/SMS/contacts/calendar/
+/// location are NOT here on purpose: the app has no such feature,
+/// and declaring them makes Play Protect flag the sideloaded APK.
+/// Location is spoofed by a JavaScript override, not by the GPS.
 class _PermissionRow {
   final String title;
   final String description;
@@ -23,17 +27,7 @@ class _PermissionRow {
 const _rows = [
   _PermissionRow('میکروفون', 'برای صحبت با دستیار صوتی', Permission.microphone,
       Icons.mic),
-  _PermissionRow('تلفن و تماس', 'برای تماس و دسترسی به وضعیت گوشی', Permission.phone,
-      Icons.phone),
-  _PermissionRow('پیامک', 'برای خواندن و فرستادن پیامک', Permission.sms,
-      Icons.sms),
-  _PermissionRow('مخاطبین', 'برای دسترسی به دفترچه تلفن', Permission.contacts,
-      Icons.contacts),
-  _PermissionRow('تقویم', 'برای خواندن و نوشتن رویدادها', Permission.calendarFullAccess,
-      Icons.calendar_today),
   _PermissionRow('دوربین', 'برای عکس و ویدیو', Permission.camera, Icons.camera_alt),
-  _PermissionRow('موقعیت مکانی', 'برای سرویس‌های مکانی', Permission.location,
-      Icons.location_on),
   _PermissionRow('حافظه', 'برای ذخیره و خواندن فایل‌ها', Permission.storage,
       Icons.folder),
   _PermissionRow('اعلان‌ها', 'برای خبر دادن رویدادها', Permission.notification,
