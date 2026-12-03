@@ -162,7 +162,7 @@ class _CouncilAgentScreenState extends State<CouncilAgentScreen> {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'روی عکس بزنید تا عکس پروفایل را تغییر دهید.',
+                  'روی عکس بزنید تا عکس پروفایل را تغییر دهید — عکس یا گیف متحرک (حداکثر ۵ مگابایت).',
                   style: TextStyle(color: Colors.white54, fontSize: 12),
                 ),
               ],

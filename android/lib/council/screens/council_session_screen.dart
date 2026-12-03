@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../services/notification_service.dart';
+import '../../services/os_notification_service.dart';
 import '../../services/safe_decode.dart';
 import '../../services/settings_service.dart';
 import '../council_access_service.dart';
@@ -54,7 +55,21 @@ const Color _surface = Color(0xFF0E1526);
 class CouncilSessionScreen extends StatefulWidget {
   final String sessionId;
 
-  const CouncilSessionScreen({super.key, required this.sessionId});
+  /// Item 5: text pre-filled in the follow-up composer when the
+  /// room is opened from a notification reply action. Never
+  /// auto-sent — the user still taps Send to run the next round.
+  final String? initialMessage;
+
+  /// Item 5: open with the follow-up composer focused (reply
+  /// action on a device without inline reply).
+  final bool focusComposer;
+
+  const CouncilSessionScreen({
+    super.key,
+    required this.sessionId,
+    this.initialMessage,
+    this.focusComposer = false,
+  });
 
   @override
   State<CouncilSessionScreen> createState() => _CouncilSessionScreenState();
@@ -63,6 +78,7 @@ class CouncilSessionScreen extends StatefulWidget {
 class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
   final CouncilStore _store = CouncilStore();
   final TextEditingController _msgController = TextEditingController();
+  final FocusNode _msgFocus = FocusNode();
 
   CouncilSession? _session;
   List<CouncilAgent> _agents = [];
@@ -93,6 +109,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
   void dispose() {
     _pollTimer?.cancel();
     _msgController.dispose();
+    _msgFocus.dispose();
     super.dispose();
   }
 
@@ -114,6 +131,30 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
         _userAvatarPath = appSettings.userAvatarPath;
         _loading = false;
       });
+      // Item 5: a reply typed in the notification shade was
+      // STAGED (never auto-sent to the backend) — pre-fill it in
+      // the follow-up composer, together with any initial message
+      // passed by the notification tap. Focus the composer when
+      // opened from a reply action.
+      try {
+        final pending = await OsNotificationService
+            .consumePendingCouncilMessage(widget.sessionId);
+        final parts = <String>[
+          if (pending != null && pending.trim().isNotEmpty)
+            pending.trim(),
+          if (widget.initialMessage != null &&
+              widget.initialMessage!.trim().isNotEmpty)
+            widget.initialMessage!.trim(),
+        ];
+        if (parts.isNotEmpty) {
+          _msgController.text = parts.join('\n');
+        }
+      } catch (_) {}
+      if (widget.focusComposer) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _msgFocus.requestFocus();
+        });
+      }
       // Resume live polling when this session already runs on
       // the backend (e.g. returning to the room mid-discussion).
       if (found != null &&
@@ -228,10 +269,27 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
       _backendError = null;
     });
     try {
+      // Full agent specs (id + name + role + user-editable system
+      // prompt): the backend runs each agent with its own prompt
+      // instead of the built-in role prompt. Members without a
+      // stored agent (e.g. deleted) fall back to their bare id,
+      // which the backend still resolves by role.
+      final agentSpecs = <Map<String, dynamic>>[];
+      for (final id in session.memberIds) {
+        final a = _agentById(id);
+        if (a == null) continue;
+        agentSpecs.add({
+          'id': a.id,
+          'name': a.name,
+          'role': a.role,
+          'systemPrompt': a.systemPrompt,
+        });
+      }
       final created = await client.createSession(
         title: session.title,
         message: session.topic,
         agentIds: session.memberIds,
+        agents: agentSpecs.isEmpty ? null : agentSpecs,
         maxRounds: session.maxRounds,
         tokenBudget: session.tokenBudget,
       );
@@ -1291,6 +1349,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                   Expanded(
                     child: TextField(
                       controller: _msgController,
+                      focusNode: _msgFocus,
                       enabled: !_running,
                       style: const TextStyle(color: Colors.white),
                       decoration: const InputDecoration(

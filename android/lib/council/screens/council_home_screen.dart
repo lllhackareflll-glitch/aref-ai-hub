@@ -61,6 +61,19 @@ String councilFormatDate(DateTime d) {
 /// are the primary content, the new-session button becomes a gold
 /// "فعال‌سازی شورا" button and the backend health test is disabled
 /// (no backend calls in locked state).
+///
+/// The CB- entry section ([_councilCodeEntrySection]) is ONE shared
+/// widget rendered in ALL THREE states — locked/free, licence
+/// holder (upgrade path under the plan card) and existing CB-
+/// holder (renewal/upgrade under the plan card) — so a licence
+/// holder is never left with "no place to enter the council code".
+/// Entering a new code replaces the stored one; no delete-first.
+///
+/// Auto-activation (Item 1a): every load also asks the backend for
+/// a pending code the bot registered for this device
+/// ([_checkPendingCode]); when one is found it is validated locally
+/// and activated without typing, then marked consumed server-side.
+/// Any failure there is silent — manual entry stays the fallback.
 class CouncilHomeScreen extends StatefulWidget {
   const CouncilHomeScreen({super.key});
 
@@ -111,6 +124,10 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
   bool _activating = false;
   String? _activationError;
   bool _removingCode = false;
+
+  /// Guard for [_checkPendingCode]: one auto-activation check at
+  /// a time, and never two overlapping checks from repeated loads.
+  bool _checkingPendingCode = false;
 
   /// Archive filter for the session list: 'all' | 'active' |
   /// 'archived'.
@@ -242,6 +259,12 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
         _deviceIdFailed = deviceId.isEmpty;
         _loading = false;
       });
+      // Auto-activation check (Item 1a): runs on every council
+      // open — which is every _load() — and, through this same
+      // load path, on app launch when the council section is the
+      // first screen opened. Fire-and-forget: it never blocks the
+      // UI and never fails the load. See _checkPendingCode.
+      _checkPendingCode();
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
@@ -270,6 +293,15 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
     }
   }
 
+  /// Validates and stores a CB- code, then re-resolves access so
+  /// the plan card shows the CB- plan + expiry and the daily limit
+  /// becomes the CB- plan's limit ([CouncilAccess.resolve] already
+  /// prioritises a valid CB- code over a TB- licence — no change
+  /// needed there). [CouncilCodeService.activate] OVERWRITES the
+  /// stored code, so entering a new code replaces the old one:
+  /// renewal/upgrade works WITHOUT deleting the old code first.
+  /// Invalid / expired / wrong-device codes surface the Persian
+  /// error from the validator and change nothing.
   Future<void> _activateCouncil() async {
     final code = _codeController.text.trim();
     if (code.isEmpty) {
@@ -295,6 +327,66 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
       }
     } finally {
       if (mounted) setState(() => _activating = false);
+    }
+  }
+
+  /// Auto-activation (Item 1a): asks the backend whether the
+  /// Telegram bot registered a CB- code for this device
+  /// (POST /council/codes/register, called by the bot immediately
+  /// after issuing the code, BEFORE sending it to the user).
+  ///
+  /// When a pending code is found it goes through the SAME local
+  /// checks as a manually typed code — checksum, device binding
+  /// and expiry via [CouncilCodeService.validate] — and only then
+  /// activates via [CouncilCodeService.activate]. Afterwards the
+  /// backend is told the code was consumed, so it can never be
+  /// claimed by a second device. The consume call is best-effort:
+  /// if it fails (offline, 404 because the bot never registered
+  /// it), the local activation still stands and the next check
+  /// simply retries.
+  ///
+  /// Failures are deliberately silent-ish: no scary error, no
+  /// state change — the manual CB- field below stays the fallback
+  /// (and the bot always sends the code to the user as well, so
+  /// the user can type it in). Runs on every [_load], i.e. every
+  /// time the council section opens. A launch-time check belongs
+  /// in main.dart (see the snippet in the round-5 handover); this
+  /// screen's load path is the same check for the council open.
+  Future<void> _checkPendingCode() async {
+    if (_checkingPendingCode) return;
+    if (_deviceId.isEmpty || !_settings.isBackendConfigured) return;
+    _checkingPendingCode = true;
+    try {
+      final client =
+          CouncilBackendClient(baseUrl: _settings.normalizedBaseUrl);
+      final pending = await client.getPendingCode(_deviceId);
+      if (pending == null || !mounted) return;
+      final result = await CouncilCodeService().validate(pending.code);
+      if (!result.valid) return;
+      await CouncilCodeService().activate(pending.code);
+      try {
+        await client.consumePendingCode(
+          deviceId: _deviceId,
+          code: pending.code,
+        );
+      } catch (_) {
+        // Best-effort: local activation stands; the next check
+        // retries the consume (idempotent — same code re-activates
+        // harmlessly and consume is attempted again).
+      }
+      if (!mounted) return;
+      _codeController.clear();
+      final planLabel =
+          CouncilPlans.planDisplayName(result.plan ?? '');
+      _snack('کد شورا به‌صورت خودکار فعال شد — پلن $planLabel');
+      final access = await CouncilAccess.resolve();
+      if (!mounted) return;
+      setState(() => _access = access);
+    } catch (_) {
+      // Silent: network/backend failure must never scare the user
+      // or block the council screen — manual entry is the fallback.
+    } finally {
+      _checkingPendingCode = false;
     }
   }
 
@@ -1005,7 +1097,24 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                 ),
                 const SizedBox(height: 12),
                 // Plan card (entitled) or plans + activation (locked).
-                if (_access.hasAccess) _planCard() else _lockedCard(),
+                // The CB- entry section is shown in ALL states: under
+                // the plan card for entitled devices, inside the
+                // locked card for everyone else (see
+                // _councilCodeEntrySection).
+                if (_access.hasAccess) ...[
+                  _planCard(),
+                  const SizedBox(height: 12),
+                  _councilCodeEntrySection(
+                    heading: _access.kind == 'councilCode'
+                        ? 'تمدید یا ارتقای کد شورا'
+                        : 'کد شورا دارید؟',
+                    subtitle: _access.kind == 'councilCode'
+                        ? 'کد جدید را وارد کنید تا جایگزین کد فعلی شود؛ نیازی به حذف کد قبلی نیست.'
+                        : 'کد شورا را وارد کنید تا به پلن ۳/۵/۱۰ جلسه در روز ارتقا پیدا کنید — لایسنس TurkBot فقط روزی ۱ جلسه می‌دهد.',
+                    showCurrentExpiry: _access.kind == 'councilCode',
+                  ),
+                ] else
+                  _lockedCard(),
                 const SizedBox(height: 12),
                 // Agent cards row.
                 Row(
@@ -1410,6 +1519,126 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
     );
   }
 
+  /// ONE dedicated CB- entry section (Item 1b): field + gold
+  /// «فعال‌سازی» button + help text. Rendered in ALL THREE states
+  /// (locked, licence holder, CB- holder) — the same widget, the
+  /// same controller and the same [_activateCouncil] logic, so the
+  /// behaviour can never drift between states. It is a SEPARATE
+  /// field from the TB- licence entry (license_screen.dart) and
+  /// never reuses that screen. Only one instance is ever in the
+  /// tree at a time, so the shared [_codeController] is safe.
+  Widget _councilCodeEntrySection({
+    required String heading,
+    required String subtitle,
+    bool showCurrentExpiry = false,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _gold.withOpacity(0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.vpn_key, color: _gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  heading,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            subtitle,
+            style: const TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+          if (showCurrentExpiry && _access.expiry != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'کد فعلی تا تاریخ ${councilFormatDate(_access.expiry!)} معتبر است.',
+              style: const TextStyle(color: _gold, fontSize: 13),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: TextField(
+              controller: _codeController,
+              textCapitalization: TextCapitalization.characters,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                letterSpacing: 1.5,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'کد شورا (CB-...)',
+                hintText: 'CB-XXXX-XXXX-XXXX',
+                hintStyle: TextStyle(color: Colors.white38),
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _activateCouncil(),
+            ),
+          ),
+          if (_activationError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _activationError!,
+              style: const TextStyle(color: Colors.redAccent),
+              textAlign: TextAlign.center,
+            ),
+          ],
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: _activating ? null : _activateCouncil,
+              style: ElevatedButton.styleFrom(backgroundColor: _gold),
+              child: _activating
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.black),
+                    )
+                  : const Text('فعال‌سازی',
+                      style: TextStyle(color: Colors.black)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.telegram, size: 20),
+              label: const Text('دریافت کد از ربات'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _gold,
+                side: BorderSide(color: _gold.withOpacity(0.6)),
+              ),
+              onPressed: _deviceId.isEmpty ? null : _openBot,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'کد را از ربات تلگرام @VPN5G_IRBOT بگیرید؛ کد فقط روی همین دستگاه کار می‌کند.',
+            style: TextStyle(color: Colors.white54, fontSize: 12),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Plan card for an entitled device: plan label, sessions left
   /// today with a progress bar, expiry date, and a "حذف کد"
   /// action while a council code is active.
@@ -1482,7 +1711,11 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
   }
 
   /// Locked state: the council plans + the activation form are
-  /// the primary content. No backend calls happen here.
+  /// the primary content. The health test stays disabled here,
+  /// but the pending-code pickup ([_checkPendingCode], called from
+  /// [_load]) IS allowed in the locked state — it is a read-only
+  /// GET for this device's code and the only backend call a
+  /// locked device makes; it fails silently.
   Widget _lockedCard() {
     return Container(
       key: _activationKey,
@@ -1545,11 +1778,6 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
               ),
             ),
           const SizedBox(height: 8),
-          const Text(
-            'کد فعال‌سازی شورا را از ربات تلگرام بگیرید و اینجا وارد کنید. کد فقط روی همین دستگاه کار می‌کند.',
-            style: TextStyle(color: Colors.white54, fontSize: 12),
-          ),
-          const SizedBox(height: 12),
           if (_deviceId.isNotEmpty) ...[
             Row(
               children: [
@@ -1594,62 +1822,14 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
             ),
             const SizedBox(height: 8),
           ],
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: TextField(
-              controller: _codeController,
-              textCapitalization: TextCapitalization.characters,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: Colors.white,
-                letterSpacing: 1.5,
-              ),
-              decoration: const InputDecoration(
-                hintText: 'CB-XXXX-XXXX-XXXX',
-                hintStyle: TextStyle(color: Colors.white38),
-                border: OutlineInputBorder(),
-              ),
-              onSubmitted: (_) => _activateCouncil(),
-            ),
-          ),
-          if (_activationError != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _activationError!,
-              style: const TextStyle(color: Colors.redAccent),
-              textAlign: TextAlign.center,
-            ),
-          ],
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _activating ? null : _activateCouncil,
-              style:
-                  ElevatedButton.styleFrom(backgroundColor: _gold),
-              child: _activating
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.black),
-                    )
-                  : const Text('فعال‌سازی',
-                      style: TextStyle(color: Colors.black)),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.telegram, size: 20),
-              label: const Text('خرید کد از ربات'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: _gold,
-                side: BorderSide(color: _gold.withOpacity(0.6)),
-              ),
-              onPressed: _deviceId.isEmpty ? null : _openBot,
-            ),
+          // The CB- entry form itself is the shared section —
+          // the same widget licence/CB- holders see under their
+          // plan card — so locked users get exactly the same field,
+          // button and help text.
+          _councilCodeEntrySection(
+            heading: 'فعال‌سازی با کد شورا',
+            subtitle:
+                'کد فعال‌سازی شورا را از ربات تلگرام بگیرید و اینجا وارد کنید. کد فقط روی همین دستگاه کار می‌کند.',
           ),
           const SizedBox(height: 8),
           const Text(
