@@ -42,11 +42,20 @@ dependencies:
   path_provider: ^2.1.0
   flutter_custom_tabs: ^2.0.0
   permission_handler: ^11.3.0
+  # flutter_local_notifications: Android system (shade) notifications
+  # with inline reply / mark-read actions (Item 5, round 5).
+  # ^20.1.0 is the last 20.x — v21+ needs Flutter >= 3.38.1 and
+  # CI pins Flutter 3.35.1.
+  flutter_local_notifications: ^20.1.0
   android_intent_plus: ^4.0.0
   # ffi: set the WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS environment
   # variable on Windows (ProxyService) so WebView2 uses the user's
   # VPN local proxy when the VPN has no System Proxy / TUN mode.
   ffi: ^2.1.0
+  # cryptography_plus: PBKDF2 + AES-256-GCM for the encrypted cloud
+  # backup (Item 2, round 5) — the maintained fork of
+  # `cryptography`, same API.
+  cryptography_plus: ^2.7.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
