@@ -23,6 +23,20 @@ class Settings(BaseSettings):
     default_region: str = "US-TX"
     cloud_region: str = "us-texas"
 
+    # Council code auto-activation (Item 1a). Both are optional and
+    # have NO committed default: set them in backend/.env (and the
+    # same COUNCIL_BOT_SECRET in the bot's .env). Never commit a
+    # value here or anywhere in a repo.
+    # - council_bot_secret: shared secret the Telegram bot sends as
+    #   X-Bot-Secret on POST /council/codes/register. While unset,
+    #   registration answers 503 (fail closed, never open).
+    # - council_secret: the CB- checksum secret (the same value the
+    #   bot holds as COUNCIL_SECRET). The backend re-validates the
+    #   FNV-1a checksum with it; while unset, registration answers
+    #   503 instead of accepting a code on format alone.
+    council_bot_secret: str = ""
+    council_secret: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

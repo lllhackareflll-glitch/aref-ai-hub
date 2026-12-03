@@ -2,6 +2,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .backup import models as backup_models  # noqa: F401  (registers tables)
+from .backup.router import router as backup_router
 from .config import settings
 from .council import models as council_models  # noqa: F401  (registers tables)
 from .council.router import router as council_router
@@ -21,6 +23,7 @@ app.include_router(providers.router)
 app.include_router(accounts.router)
 app.include_router(tasks.router)
 app.include_router(conferences.router)  # local conferences: untouched
+app.include_router(backup_router)  # app account + encrypted backup
 app.include_router(council_router)  # hosted AREF AI COUNCIL
 
 SEED_PROVIDERS = [
