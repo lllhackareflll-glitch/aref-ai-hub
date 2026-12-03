@@ -133,10 +133,14 @@ class VpnGuardService {
         proxy = null;
       }
       if (proxy != null && proxy.enabled && Platform.isWindows) {
+        // `proxy` is a reassigned local, so its null-promotion does
+        // not extend into the findProxy closure; copy it into a
+        // final local whose non-null type is stable inside it.
+        final p = proxy;
         final client = HttpClient();
         client.findProxy = (uri) =>
-            '${proxy.type == 'socks5' ? 'SOCKS5' : 'PROXY'} '
-            '${proxy.host}:${proxy.port}';
+            '${p.type == 'socks5' ? 'SOCKS5' : 'PROXY'} '
+            '${p.host}:${p.port}';
         client.connectionTimeout = _requestTimeout;
         try {
           final request = await client.getUrl(Uri.parse(url));
