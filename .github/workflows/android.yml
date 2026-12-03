@@ -35,7 +35,30 @@ jobs:
           import re, sys
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p).read()
-          perms = ['INTERNET', 'RECORD_AUDIO', 'READ_PHONE_STATE', 'CALL_PHONE', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CONTACTS', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CAMERA', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'WRITE_EXTERNAL_STORAGE']
+          # MINIMAL permission set — do NOT add permissions back "just in
+          # case". Every permission declared here is a Play Protect
+          # sideload signal, and the SMS/phone/contacts group is the
+          # classic malware signature that gets an APK flagged as
+          # harmful (not just "unknown developer"). Only permissions
+          # the app REALLY uses may be listed:
+          #   INTERNET            WebView (essential)
+          #   CAMERA, RECORD_AUDIO  WebView photo/voice (checked in
+          #                       profile_browser_screen.dart)
+          #   POST_NOTIFICATIONS  in-app notification centre
+          #   READ_EXTERNAL_STORAGE, READ_MEDIA_IMAGES  file upload /
+          #                       downloads in the WebView
+          # Deliberately NOT declared (the app never uses them — see
+          # permissions_screen.dart, which lists only the rows below):
+          #   READ/SEND/RECEIVE_SMS, CALL_PHONE, READ_PHONE_STATE,
+          #   READ_CONTACTS, READ/WRITE_CALENDAR — no SMS/call/
+          #   contacts/calendar feature exists in the app.
+          #   ACCESS_FINE/COARSE_LOCATION — location is spoofed by a
+          #   JS override (geo_spoof_service.dart); the WebView has
+          #   no geolocation prompt handler, so real GPS is never
+          #   delivered to a site.
+          #   WRITE_EXTERNAL_STORAGE — deprecated (no-op since API 29);
+          #   downloads use the system save dialog (SAF).
+          perms = ['INTERNET', 'RECORD_AUDIO', 'CAMERA', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES']
           # Anchor on the <manifest> opening tag, which always exists.
           # The Flutter template puts INTERNET only in the debug/profile
           # manifests, so the old step anchored its insert on the
@@ -93,7 +116,7 @@ jobs:
           fi
       - name: Analyze Dart code
         working-directory: android
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        run: flutter analyze --no-fatal-infos
       - name: Run unit tests
         working-directory: android
         run: flutter test
