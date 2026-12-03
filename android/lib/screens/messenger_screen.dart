@@ -596,16 +596,6 @@ class _MessengerScreenState extends State<MessengerScreen> {
     );
   }
 
-  /// Tap on the banner (not the ×): open its link, if any.
-  Future<void> _openAnnouncementLink() async {
-    final link = _announcement?.link.trim() ?? '';
-    if (link.isEmpty) return;
-    await launchUrl(
-      Uri.parse(link),
-      mode: LaunchMode.externalApplication,
-    );
-  }
-
   /// "خلاصه روزت" from [BriefService]. On any failure the local
   /// builder below is used instead, so the brief never breaks
   /// the home view. SHARED B: a stale result (an older generation
@@ -1562,8 +1552,6 @@ class _MessengerScreenState extends State<MessengerScreen> {
       ),
     );
     if (ok != true) return;
-    final members =
-        accounts.where((a) => a.departmentId == dep.id).toList();
     try {
       // Ungroup FIRST (D31, same order as departments_screen):
       // deleting first left half the members grouped on a throw.
@@ -3172,12 +3160,12 @@ class _MessengerScreenState extends State<MessengerScreen> {
     final lic = _license;
     final licensed =
         lic != null && lic.valid && !lic.expired && lic.expiry != null;
-    final bool lifetime = licensed && lic!.plan == '9';
+    final bool lifetime = licensed && lic.plan == '9';
     final String title;
     final String sub;
     final IconData icon;
     if (licensed) {
-      title = 'لایسنس ${LicenseService.planDisplayName(lic!.plan ?? '')}';
+      title = 'لایسنس ${LicenseService.planDisplayName(lic.plan ?? '')}';
       if (lifetime) {
         sub = 'دائمی — بدون انقضا';
       } else {
