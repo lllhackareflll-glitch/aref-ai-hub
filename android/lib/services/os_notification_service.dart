@@ -133,7 +133,7 @@ class OsNotificationService {
           AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidInit);
       final ok = await _plugin.initialize(
-        initializationSettings: initSettings,
+        settings: initSettings,
         onDidReceiveNotificationResponse: _handleResponse,
         onDidReceiveBackgroundNotificationResponse:
             osNotificationBackgroundResponse,

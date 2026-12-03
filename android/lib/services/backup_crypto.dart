@@ -64,7 +64,7 @@ class BackupCrypto {
   static Future<SecretKey> _deriveKey(
       String password, List<int> salt) async {
     return _pbkdf2.deriveKey(
-      secret: SecretKey(utf8.encode(password)),
+      secretKey: SecretKey(utf8.encode(password)),
       nonce: salt,
     );
   }
