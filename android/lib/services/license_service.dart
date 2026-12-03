@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'device_id_service.dart';
+import 'notification_service.dart';
 
 /// Offline license system for TurkBot — DEVICE-BOUND keys, reusable
 /// on the same device.
@@ -343,6 +344,44 @@ class LicenseService {
   Future<bool> hasValidLicense() async {
     final result = await storedLicense();
     return result != null && result.valid && !result.expired;
+  }
+
+  /// Item 5: warn once when the stored license is about to
+  /// expire (3 days or less left). Fires an in-app notification
+  /// (accountId 'license', so — unlike 'system' entries — it
+  /// stays until read instead of vanishing after 1 minute) and,
+  /// through NotificationService, its Android OS mirror. Once
+  /// per expiry date: the stored marker is the expiry day, so a
+  /// new key / new expiry warns again, but the same expiring key
+  /// never spams. Lifetime keys and expired / missing keys never
+  /// warn. Never throws; called once per app start from main().
+  static const _expiryNotifiedKey = 'turkbot_license_expiry_notified';
+
+  Future<void> checkExpiringAndNotify() async {
+    try {
+      final result = await storedLicense();
+      if (result == null || !result.valid || result.expired) return;
+      final expiry = result.expiry;
+      if (expiry == null || expiry == _lifetimeExpiry) return;
+      final daysLeft = expiry.difference(DateTime.now()).inDays;
+      if (daysLeft > 3) return;
+      final marker = expiry.toIso8601String().substring(0, 10);
+      final done = await _storage.read(key: _expiryNotifiedKey);
+      if (done == marker) return;
+      await _storage.write(key: _expiryNotifiedKey, value: marker);
+      await NotificationService().add(
+        AppNotification(
+          id: 'license-expiring-$marker',
+          accountId: 'license',
+          accountName: 'TurkBot',
+          body: daysLeft <= 0
+              ? 'لایسنس شما کمتر از یک روز دیگر تمام می‌شود — برای تمدید به صفحه لایسنس بروید.'
+              : 'لایسنس شما $daysLeft روز دیگر تمام می‌شود — برای تمدید به صفحه لایسنس بروید.',
+          createdAt: DateTime.now(),
+        ),
+        targetType: 'license',
+      );
+    } catch (_) {}
   }
 
   /// Validate and, when valid and not expired, store the key.

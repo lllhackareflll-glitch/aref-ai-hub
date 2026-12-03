@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 
 import '../council/council_plans.dart';
 import 'license_service.dart';
+import 'notification_service.dart';
+import 'settings_service.dart';
 
 /// Online prices + promo announcements, fetched from the PUBLIC
 /// GitHub repo turkbot-config so the Telegram bot (VPN5G_IRBOT)
@@ -253,11 +255,59 @@ class RemoteConfigService {
         date: (data['date'] ?? '').toString(),
       );
       await _writeCachedAnnouncement(announcement);
+      // Item 5: a FRESH announcement (just fetched from the
+      // network, never a cached/stale copy) also fires an in-app
+      // + OS notification — but only once per announcement id
+      // (see _notifyAnnouncementIfNew) and only when promo
+      // announcements are enabled in settings. The in-app entry
+      // uses accountId 'system', so the existing 1-minute
+      // system/announcement expiry applies to it exactly like
+      // the home banner: after 1 minute it vanishes and is
+      // never re-notified.
+      await _notifyAnnouncementIfNew(announcement);
       return announcement;
     } catch (_) {
       lastAnnouncementStale = cached != null;
       return cached;
     }
+  }
+
+  /// Item 5: notify once for a fresh announcement id. Skips
+  /// when promo announcements are disabled in settings, and
+  /// when this id was already notified — so an announcement
+  /// that already expired (1-minute rule) is never re-notified
+  /// on a later fetch. Never throws.
+  static const _announcementNotifiedKey =
+      'turkbot_announcement_notified_id';
+
+  static Future<void> _notifyAnnouncementIfNew(
+    Announcement a,
+  ) async {
+    try {
+      final settings = await AppSettingsStore().load();
+      if (!settings.showAnnouncements) return;
+      final notified = await _storage.read(
+        key: _announcementNotifiedKey,
+      );
+      if (notified == a.id) return;
+      await _storage.write(key: _announcementNotifiedKey, value: a.id);
+      final title = a.title.trim();
+      final body = a.body.trim();
+      final text = body.isEmpty
+          ? (title.isEmpty ? 'اعلان جدید' : title)
+          : (title.isEmpty ? body : '$title\n$body');
+      await NotificationService().add(
+        AppNotification(
+          id: 'announcement-${a.id}',
+          accountId: 'system',
+          accountName: 'TurkBot',
+          body: text,
+          createdAt: DateTime.now(),
+        ),
+        targetType: 'announcement',
+        targetId: a.id,
+      );
+    } catch (_) {}
   }
 
   /// Finding 53: manual refresh — clears the in-memory cache and

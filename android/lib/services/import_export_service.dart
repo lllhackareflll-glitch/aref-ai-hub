@@ -11,7 +11,9 @@ import '../models/conference.dart';
 import 'api_client.dart';
 import 'department_service.dart';
 import 'device_id_service.dart';
+import 'notification_service.dart';
 import 'reminder_service.dart';
+import 'safe_decode.dart';
 import 'settings_service.dart';
 
 /// Result of importing one section (finding 59): how many
@@ -190,20 +192,45 @@ class ImportExportService {
       if (path != null) {
         await File(path).writeAsBytes(bytes);
         _snack(context, 'پشتیبان ذخیره شد.');
+        await _notifyBackup(true);
         return true;
       }
       if (kIsWeb) {
         // On web the download is triggered from the bytes above
         // and no path is returned.
         _snack(context, 'پشتیبان ذخیره شد.');
+        await _notifyBackup(true);
         return true;
       }
       _snack(context, 'ذخیره لغو شد.');
       return false;
     } catch (_) {
       _snack(context, 'ذخیره پشتیبان ناموفق بود.');
+      await _notifyBackup(false);
       return false;
     }
+  }
+
+  /// Item 5: backup done / failed as an in-app notification
+  /// (accountId 'backup', so it stays until read — it is not a
+  /// 1-minute system entry) + its Android OS mirror. A
+  /// user-cancelled save is NOT a failure and does not notify.
+  /// Never throws.
+  static Future<void> _notifyBackup(bool ok) async {
+    try {
+      await NotificationService().add(
+        AppNotification(
+          id: newId('backup-notif'),
+          accountId: 'backup',
+          accountName: 'پشتیبان',
+          body: ok
+              ? 'پشتیبان‌گیری کامل شد — فایل پشتیبان ذخیره شد.'
+              : 'پشتیبان‌گیری ناموفق بود — دوباره تلاش کنید.',
+          createdAt: DateTime.now(),
+        ),
+        targetType: 'backup',
+      );
+    } catch (_) {}
   }
 
   /// Pick a backup JSON file and import its contents. Entries

@@ -40,6 +40,14 @@ import 'safe_decode.dart';
 /// control room) opens that account's workspace and the capture
 /// reads a new reply there. So this is a catch-up list for
 /// replies the app has seen, not live push notifications.
+///
+/// ITEM 5 (2026-12-04): every entry added here is ALSO shown as
+/// an Android system (shade) notification, via the [osNotifier]
+/// hook main.dart wires to OsNotificationService — same honest
+/// scope, still local-only, no FCM, no polling. Deleting an entry
+/// here also dismisses its OS notification via [osCanceller].
+/// Both hooks are null until main.dart sets them (e.g. in tests);
+/// the in-app centre works with or without them.
 class AppNotification {
   final String id;
   final String accountId;
@@ -116,6 +124,25 @@ class AppNotification {
 class NotificationService {
   static const _key = 'turkbot_notifications';
   static const _storage = FlutterSecureStorage();
+
+  /// Item 5: OS mirror hooks, set once by main.dart at startup
+  /// (to OsNotificationService.showForNotification /
+  /// cancelFor). Kept as hooks — not direct imports — so this
+  /// service stays free of the flutter_local_notifications
+  /// dependency and no import cycle exists. Null = OS
+  /// notifications off; the in-app centre is unaffected.
+  static Future<void> Function(AppNotification n)? osNotifier;
+
+  /// Item 5: dismiss the OS notification for [notificationId].
+  static Future<void> Function(String notificationId)? osCanceller;
+
+  /// Item 5: best-effort OS dismiss for one id. Never throws —
+  /// an OS dismiss failure must never break the in-app delete.
+  static Future<void> _cancelOs(String id) async {
+    try {
+      await osCanceller?.call(id);
+    } catch (_) {}
+  }
 
   /// Newest first. Never throws — on any read failure the list
   /// is empty (a corrupt blob must not break the messenger).
@@ -208,20 +235,35 @@ class NotificationService {
     items.insert(0, item);
     if (items.length > _maxKept) items.removeRange(_maxKept, items.length);
     await _save(items);
+    // Item 5: mirror to the Android shade (best-effort — an OS
+    // failure must never break the in-app notification that was
+    // just saved, and a duplicate above already returned, so the
+    // OS notification never fires twice for the same event).
+    try {
+      await osNotifier?.call(item);
+    } catch (_) {}
   }
 
   /// Delete the entry with this [id]. No-op if it is not there.
+  /// Item 5: also dismisses its OS notification, if any.
   Future<void> delete(String id) async {
     final items = await list();
     final kept = items.where((n) => n.id != id).toList();
     if (kept.length != items.length) await _save(kept);
+    await _cancelOs(id);
   }
 
   /// Delete every entry belonging to [accountId].
+  /// Item 5: also dismisses their OS notifications, if any.
   Future<void> deleteForAccount(String accountId) async {
     final items = await list();
     final kept = items.where((n) => n.accountId != accountId).toList();
-    if (kept.length != items.length) await _save(kept);
+    if (kept.length != items.length) {
+      await _save(kept);
+      for (final n in items) {
+        if (n.accountId == accountId) await _cancelOs(n.id);
+      }
+    }
   }
 
   /// Delete system/council entries created more than 1 minute
@@ -234,7 +276,14 @@ class NotificationService {
     final items = await _readAll();
     final now = DateTime.now();
     final kept = items.where((n) => !_isExpiredSystem(n, now)).toList();
-    if (kept.length != items.length) await _save(kept);
+    if (kept.length != items.length) {
+      await _save(kept);
+      // Item 5: an expired entry's OS notification must not
+      // linger in the shade after the in-app entry vanished.
+      for (final n in items) {
+        if (_isExpiredSystem(n, now)) await _cancelOs(n.id);
+      }
+    }
   }
 
   /// NEW MEANING (2026-12-02): reading a notification DELETES
@@ -260,7 +309,13 @@ class NotificationService {
   /// just flips them to read (see [markRead]).
   Future<void> markAllRead() async {
     final items = await list();
-    if (items.isNotEmpty) await _save(const []);
+    if (items.isNotEmpty) {
+      await _save(const []);
+      // Item 5: dismiss their OS notifications too.
+      for (final n in items) {
+        await _cancelOs(n.id);
+      }
+    }
   }
 
   /// Remove legacy read notifications (entries stored with
