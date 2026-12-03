@@ -144,7 +144,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
     _settings = _settings.copyWith(backendBaseUrl: url);
     await _settings.save();
     _snack(url.isEmpty
-        ? 'آدرس بک‌اند پاک شد — شورا تا ثبت آدرس جدید شروع نمی‌شود.'
+        ? 'آدرس بک‌اند پاک شد — در بازشدن بعدی، آدرس پیش‌فرض استفاده می‌شود.'
         : 'آدرس بک‌اند ذخیره شد.');
   }
 
@@ -1131,7 +1131,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                               fontSize: 16)),
                       const SizedBox(height: 8),
                       const Text(
-                        'شورا روی بک‌اند هاست‌شده اجرا می‌شود؛ بدون آدرس بک‌اند جلسه شروع نمی‌شود. کلید API اینجا ذخیره نمی‌شود.',
+                        'شورا روی بک‌اند هاست‌شده اجرا می‌شود؛ آدرس پیش‌فرض از قبل فعال است و در صورت تغییر بک‌اند می‌توانید آن را عوض کنید. کلید API اینجا ذخیره نمی‌شود.',
                         style: TextStyle(
                             color: Colors.white54, fontSize: 12),
                       ),
@@ -1141,7 +1141,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                         style: const TextStyle(color: Colors.white),
                         textDirection: TextDirection.ltr,
                         decoration: const InputDecoration(
-                          hintText: 'https://council.example.com',
+                          hintText: CouncilSettings.defaultBackendUrl,
                           hintStyle: TextStyle(color: Colors.white38),
                           border: OutlineInputBorder(),
                         ),

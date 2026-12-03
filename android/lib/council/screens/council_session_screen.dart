@@ -511,7 +511,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'آدرس بک‌اند هاست‌شده شورا را وارد کنید. بدون آن جلسه شروع نمی‌شود.',
+                  'آدرس بک‌اند هاست‌شده شورا را وارد کنید؛ آدرس پیش‌فرض از قبل فعال است و فقط در صورت تغییر بک‌اند نیاز به تغییر دارد.',
                   style: TextStyle(color: Colors.white54, fontSize: 12),
                 ),
                 const SizedBox(height: 12),
@@ -520,7 +520,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                   style: const TextStyle(color: Colors.white),
                   textDirection: TextDirection.ltr,
                   decoration: const InputDecoration(
-                    hintText: 'https://council.example.com',
+                    hintText: CouncilSettings.defaultBackendUrl,
                     hintStyle: TextStyle(color: Colors.white38),
                     border: OutlineInputBorder(),
                   ),
@@ -600,7 +600,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
     if (!mounted) return;
     setState(() => _backendError = null);
     _snack(url.isEmpty
-        ? 'آدرس بک‌اند پاک شد.'
+        ? 'آدرس بک‌اند پاک شد — در بازشدن بعدی، آدرس پیش‌فرض استفاده می‌شود.'
         : 'آدرس بک‌اند ذخیره شد.');
   }
 
