@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../council/avatar_service.dart';
 import '../models/account.dart';
 import '../services/activity_service.dart';
 import '../services/api_client.dart';
+import '../services/app_icon_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../widgets/service_avatar.dart';
@@ -60,6 +62,13 @@ class _AppsScreenState extends State<AppsScreen> {
   final _searchController = TextEditingController();
 
   List<AgentAccount> _accounts = [];
+
+  /// Custom icons for provider tiles with no account yet
+  /// (slug → local image path, from [AppIconStore]). A
+  /// connected account never reads this map — its own icon is
+  /// [AgentAccount.customIconPath], so icons never leak between
+  /// accounts of the same service.
+  Map<String, String> _appIcons = {};
   bool _loading = true;
   String _query = '';
   String _category = 'all'; // all | ai | messenger | productivity | developer
@@ -86,14 +95,65 @@ class _AppsScreenState extends State<AppsScreen> {
 
   Future<void> _load() async {
     List<AgentAccount> accounts = [];
+    Map<String, String> appIcons = {};
     try {
       accounts = await _api.listAccounts();
+    } catch (_) {}
+    try {
+      appIcons = await AppIconStore().load();
     } catch (_) {}
     if (mounted) {
       setState(() {
         _accounts = accounts;
+        _appIcons = appIcons;
         _loading = false;
       });
+    }
+  }
+
+  /// Picks a photo or animated GIF as the custom icon for a
+  /// provider tile that has no account yet (the «پیشنهادشده»
+  /// rows). Saved with [AvatarService] (max 5 MiB, copied into
+  /// the app documents dir); the previous icon file for that
+  /// provider is deleted by [AppIconStore.setIcon]. Removing
+  /// the icon is the long-press on the same button (see
+  /// [_suggestedRow]). The icon is per-provider only for the
+  /// tile; accounts keep their own
+  /// [AgentAccount.customIconPath].
+  Future<void> _pickProviderIcon(ProviderInfo info) async {
+    String? picked;
+    try {
+      picked = await AvatarService.pickAndSaveImage(
+        prefix: 'app-icon-${info.slug}',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+      return;
+    }
+    if (picked == null || !mounted) return;
+    await AppIconStore().setIcon(info.slug, picked);
+    await _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text('آیکون «${info.label}» عوض شد.')),
+      );
+    }
+  }
+
+  /// Removes a provider tile's custom icon (reference + file);
+  /// the tile goes back to the brand logo.
+  Future<void> _removeProviderIcon(ProviderInfo info) async {
+    await AppIconStore().removeIcon(info.slug);
+    await _load();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text('آیکون «${info.label}» حذف شد.')),
+      );
     }
   }
 
@@ -266,6 +326,15 @@ class _AppsScreenState extends State<AppsScreen> {
     if (ok != true) return;
     try {
       await _api.deleteAccount(account.id);
+      // The account is gone, so its saved images must go too —
+      // otherwise the profile photo / custom icon files would
+      // sit orphaned in the documents dir forever.
+      if (account.avatarPath != null) {
+        await AvatarService.deleteAvatarFile(account.avatarPath!);
+      }
+      if (account.customIconPath != null) {
+        await AvatarService.deleteAvatarFile(account.customIconPath!);
+      }
       await _activity.record('حساب حذف شد', account.displayName);
       final profile =
           await ProfileBrowserService.deleteProfile(account.profileName);
@@ -296,12 +365,19 @@ class _AppsScreenState extends State<AppsScreen> {
       margin: const EdgeInsets.only(bottom: 10),
       decoration: PurpleStyle.glass(radius: 16),
       child: ListTile(
-        // Brand avatar: the account's photo first, then the
-        // service's logo on its brand colour, then its brand
-        // letter (see ServiceAvatar). The edit flow
-        // (AccountDialogs.showEditAccount) lets the user pick the
-        // photo; it is saved on the account and survives restarts.
-        leading: ServiceAvatar.forAccount(account, radius: 22),
+        // App tile: the account's custom icon first (when one
+        // is set — it overrides the brand logo for THIS account
+        // only), then the profile photo, then the service's logo
+        // on its brand colour, then its brand letter (see
+        // ServiceAvatar with preferCustomIcon). The edit flow
+        // (AccountDialogs.showEditAccount → «آیکون اپ») lets the
+        // user pick the icon (photo or animated GIF); it is saved
+        // on the account and survives restarts.
+        leading: ServiceAvatar.forAccount(
+          account,
+          radius: 22,
+          preferCustomIcon: true,
+        ),
         title: Text(
           account.displayName,
           style: const TextStyle(
@@ -372,11 +448,21 @@ class _AppsScreenState extends State<AppsScreen> {
   }
 
   Widget _suggestedRow(ProviderInfo info) {
+    final hasCustomIcon = _appIcons[info.slug] != null;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: PurpleStyle.glass(radius: 16),
       child: ListTile(
-        leading: ServiceAvatar.forProvider(info, radius: 22),
+        // Provider tile with no account yet: the custom icon
+        // from AppIconStore (photo or animated GIF) overrides
+        // the brand logo; without one the brand logo / letter
+        // shows. Tap the image button to pick an icon, long-press
+        // it to remove the icon again.
+        leading: ServiceAvatar.forProvider(
+          info,
+          radius: 22,
+          customIconPath: _appIcons[info.slug],
+        ),
         title: Text(
           info.label,
           style: const TextStyle(
@@ -388,13 +474,33 @@ class _AppsScreenState extends State<AppsScreen> {
           info.description,
           style: const TextStyle(color: PurpleStyle.labelText),
         ),
-        trailing: ElevatedButton(
-          onPressed: () => _addAccount(info.slug),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: PurpleStyle.warnAmber,
-            foregroundColor: PurpleStyle.bgMid,
-          ),
-          child: const Text('اتصال'),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              onTap: () => _pickProviderIcon(info),
+              onLongPress:
+                  hasCustomIcon ? () => _removeProviderIcon(info) : null,
+              child: Tooltip(
+                message: hasCustomIcon
+                    ? 'تغییر آیکون اپ (نگه دارید تا حذف شود)'
+                    : 'انتخاب آیکون اپ (عکس یا گیف)',
+                child: const Icon(
+                  Icons.image,
+                  color: PurpleStyle.labelText,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            ElevatedButton(
+              onPressed: () => _addAccount(info.slug),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: PurpleStyle.warnAmber,
+                foregroundColor: PurpleStyle.bgMid,
+              ),
+              child: const Text('اتصال'),
+            ),
+          ],
         ),
       ),
     );

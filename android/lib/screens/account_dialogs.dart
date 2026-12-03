@@ -72,7 +72,54 @@ class AccountDialogs {
               ),
               SizedBox(height: 4),
               Text(
-                'روی عکس بزنید تا عکس پروفایل را انتخاب کنید؛ بدون عکس، لوگوی سرویس نشان داده می‌شود.',
+                'روی عکس بزنید تا عکس پروفایل را انتخاب کنید — عکس یا گیف متحرک (حداکثر ۵ مگابایت)؛ بدون عکس، لوگوی سرویس نشان داده می‌شود.',
+                style: TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Custom app-icon picker row, shared by the add and edit
+  /// dialogs: [EditableAvatar] (tap = pick a photo or animated
+  /// GIF, × badge = remove it; the brand logo shows when there
+  /// is no custom icon). The icon is saved on THIS account only
+  /// ([AgentAccount.customIconPath]) and overrides the brand
+  /// logo on the app tiles — other accounts of the same service
+  /// keep their own icon (or the brand logo). It never replaces
+  /// the profile photo above: on the roster / chat header the
+  /// photo still wins; on the Apps page the icon wins.
+  static Widget _appIconPickerRow(
+    BuildContext context, {
+    required String slug,
+    required String? customIconPath,
+    required String name,
+    required ValueChanged<String?> onPicked,
+  }) {
+    return Row(
+      children: [
+        EditableAvatar.forService(
+          slug: slug,
+          avatarPath: customIconPath,
+          name: name.trim().isEmpty ? '؟' : name.trim(),
+          onChanged: onPicked,
+          radius: 24,
+          prefix: 'app-icon',
+        ),
+        const SizedBox(width: 12),
+        const Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'آیکون اپ (اختیاری)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'روی آیکون بزنید تا آیکون این حساب را عوض کنید — عکس یا گیف متحرک (حداکثر ۵ مگابایت)؛ بدون آیکون، لوگوی سرویس نشان داده می‌شود. فقط همین حساب عوض می‌شود، نه بقیه حساب‌های این سرویس.',
                 style: TextStyle(color: Colors.grey, fontSize: 12),
               ),
             ],
@@ -161,6 +208,7 @@ class AccountDialogs {
     String browser = 'auto';
     bool requireVpn = settings.defaultRequireVpn;
     String? avatarPath;
+    String? customIconPath;
     // WhatsApp Web only shows its QR login under a desktop user
     // agent — the preset turns desktop mode on.
     bool desktopMode = provider == 'whatsapp';
@@ -244,6 +292,15 @@ class AccountDialogs {
                       name: nameController.text.trim(),
                       onPicked: (p) =>
                           setDialogState(() => avatarPath = p),
+                    ),
+                    const SizedBox(height: 12),
+                    _appIconPickerRow(
+                      context,
+                      slug: provider,
+                      customIconPath: customIconPath,
+                      name: nameController.text.trim(),
+                      onPicked: (p) =>
+                          setDialogState(() => customIconPath = p),
                     ),
                     if (provider == 'generic') ...[
                       const SizedBox(height: 12),
@@ -444,12 +501,14 @@ class AccountDialogs {
           deptId != null ||
           geoPreset != null ||
           avatarPath != null ||
+          customIconPath != null ||
           desktopMode) {
         final updated = created.copyWith(
             model: model,
             departmentId: deptId,
             geoPreset: geoPreset,
             avatarPath: avatarPath,
+            customIconPath: customIconPath,
             desktopMode: desktopMode);
         // SHARED A: the details save is verified.
         if (!await api.saveAccount(updated)) {
@@ -499,6 +558,7 @@ class AccountDialogs {
     }
     int? avatarColor = account.avatarColor;
     String? avatarPath = account.avatarPath;
+    String? customIconPath = account.customIconPath;
     bool desktopMode = account.desktopMode;
     String browser = account.browser;
     bool requireVpn = account.requireVpn;
@@ -674,6 +734,17 @@ class AccountDialogs {
                         setDialogState(() => avatarPath = p),
                   ),
                   const SizedBox(height: 12),
+                  _appIconPickerRow(
+                    context,
+                    slug: account.providerSlug,
+                    customIconPath: customIconPath,
+                    name: nameController.text.trim().isEmpty
+                        ? account.displayName
+                        : nameController.text.trim(),
+                    onPicked: (p) =>
+                        setDialogState(() => customIconPath = p),
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: instructionsController,
                     decoration: const InputDecoration(
@@ -779,6 +850,8 @@ class AccountDialogs {
                     clearAvatarColor: avatarColor == null,
                     avatarPath: avatarPath,
                     clearAvatarPath: avatarPath == null,
+                    customIconPath: customIconPath,
+                    clearCustomIconPath: customIconPath == null,
                     desktopMode: desktopMode,
                     instructions:
                         instructions.isEmpty ? null : instructions,

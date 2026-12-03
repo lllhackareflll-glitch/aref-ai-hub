@@ -9,11 +9,13 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/account.dart';
 import '../models/conference.dart';
+import '../services/app_icon_service.dart';
 import '../services/api_client.dart';
 import '../services/department_service.dart';
 import '../services/geo_spoof_service.dart';
 import '../services/import_export_service.dart';
 import '../services/license_service.dart';
+import '../services/os_notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../services/remote_config_service.dart';
@@ -25,7 +27,9 @@ import '../services/vault_service.dart';
 import '../widgets/editable_avatar.dart';
 import '../widgets/service_avatar.dart';
 import 'account_dialogs.dart';
+import 'account_screen.dart';
 import 'agent_chat_screen.dart';
+import 'backup_screen.dart';
 import 'departments_screen.dart';
 import 'geo_settings_screen.dart';
 import 'guide_screen.dart';
@@ -129,6 +133,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   List<AgentAccount> _accounts = [];
   bool _accountsLoaded = false;
+
+  /// Per-provider custom app icons (Item 4): slug -> local
+  /// image path from [AppIconStore]. Empty = brand logo.
+  Map<String, String> _appIcons = {};
   bool _modelGoHasKey = false;
 
   List<VaultEntry> _vaultEntries = [];
@@ -221,6 +229,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         }),
         guard(() async {
           _deviceModel = await _loadDeviceModel();
+        }),
+        guard(() async {
+          _appIcons = await AppIconStore().load();
         }),
         guard(_loadLicense),
         guard(_loadPrices),
@@ -1322,7 +1333,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: ListTile(
         // Brand avatar: the service's logo on its brand colour,
         // else its brand letter (see ServiceAvatar).
-        leading: ServiceAvatar.forProvider(p, radius: 20),
+        leading: ServiceAvatar.forProvider(
+          p,
+          radius: 20,
+          customIconPath: _appIcons[p.slug],
+        ),
         title: Text(
           p.label,
           style: const TextStyle(
@@ -1930,6 +1945,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'حساب‌ها، کنفرانس‌ها، دپارتمان‌ها، یادآورها و تنظیمات در یک فایل JSON ذخیره می‌شوند. وارد کردن، داده‌های موجود را پاک نمی‌کند؛ فقط موارد جدید (با شناسه تازه) اضافه می‌شوند و موارد تکراری رد می‌شوند.',
           ),
         ]),
+        // Cloud backup (Item 2): encrypted backup on the hosted
+        // backend, restorable after reinstall. Buttons only — the
+        // flow lives in AccountScreen / BackupScreen.
+        _card([
+          _title('پشتیبان ابری (بعد از نصب دوباره)'),
+          _note(
+            'با حساب پشتیبان، داده‌ها رمزنگاری‌شده روی سرور ذخیره می‌شوند. ورود به سایت‌ها بعد از بازیابی ممکن است نیاز به ورود دوباره داشته باشد.',
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                        builder: (_) => const AccountScreen()),
+                  ),
+                  style: _primaryStyle(),
+                  child: const Text('حساب پشتیبان'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                        builder: (_) => const BackupScreen()),
+                  ),
+                  style: _outlineStyle(),
+                  child: const Text('پشتیبان‌گیری ابری'),
+                ),
+              ),
+            ],
+          ),
+        ]),
       ],
     );
   }
@@ -2019,6 +2068,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (v) async {
               await _updateSettings(settings.copyWith(showAnnouncements: v));
               refresh();
+            },
+          ),
+          // Item 5: OS (shade) notifications toggle — same switch
+          // also lives in the notification centre's help card.
+          FutureBuilder<bool>(
+            future: OsNotificationService.isEnabled,
+            builder: (context, snap) {
+              final enabled = snap.data ?? true;
+              return _switchRow(
+                title: 'اعلان سیستمی (اندروید)',
+                subtitle:
+                    'رویدادها (پاسخ ایجنت، پایان جلسه شورا، لایسنس، پشتیبان) در نوار اعلان اندروید هم نشان داده می‌شود.',
+                value: enabled,
+                onChanged: (v) async {
+                  await OsNotificationService.setEnabled(v);
+                  refresh();
+                },
+              );
             },
           ),
         ]),

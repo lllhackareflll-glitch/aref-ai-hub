@@ -6,29 +6,42 @@ import '../council/screens/council_session_screen.dart';
 import '../models/account.dart';
 import '../services/api_client.dart';
 import '../services/notification_service.dart';
+import '../services/os_notification_service.dart';
 import '../services/trial_service.dart';
 import '../widgets/service_avatar.dart';
 import 'agent_chat_screen.dart';
+import 'announcements_screen.dart';
 import 'license_screen.dart';
 import 'purple_style.dart';
+import 'settings_screen.dart';
 
 /// Message notifications — the phone-notification-shade page for
 /// all connected apps. Every new reply captured from an app's
 /// workspace lands here, grouped under that app, newest first.
 ///
 /// NEW RULE (user order 2026-12-02 — replaces the build 0adaea0
-/// rule): a notification VANISHES COMPLETELY after 2 minutes
+/// rule): a notification VANISHES COMPLETELY after 1 minute
 /// OR after being read.
 ///   * System/council entries (accountId 'system' / 'council'):
-///     auto-deleted 2 minutes after creation, even unread — the
+///     auto-deleted 1 minute after creation, even unread — the
 ///     purge runs on every load of this page ([_load]) AND every
 ///     30 seconds while the page stays open ([_purgeTimer]), so
 ///     an expired entry vanishes even without a refresh.
 ///   * Agent-reply entries: stay until read, and reading one
 ///     (tap, swipe, or opening that account's chat) DELETES it.
+///   * License-expiring and backup entries (accountId 'license' /
+///     'backup', Item 5): stay until read like agent replies —
+///     the 1-minute rule covers system/council only.
 /// There is no "read" section anymore in practice — nothing is
 /// kept as read; the read grouping below only survives for
 /// legacy entries stored with read=true before the rule change.
+///
+/// ITEM 5 (2026-12-04): each entry also appears as an Android
+/// system notification (same events, local only — see the help
+/// card in [build] for the honest event list and limits), and
+/// each card has inline actions: «پاسخ» opens the target chat /
+/// session with the composer focused, «خوانده شد» deletes the
+/// entry (same delete-on-read rule as tapping it).
 ///
 /// Sliding: each card is Dismissible (swipe left/right to DELETE
 /// the notification, like dismissing a phone notification).
@@ -48,6 +61,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   List<AppNotification> _items = [];
   Map<String, AgentAccount> _accounts = {};
   bool _loading = true;
+
+  /// Item 5: Android system notifications on/off + whether the
+  /// OS permission is currently denied (drives the one-line hint
+  /// with the settings shortcut). Loaded in [_load].
+  bool _osEnabled = true;
+  bool _osDenied = false;
 
   /// Purges expired system/council entries every 30 seconds
   /// while this page is open, so they vanish without a refresh.
@@ -100,7 +119,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     List<AgentAccount> accounts = [];
     try {
       // New rule 2026-12-02: drop system/council entries older
-      // than 2 minutes before showing the list. While the page
+      // than 1 minute before showing the list. While the page
       // stays open, the 30-second [_purgeTimer] does the same
       // without a refresh.
       await NotificationService().purgeExpiredSystem();
@@ -111,11 +130,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     try {
       accounts = await _api.listAccounts();
     } catch (_) {}
+    // Item 5: OS notification toggle + denied state (best-effort;
+    // a failure just leaves the defaults on screen).
+    var osEnabled = true;
+    var osDenied = false;
+    try {
+      osEnabled = await OsNotificationService.isEnabled;
+      osDenied = await OsNotificationService.isPermissionDenied;
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _items = items;
       _accounts = {for (final a in accounts) a.id: a};
       _loading = false;
+      _osEnabled = osEnabled;
+      _osDenied = osDenied;
     });
   }
 
@@ -133,6 +162,65 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     // New rule 2026-12-02: swiping a notification DELETES it
     // completely (markRead now deletes — see NotificationService).
     await NotificationService().delete(n.id);
+    await _load();
+  }
+
+  /// Item 5: «خوانده شد» — same delete-on-read rule as tapping
+  /// the card (the entry vanishes completely, it is not kept as
+  /// read). The OS notification is dismissed by the same delete
+  /// via NotificationService's OS hook.
+  Future<void> _markRead(AppNotification n) async {
+    await NotificationService().delete(n.id);
+    await _load();
+  }
+
+  /// Item 5: whether this entry has a composer to reply in —
+  /// an account chat, or a council session room. License /
+  /// announcement / backup / system entries have no reply
+  /// action (there is nothing to reply to).
+  bool _canReply(AppNotification n) =>
+      (n.targetType == 'council' && n.targetId != null) ||
+      (n.accountId != 'system' &&
+          n.accountId != 'license' &&
+          n.accountId != 'backup');
+
+  /// Item 5: «پاسخ» — open the target with the reply composer
+  /// focused. The notification itself is NOT deleted here: it
+  /// is deleted when the chat is actually opened (opening a chat
+  /// reads it), exactly like tapping the card.
+  Future<void> _reply(AppNotification n) async {
+    if (n.targetType == 'council' && n.targetId != null) {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => CouncilSessionScreen(
+            sessionId: n.targetId!,
+            focusComposer: true,
+          ),
+        ),
+      );
+      await _load();
+      return;
+    }
+    final account = _accounts[n.accountId];
+    if (account == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('این حساب دیگر وجود ندارد.')),
+        );
+      }
+      await _load();
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AgentChatScreen(
+          account: account,
+          focusComposer: true,
+        ),
+      ),
+    );
     await _load();
   }
 
@@ -155,14 +243,37 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
     // System notifications (e.g. "free plan ended", accountId
     // 'system') have no account chat — tapping one opens the
-    // license screen so the user can get a license.
-    if (n.accountId == TrialService.endedNotificationAccountId) {
+    // license screen so the user can get a license. Item 5: the
+    // same holds for license-expiring entries (accountId
+    // 'license' / targetType 'license').
+    if (n.targetType == 'license' ||
+        n.accountId == 'license' ||
+        n.accountId == TrialService.endedNotificationAccountId) {
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute(
             builder: (_) => LicenseScreen(onActivated: () async {
                   await _load();
                 })),
+      );
+      await _load();
+      return;
+    }
+    // Item 5: an announcement opens the announcements screen.
+    if (n.targetType == 'announcement') {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const AnnouncementsScreen()),
+      );
+      await _load();
+      return;
+    }
+    // Item 5: a backup done/failed entry opens settings, where
+    // backup / restore lives.
+    if (n.targetType == 'backup' || n.accountId == 'backup') {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const SettingsScreen()),
       );
       await _load();
       return;
@@ -289,6 +400,44 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    // Item 5: inline actions — «پاسخ» opens the
+                    // target with the composer focused (only
+                    // where there is a composer), «خوانده شد»
+                    // deletes the entry, same as tapping it.
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (_canReply(n))
+                          TextButton.icon(
+                            onPressed: () => _reply(n),
+                            icon: const Icon(Icons.reply, size: 16),
+                            label: const Text('پاسخ',
+                                style: TextStyle(fontSize: 12)),
+                            style: TextButton.styleFrom(
+                              foregroundColor: PurpleStyle.accent,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 0),
+                              minimumSize: Size.zero,
+                              tapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                        TextButton.icon(
+                          onPressed: () => _markRead(n),
+                          icon: const Icon(Icons.done, size: 16),
+                          label: const Text('خوانده شد',
+                              style: TextStyle(fontSize: 12)),
+                          style: TextButton.styleFrom(
+                            foregroundColor: PurpleStyle.labelText,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 0),
+                            minimumSize: Size.zero,
+                            tapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -356,6 +505,87 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
+  /// Item 5: the honest event list + hard limits, in Persian,
+  /// plus the OS notification toggle and the one-line hint when
+  /// the OS permission is denied (with a shortcut to settings).
+  Widget _helpCard() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: PurpleStyle.glass(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'اعلان‌ها از کجا می‌آیند؟',
+              style: TextStyle(
+                color: PurpleStyle.titleText,
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              '• پاسخ ایجنت‌ها — وقتی در فضای کاری ثبت می‌شود\n'
+              '• پایان جلسه شورا\n'
+              '• اعلان‌های ربات — فقط ۱ دقیقه؛ بعد از آن دیگر خبر نمی‌رسد\n'
+              '• نزدیک‌شدن پایان لایسنس و نتیجه پشتیبان‌گیری',
+              style: TextStyle(color: PurpleStyle.labelText, fontSize: 12),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'محدودیت: از Muse و ChatGPT و Grok اعلان زنده نمی‌رسد — آن‌ها راهی برای خبر دادن پیام جدید ندارند و برنامه هم در پس‌زمینه سایت‌ها را زیر نظر نمی‌گیرد. اعلان سیستم فقط برای رویدادهایی می‌آید که خود برنامه موقع اجرا می‌سازد.',
+              style: TextStyle(color: PurpleStyle.labelText, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'اعلان سیستمی (اندروید)',
+                    style: TextStyle(
+                      color: PurpleStyle.titleText,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                Switch(
+                  value: _osEnabled,
+                  onChanged: (v) async {
+                    await OsNotificationService.setEnabled(v);
+                    if (mounted) setState(() => _osEnabled = v);
+                  },
+                ),
+              ],
+            ),
+            if (_osDenied) ...[
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'دسترسی اعلان سیستم خاموش است — اعلان‌ها فقط داخل برنامه می‌آیند.',
+                      style: TextStyle(
+                        color: PurpleStyle.labelText,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        OsNotificationService.openSystemSettings(),
+                    child: const Text('باز کردن تنظیمات',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final unread = _items.where((n) => !n.read).toList();
@@ -391,28 +621,38 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             const BoxDecoration(gradient: PurpleStyle.pageGradient),
         child: _loading
             ? const Center(child: CircularProgressIndicator())
-            : _items.isEmpty
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'اعلانی نیست — وقتی ایجنت‌ها جواب بدهند، پیامشان اینجا می‌آید و با خواندنش به‌کلی محو می‌شود.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            color: PurpleStyle.labelText, fontSize: 14),
-                      ),
-                    ),
-                  )
-                : ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                    children: [
-                      if (unread.isNotEmpty) ...[
-                        _group('خوانده‌نشده', unread),
-                        const SizedBox(height: 12),
-                      ],
-                      if (read.isNotEmpty) _group('خوانده‌شده', read),
-                    ],
+            : Column(
+                children: [
+                  _helpCard(),
+                  Expanded(
+                    child: _items.isEmpty
+                        ? const Center(
+                            child: Padding(
+                              padding: EdgeInsets.all(24),
+                              child: Text(
+                                'اعلانی نیست — وقتی ایجنت‌ها جواب بدهند، پیامشان اینجا می‌آید و با خواندنش به‌کلی محو می‌شود.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    color: PurpleStyle.labelText,
+                                    fontSize: 14),
+                              ),
+                            ),
+                          )
+                        : ListView(
+                            padding:
+                                const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                            children: [
+                              if (unread.isNotEmpty) ...[
+                                _group('خوانده‌نشده', unread),
+                                const SizedBox(height: 12),
+                              ],
+                              if (read.isNotEmpty)
+                                _group('خوانده‌شده', read),
+                            ],
+                          ),
                   ),
+                ],
+              ),
       ),
     );
   }

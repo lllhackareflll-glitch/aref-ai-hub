@@ -421,15 +421,17 @@ class _NoteEditorScreenState extends State<_NoteEditorScreen> {
     );
   }
 
-  /// Picks a photo (max 2 MB, same rule as avatars) and copies
-  /// it into the app documents directory. Picking first means
-  /// attaching works even on a still-empty note: the note is
-  /// created with the photo. A replaced photo's old file is
-  /// deleted.
+  /// Picks a photo or animated GIF (max 5 MiB, same rule as
+  /// avatars — see [AvatarService.maxImageBytes]) and copies it
+  /// into the app documents directory. A GIF attachment animates
+  /// in the editor below ([Image.file] decodes it frame by
+  /// frame). Picking first means attaching works even on a
+  /// still-empty note: the note is created with the photo. A
+  /// replaced photo's old file is deleted.
   Future<void> _attachImage() async {
     String? picked;
     try {
-      picked = await AvatarService.pickAndSaveAvatar(
+      picked = await AvatarService.pickAndSaveImage(
         prefix: 'note-image',
       );
     } catch (e) {
@@ -525,7 +527,7 @@ class _NoteEditorScreenState extends State<_NoteEditorScreen> {
             actions: [
               IconButton(
                 icon: const Icon(Icons.image),
-                tooltip: 'افزودن عکس',
+                tooltip: 'افزودن عکس یا گیف',
                 onPressed: _attachImage,
               ),
               IconButton(
@@ -596,6 +598,30 @@ class _NoteEditorScreenState extends State<_NoteEditorScreen> {
                           ),
                         ),
                       ),
+                      // Animated attachments say so: a small GIF
+                      // badge so a GIF is recognisable as
+                      // animated (it plays via Image.file above).
+                      if (AvatarService.isGifPath(_imagePath))
+                        Positioned(
+                          bottom: 8,
+                          right: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.6),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'GIF',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 if (_imagePath != null) const SizedBox(height: 12),

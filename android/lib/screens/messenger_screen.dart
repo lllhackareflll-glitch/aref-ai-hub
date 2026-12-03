@@ -29,9 +29,13 @@ import '../services/provider_urls.dart';
 import '../services/remote_config_service.dart';
 import '../services/reminder_service.dart';
 import '../services/section_config_service.dart';
+import '../council/avatar_service.dart';
+import '../services/section_image_service.dart';
+import '../widgets/section_image.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
 import '../services/trial_service.dart';
+import '../widgets/animated_menu_card.dart';
 import '../widgets/service_avatar.dart';
 import '../widgets/verified_badge.dart';
 import 'account_dialogs.dart';
@@ -93,7 +97,8 @@ class MessengerScreen extends StatefulWidget {
   State<MessengerScreen> createState() => _MessengerScreenState();
 }
 
-class _MessengerScreenState extends State<MessengerScreen> {
+class _MessengerScreenState extends State<MessengerScreen>
+    with SingleTickerProviderStateMixin {
   final api = ApiClient();
   final _activity = ActivityService();
   final _departments = DepartmentStore();
@@ -170,6 +175,11 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// anything. See [_loadSectionConfig].
   AppSectionsConfig _sections = AppSectionsConfig.defaults();
 
+  /// Custom images for the home-menu section cards (Item 4):
+  /// section id -> local image path (photo or GIF), from
+  /// [SectionImageStore]. Empty = the card shows its icon.
+  Map<String, String> _sectionImages = {};
+
   /// Council sessions, for the sidebar council subtitle only.
   /// Loaded best-effort in [_load]: a failure leaves the count
   /// at 0 and never breaks the home screen.
@@ -213,6 +223,22 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// the banner itself is only removed when the fade ends.
   bool _announcementVisible = true;
 
+  /// Advanced-mode (Item 3) 3D menu: ONE shared entry controller
+  /// for the whole sidebar menu (D3 — a single ~700 ms controller;
+  /// each card gets a staggered [Interval] over it via
+  /// [menuEntryAnimation], and the card subtree is never rebuilt
+  /// per frame). It only runs when Advanced mode turns ON
+  /// (tracked by [_lastAdvancedMode]): a plain reload while
+  /// Advanced stays on must NOT re-animate the menu.
+  /// [_menuCardIndex] is the per-build stagger counter, reset at
+  /// the top of [_sidebar] so cards animate top-to-bottom in
+  /// build order (note: the remote `order` can re-order sections
+  /// after they are built, so the visual stagger may differ
+  /// slightly from the final display order — cosmetic only).
+  AnimationController? _menuAnimController;
+  bool _lastAdvancedMode = false;
+  int _menuCardIndex = 0;
+
   bool get _isWide => MediaQuery.of(context).size.width >= 700;
 
   AgentAccount? get _selectedAgent {
@@ -250,6 +276,10 @@ class _MessengerScreenState extends State<MessengerScreen> {
   @override
   void initState() {
     super.initState();
+    _menuAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+    );
     _load();
     _loadAnnouncement();
     _loadSectionConfig();
@@ -258,6 +288,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
 
   @override
   void dispose() {
+    _menuAnimController?.dispose();
     _trialTimer?.cancel();
     _announcementTimer?.cancel();
     _searchController.dispose();
@@ -429,11 +460,86 @@ class _MessengerScreenState extends State<MessengerScreen> {
         _selectedConferenceId = null;
       }
     });
+    // Advanced-mode menu entry (Item 3): replay the staggered
+    // 3D entry only when Advanced mode just turned ON (first
+    // load with it on, or back from Settings after enabling it).
+    // A reload while it stays on — or off — does nothing, so the
+    // menu never re-animates on every agent/section reload.
+    if (s.advancedMode && s.advancedMode != _lastAdvancedMode) {
+      _menuAnimController?.forward(from: 0.0);
+    }
+    _lastAdvancedMode = s.advancedMode;
     if (generation == _loadGeneration) await _refreshBrief();
     // Home reload: re-check the remote section config. The
     // service TTL-gates the network (10 min), so this is
     // usually just the in-memory copy — no extra fetch.
     await _loadSectionConfig();
+    await _loadSectionImages();
+  }
+
+  /// Best-effort load of the section card images (Item 4).
+  /// A failure leaves the map empty — every card shows its icon.
+  Future<void> _loadSectionImages() async {
+    try {
+      final images = await SectionImageStore().load();
+      if (!mounted) return;
+      setState(() => _sectionImages = images);
+    } catch (_) {}
+  }
+
+  /// Long-press on a section card: pick a new photo/GIF for it,
+  /// or remove the current one (Item 4). The card's normal tap
+  /// still navigates — only the long-press edits the image.
+  Future<void> _editSectionImage(String sectionId) async {
+    final current = _sectionImages[sectionId];
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('عکس کارت بخش'),
+          content: Text(current == null
+              ? 'برای این بخش عکس یا گیف انتخاب شود؟'
+              : 'عکس این بخش عوض یا حذف شود؟'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'cancel'),
+              child: const Text('انصراف'),
+            ),
+            if (current != null)
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'remove'),
+                child: const Text('حذف عکس',
+                    style: TextStyle(color: Colors.redAccent)),
+              ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, 'pick'),
+              child: const Text('انتخاب عکس یا گیف'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || choice == 'cancel' || !mounted) return;
+    if (choice == 'remove') {
+      await SectionImageStore().removeImage(sectionId);
+    } else {
+      String? picked;
+      try {
+        picked = await AvatarService.pickAndSaveImage(
+          prefix: 'section-image-$sectionId',
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+        return;
+      }
+      if (picked == null) return;
+      await SectionImageStore().setImage(sectionId, picked);
+    }
+    await _loadSectionImages();
   }
 
   /// Stats snapshot (finding 28): computed ONLY from the freshly
@@ -527,6 +633,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// [_menuCard], but with a lock instead of the chevron, and
   /// tapping it only shows «این بخش قفل است».
   Widget _lockedMenuCard({
+    String? sectionId,
     required IconData icon,
     required String title,
     String? subtitle,
@@ -535,6 +642,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
     bool verifiedBadge = false,
   }) {
     return _menuCard(
+      sectionId: sectionId,
       icon: icon,
       title: title,
       subtitle: subtitle,
@@ -1591,6 +1699,30 @@ class _MessengerScreenState extends State<MessengerScreen> {
     });
   }
 
+  /// Advanced-mode 3D wrap (Item 3, D1/D2): the SINGLE gate for
+  /// the whole menu. In Simple mode (`advancedMode == false`)
+  /// this returns [child] untouched — the exact current flat
+  /// glass tree, zero transforms, zero animations. In Advanced
+  /// mode it wraps the card in [AnimatedMenuCard] with the next
+  /// staggered entry slot over the menu's one shared controller.
+  /// Every menu row in this file goes through here ([_menuCard]
+  /// covers all nav/section/locked cards; [_agentRow],
+  /// [_conferenceRow] and [_emptyCreateButton] call it too), so
+  /// no call site's signature or onTap/visibility/lock behaviour
+  /// changes — only the visual rendering.
+  Widget _advancedMenuWrap(Widget child) {
+    if (!settings.advancedMode) return child;
+    final controller = _menuAnimController;
+    final index = _menuCardIndex++;
+    return AnimatedMenuCard(
+      enabled: true,
+      entry: controller == null
+          ? null
+          : menuEntryAnimation(controller, index),
+      child: child,
+    );
+  }
+
   /// Full-width glass menu card — the one shape every sidebar
   /// section uses (same as the "خانه" card): a 40px icon
   /// circle, bold white title, grey-lavender subtitle, and a
@@ -1598,6 +1730,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// (Home / Council). [trailing] replaces the chevron, e.g.
   /// with an expand arrow or a gold "+" for empty sections.
   Widget _menuCard({
+    String? sectionId,
     required IconData icon,
     required String title,
     String? subtitle,
@@ -1608,11 +1741,20 @@ class _MessengerScreenState extends State<MessengerScreen> {
     bool verifiedBadge = false,
     Widget? trailing,
   }) {
-    return Padding(
+    // The card itself is unchanged; the 3D treatment (Advanced
+    // mode only) is applied by [_advancedMenuWrap] below, so
+    // Simple mode keeps this exact tree.
+    final card = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: onTap,
+        // Item 4 — long-press a section card to set its
+        // photo/GIF. Sub-rows pass no sectionId, so they
+        // keep tap-only behaviour.
+        onLongPress: sectionId == null
+            ? null
+            : () => _editSectionImage(sectionId),
         child: Container(
           padding:
               const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -1626,33 +1768,15 @@ class _MessengerScreenState extends State<MessengerScreen> {
           ),
           child: Row(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: goldAvatar
-                      ? PurpleStyle.warnAmber
-                      : gold
-                          ? PurpleStyle.warnAmber.withOpacity(0.25)
-                          : PurpleStyle.accent.withOpacity(0.25),
-                  shape: BoxShape.circle,
-                ),
-                child: goldAvatar
-                    ? const Center(
-                        child: Text(
-                          '؟',
-                          style: TextStyle(
-                            color: PurpleStyle.bgMid,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 20,
-                          ),
-                        ),
-                      )
-                    : Icon(icon,
-                        color: gold
-                            ? PurpleStyle.warnAmber
-                            : PurpleStyle.lavender,
-                        size: 20),
+              // Item 4 — custom section image (photo or GIF)
+              // when set, the plain icon circle otherwise.
+              SectionImageView(
+                imagePath: sectionId == null
+                    ? null
+                    : _sectionImages[sectionId],
+                icon: icon,
+                gold: gold,
+                goldAvatar: goldAvatar,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -1713,6 +1837,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
         ),
       ),
     );
+    return _advancedMenuWrap(card);
   }
 
   /// Small gold "+" circle shown on an empty section's card;
@@ -1743,7 +1868,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
     required String label,
     required VoidCallback onTap,
   }) {
-    return Padding(
+    final button = Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -1789,6 +1914,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
         ),
       ),
     );
+    return _advancedMenuWrap(button);
   }
 
   /// A section header is now a [_menuCard] too: tapping it
@@ -1805,6 +1931,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
   }) {
     final expanded = _sectionExpanded(key);
     return _menuCard(
+      sectionId: key,
       icon: icon,
       // Remote title/subtitle overrides win when the file sets
       // them; otherwise the app title and the live '• N' count.
@@ -1854,6 +1981,10 @@ class _MessengerScreenState extends State<MessengerScreen> {
   }
 
   Widget _sidebar() {
+    // Advanced-mode stagger order: restart the card counter so
+    // the entry animation runs top-to-bottom on every sidebar
+    // build (the counter only advances in Advanced mode).
+    _menuCardIndex = 0;
     final hiddenCount = accounts.where((a) => a.hidden).length;
     final appAccounts = accounts
         .where((a) =>
@@ -1871,6 +2002,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       parts['home'] = [
         if (_sectionLocked('home'))
           _lockedMenuCard(
+            sectionId: 'home',
             icon: Icons.home,
             title: _sectionTitle('home', 'خانه'),
             subtitle:
@@ -1878,6 +2010,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
           )
         else
           _navRow(
+            sectionId: 'home',
             icon: Icons.home,
             title: _sectionTitle('home', 'خانه'),
             subtitle:
@@ -1896,6 +2029,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       parts['council'] = [
         if (_sectionLocked('council'))
           _lockedMenuCard(
+            sectionId: 'council',
             icon: Icons.forum,
             title: _sectionTitle(
                 'council', 'شورای مشاوره هوش مصنوعی'),
@@ -1906,6 +2040,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
           )
         else
           _navRow(
+            sectionId: 'council',
             icon: Icons.forum,
             title: _sectionTitle(
                 'council', 'شورای مشاوره هوش مصنوعی'),
@@ -1922,6 +2057,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       if (_sectionLocked('agents')) {
         parts['agents'] = [
           _lockedMenuCard(
+            sectionId: 'agents',
             icon: Icons.smart_toy,
             title: _sectionTitle('agents', 'ایجنت‌ها'),
             subtitle: _sectionSubtitle(
@@ -1949,6 +2085,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       if (_sectionLocked('groups')) {
         parts['groups'] = [
           _lockedMenuCard(
+            sectionId: 'groups',
             icon: Icons.groups,
             title: _sectionTitle('groups', 'گروه‌ها'),
             subtitle: _sectionSubtitle(
@@ -1976,6 +2113,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       parts['automations'] = [
         if (_sectionLocked('automations'))
           _lockedMenuCard(
+            sectionId: 'automations',
             icon: Icons.schedule,
             title:
                 _sectionTitle('automations', 'خودکارسازی‌ها'),
@@ -1990,6 +2128,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
           // Automations is a direct card now (no header +
           // nested row): tapping it opens the page.
           _navRow(
+            sectionId: 'automations',
             icon: Icons.schedule,
             title:
                 _sectionTitle('automations', 'خودکارسازی‌ها'),
@@ -2007,6 +2146,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       if (_sectionLocked('apps')) {
         parts['apps'] = [
           _lockedMenuCard(
+            sectionId: 'apps',
             icon: Icons.apps,
             title: _sectionTitle('apps', 'اپ‌های متصل'),
             subtitle: _sectionSubtitle(
@@ -2037,6 +2177,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       if (_sectionLocked('cloud')) {
         parts['cloud'] = [
           _lockedMenuCard(
+            sectionId: 'cloud',
             icon: Icons.cloud,
             title: _sectionTitle('cloud', 'فضای ابری من'),
             subtitle: _sectionSubtitle('cloud', '• 2'),
@@ -2085,6 +2226,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       parts['guide'] = [
         if (_sectionLocked('guide'))
           _lockedMenuCard(
+            sectionId: 'guide',
             icon: Icons.help_outline,
             title: _sectionTitle('guide', 'راهنمای TurkBot'),
             subtitle:
@@ -2093,6 +2235,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
           )
         else
           _navRow(
+            sectionId: 'guide',
             icon: Icons.help_outline,
             title: _sectionTitle('guide', 'راهنمای TurkBot'),
             subtitle:
@@ -2108,6 +2251,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       parts['support'] = [
         if (_sectionLocked('support'))
           _lockedMenuCard(
+            sectionId: 'support',
             icon: Icons.support_agent,
             title: _sectionTitle('support', 'پشتیبانی'),
             subtitle: _sectionSubtitle(
@@ -2115,6 +2259,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
           )
         else
           _navRow(
+            sectionId: 'support',
             icon: Icons.support_agent,
             title: _sectionTitle('support', 'پشتیبانی'),
             subtitle: _sectionSubtitle(
@@ -2129,6 +2274,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
       parts['notes'] = [
         if (_sectionLocked('notes'))
           _lockedMenuCard(
+            sectionId: 'notes',
             icon: Icons.edit_note,
             title: _sectionTitle('notes', 'یادداشت‌ها'),
             subtitle: _sectionSubtitle(
@@ -2136,6 +2282,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
           )
         else
           _navRow(
+            sectionId: 'notes',
             icon: Icons.edit_note,
             title: _sectionTitle('notes', 'یادداشت‌ها'),
             subtitle: _sectionSubtitle(
@@ -2613,7 +2760,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
     final time = a.lastActivityAt == null
         ? '—'
         : persianRelativeTime(a.lastActivityAt!);
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: GestureDetector(
         onLongPressStart: (d) => _showAgentMenu(a, d.globalPosition),
@@ -2712,11 +2859,12 @@ class _MessengerScreenState extends State<MessengerScreen> {
         ),
       ),
     );
+    return _advancedMenuWrap(row);
   }
 
   Widget _conferenceRow(ConferenceRoom r) {
     final active = _selectedConferenceId == r.id;
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -2775,6 +2923,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
         ),
       ),
     );
+    return _advancedMenuWrap(row);
   }
 
   /// A navigation row is a [_menuCard]: the same full-width
@@ -2782,6 +2931,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// guide, apps, drive...). Kept as a thin wrapper so existing
   /// call sites do not change.
   Widget _navRow({
+    String? sectionId,
     required IconData icon,
     required String title,
     required String subtitle,
@@ -2794,6 +2944,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
     bool verifiedBadge = false,
   }) {
     return _menuCard(
+      sectionId: sectionId,
       icon: icon,
       title: title,
       subtitle: subtitle,

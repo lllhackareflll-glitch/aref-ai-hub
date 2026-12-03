@@ -11,6 +11,7 @@ import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/brief_service.dart';
 import '../services/notification_service.dart';
+import '../services/os_notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
@@ -56,12 +57,21 @@ class AgentChatScreen extends StatefulWidget {
   /// button is needed).
   final bool showBackButton;
 
+  /// Item 5: open with the reply composer focused — used when a
+  /// notification's «پاسخ» action is tapped on a device without
+  /// inline reply, and when the notification body is tapped.
+  /// The composer itself stays empty: a shade reply was already
+  /// saved to this thread (and staged as the pending workspace
+  /// message, see [_load]), so it must not be typed twice.
+  final bool focusComposer;
+
   const AgentChatScreen({
     super.key,
     required this.account,
     this.onAccountChanged,
     this.onBack,
     this.showBackButton = false,
+    this.focusComposer = false,
   });
 
   @override
@@ -160,6 +170,28 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         await NotificationService()
             .markAllReadForAccount(_account.id);
       } catch (_) {}
+      // Item 5: a reply typed in the Android notification shade
+      // was saved to this thread by the notification handler and
+      // staged as the pending workspace message — pick it up so
+      // opening the workspace pre-fills it on the provider site
+      // for the user's own tap on Send. Appended, never
+      // overwriting a pending message that is already there.
+      try {
+        final pending = await OsNotificationService
+            .consumePendingWorkspaceMessage(_account.id);
+        if (pending != null && pending.trim().isNotEmpty) {
+          _pendingWorkspaceMessage = _pendingWorkspaceMessage == null
+              ? pending
+              : '$_pendingWorkspaceMessage\n$pending';
+        }
+      } catch (_) {}
+      // Item 5: opened from a notification reply action — focus
+      // the composer once the first frame is up.
+      if (widget.focusComposer) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _composerFocus.requestFocus();
+        });
+      }
       await _reloadModel();
       if (!mounted) return;
       setState(() => _settings = settings);
