@@ -22,12 +22,15 @@ import '../services/settings_service.dart';
 import '../services/thread_service.dart';
 import '../services/trial_service.dart';
 import '../services/vault_service.dart';
+import '../widgets/editable_avatar.dart';
+import '../widgets/service_avatar.dart';
 import 'account_dialogs.dart';
 import 'agent_chat_screen.dart';
 import 'departments_screen.dart';
 import 'geo_settings_screen.dart';
 import 'guide_screen.dart';
 import 'license_screen.dart';
+import 'support_screen.dart';
 import 'purple_style.dart';
 
 /// Drive folder where new TurkBot builds are published.
@@ -1317,16 +1320,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       decoration: PurpleStyle.glass(),
       child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: Color(_colorForSlug(p.slug)),
-          child: Text(
-            _firstLatinLetter(p.label),
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
+        // Brand avatar: the service's logo on its brand colour,
+        // else its brand letter (see ServiceAvatar).
+        leading: ServiceAvatar.forProvider(p, radius: 20),
         title: Text(
           p.label,
           style: const TextStyle(
@@ -1505,17 +1501,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 margin: const EdgeInsets.only(bottom: 8),
                                 decoration: PurpleStyle.glass(radius: 12),
                                 child: ListTile(
-                                  leading: CircleAvatar(
-                                    backgroundColor:
-                                        Color(a.avatarColorValue),
-                                    child: Text(
-                                      a.avatarLetter,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
+                                  leading:
+                                      ServiceAvatar.forAccount(a, radius: 20),
                                   title: Text(
                                     a.displayName,
                                     style:
@@ -2051,6 +2038,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _card([
+          _title('عکس پروفایل شما'),
+          Center(
+            // Tap to pick the user's photo; saved immediately
+            // into AppSettings.userAvatarPath (settings blob), so
+            // it is still there on the next open. Without a photo
+            // the first letter of the name shows on gold.
+            child: EditableAvatar(
+              avatarPath: settings.userAvatarPath,
+              name: settings.userName,
+              onChanged: (p) async {
+                await _updateSettings(settings.copyWith(
+                  userAvatarPath: p,
+                  clearUserAvatar: p == null,
+                ));
+                refresh();
+              },
+              radius: 32,
+              brandColor: 0xFFD4AF37,
+              prefix: 'user-avatar',
+            ),
+          ),
+          const SizedBox(height: 4),
+          _note('روی عکس بزنید تا عکس پروفایل را تغییر دهید.'),
+        ]),
+        _card([
           _title('نام نمایشی'),
           TextField(
             controller: _userNameController,
@@ -2205,6 +2217,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               MaterialPageRoute(builder: (_) => const GuideScreen()),
             ),
           ),
+          _navRow(
+            title: 'پشتیبانی',
+            subtitle: 'واتساپ و روبیکا — Aref_5G',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                  builder: (_) => const SupportScreen()),
+            ),
+          ),
           _infoRow('درباره', 'TurkBot — مرکز چندحسابه هوش مصنوعی'),
         ]),
         PurpleStyle.developerCredit(),
@@ -2295,32 +2315,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 }
 
 // ---------- helpers shared by this file ----------
-
-int _colorForSlug(String slug) {
-  const palette = <int>[
-    0xFF8B5CF6,
-    0xFF34D399,
-    0xFF60A5FA,
-    0xFFF59E0B,
-    0xFF14B8A6,
-    0xFFF472B6,
-    0xFFF87171,
-    0xFFA78BFA,
-  ];
-  var h = 0;
-  for (var i = 0; i < slug.length; i++) {
-    h = (h * 31 + slug.codeUnitAt(i)) & 0x7fffffff;
-  }
-  return palette[h % palette.length];
-}
-
-String _firstLatinLetter(String label) {
-  for (var i = 0; i < label.length; i++) {
-    final c = label[i];
-    if (RegExp(r'[A-Za-z]').hasMatch(c)) return c.toUpperCase();
-  }
-  return label.isEmpty ? '؟' : label[0];
-}
 
 String _accountStatusText(String status) {
   switch (status) {
@@ -2544,17 +2538,8 @@ class _ProviderAccountsScreenState extends State<_ProviderAccountsScreen> {
                                 margin: const EdgeInsets.only(bottom: 8),
                                 decoration: PurpleStyle.glass(),
                                 child: ListTile(
-                                  leading: CircleAvatar(
-                                    backgroundColor:
-                                        Color(a.avatarColorValue),
-                                    child: Text(
-                                      a.avatarLetter,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
+                                  leading:
+                                      ServiceAvatar.forAccount(a, radius: 20),
                                   title: Text(
                                     a.displayName,
                                     style:

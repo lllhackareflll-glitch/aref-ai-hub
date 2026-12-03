@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../council/widgets/council_avatar.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/api_client.dart';
@@ -10,6 +11,8 @@ import '../services/provider_urls.dart';
 import '../services/safe_decode.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
+import '../widgets/editable_avatar.dart';
+import '../widgets/service_avatar.dart';
 import 'profile_browser_screen.dart';
 
 /// Top-level create-conference dialog, extracted from the old
@@ -42,6 +45,9 @@ Future<bool> showCreateConferenceDialog(
       TextEditingController(text: initialTitle ?? '');
   final briefController =
       TextEditingController(text: initialBrief ?? '');
+  // Room photo, picked with EditableAvatar below; saved on the
+  // room (ConferenceRoom.avatarPath) so it survives restarts.
+  String? roomAvatarPath;
   // Finding 13/14: every member checkbox defaults to CHECKED —
   // the user unchecks the ones they do not want, instead of
   // having to check each one.
@@ -213,6 +219,22 @@ Future<bool> showCreateConferenceDialog(
                   ),
                 ],
                 const SizedBox(height: 12),
+                // Room photo: tap to pick; without a photo the
+                // room shows the first letter of its title on gold.
+                Center(
+                  child: EditableAvatar(
+                    avatarPath: roomAvatarPath,
+                    name: titleController.text.trim().isEmpty
+                        ? 'کنفرانس'
+                        : titleController.text.trim(),
+                    onChanged: (p) =>
+                        setDialogState(() => roomAvatarPath = p),
+                    radius: 28,
+                    brandColor: 0xFFD4AF37,
+                    prefix: 'conference-avatar',
+                  ),
+                ),
+                const SizedBox(height: 12),
                 TextField(
                   controller: briefController,
                   decoration: const InputDecoration(
@@ -260,6 +282,7 @@ Future<bool> showCreateConferenceDialog(
                     CheckboxListTile(
                       title: Text(a.displayName),
                       subtitle: Text(a.providerSlug),
+                      secondary: ServiceAvatar.forAccount(a, radius: 18),
                       value: selected.contains(a.id),
                       onChanged: (v) => setDialogState(() {
                         errorText = null;
@@ -333,6 +356,7 @@ Future<bool> showCreateConferenceDialog(
     title: titleController.text.trim(),
     brief: briefController.text.trim(),
     memberIds: selected.toList(),
+    avatarPath: roomAvatarPath,
   );
   try {
     await api.saveConference(room);
@@ -720,35 +744,63 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
 
   /// Rename the room: same dialog shape as the messenger's
   /// _renameDepartment, saved via the existing copyWith + _saveRoom.
+  /// The room photo is edited here too ([EditableAvatar]) and
+  /// saved on the room (ConferenceRoom.avatarPath), so it
+  /// survives restarts.
   Future<void> _renameRoom() async {
     final nameController = TextEditingController(text: room.title);
+    String? avatarPath = room.avatarPath;
     final result = await showDialog<bool>(
       context: context,
       builder: (context) => Directionality(
         textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          title: const Text('تغییر نام کنفرانس'),
-          content: TextField(
-            controller: nameController,
-            decoration: const InputDecoration(labelText: 'نام کنفرانس'),
+        child: StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('تغییر نام کنفرانس'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                EditableAvatar(
+                  avatarPath: avatarPath,
+                  name: nameController.text.trim().isEmpty
+                      ? room.title
+                      : nameController.text.trim(),
+                  onChanged: (p) =>
+                      setDialogState(() => avatarPath = p),
+                  radius: 28,
+                  brandColor: 0xFFD4AF37,
+                  prefix: 'conference-avatar',
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nameController,
+                  decoration:
+                      const InputDecoration(labelText: 'نام کنفرانس'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('لغو'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('ذخیره'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('لغو'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('ذخیره'),
-            ),
-          ],
         ),
       ),
     );
     if (result != true) return;
     final name = nameController.text.trim();
     if (name.isEmpty) return;
-    room = room.copyWith(title: name);
+    room = room.copyWith(
+      title: name,
+      avatarPath: avatarPath,
+      clearAvatarPath: avatarPath == null,
+    );
     await _saveRoom();
   }
 
@@ -1437,9 +1489,31 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(room.title,
-              style:
-                  const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+          Row(
+            children: [
+              // Room avatar: the saved photo, else the first
+              // letter of the title on gold. Tap = rename dialog,
+              // where the photo is edited (EditableAvatar).
+              Tooltip(
+                message: 'ویرایش نام و عکس کنفرانس',
+                child: GestureDetector(
+                  onTap: _renameRoom,
+                  child: CouncilAvatar(
+                    avatarPath: room.avatarPath,
+                    name: room.title,
+                    radius: 22,
+                    brandColor: 0xFFD4AF37,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(room.title,
+                    style: const TextStyle(
+                        fontSize: 24, fontWeight: FontWeight.bold)),
+              ),
+            ],
+          ),
           const SizedBox(height: 4),
           const Text('وضعیت همه اعضا، همه پیام‌ها، همه رای‌ها',
               style: TextStyle(color: Colors.grey)),
@@ -1603,7 +1677,6 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     final roles = _rolesOf(m.id);
     final turns = _turnsOf(m.id).length;
     final selected = _selectedId == m.id;
-    final initial = m.displayName.isNotEmpty ? m.displayName[0] : '?';
     return GestureDetector(
       onTap: () => setState(() => _selectedId = m.id),
       child: Container(
@@ -1617,12 +1690,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
         ),
         child: Row(
           children: [
-            CircleAvatar(
-              backgroundColor: _gold.withOpacity(0.25),
-              foregroundColor: _gold,
-              child: Text(initial,
-                  style: const TextStyle(fontWeight: FontWeight.bold)),
-            ),
+            ServiceAvatar.forAccount(m, radius: 20),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -1759,7 +1827,6 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
     final roles = _rolesOf(m.id);
     final turns = _turnsOf(m.id).length;
     final votes = _votesFor(m.id);
-    final initial = m.displayName.isNotEmpty ? m.displayName[0] : '?';
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -1773,14 +1840,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircleAvatar(
-                radius: 32,
-                backgroundColor: _gold.withOpacity(0.25),
-                foregroundColor: _gold,
-                child: Text(initial,
-                    style: const TextStyle(
-                        fontSize: 28, fontWeight: FontWeight.bold)),
-              ),
+              ServiceAvatar.forAccount(m, radius: 32),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

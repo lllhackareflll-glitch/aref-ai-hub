@@ -9,9 +9,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../council/council_access_service.dart';
 import '../council/council_store.dart';
 import '../council/models/council_session.dart';
 import '../council/screens/council_home_screen.dart';
+import '../council/widgets/council_avatar.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/activity_service.dart';
@@ -20,14 +22,18 @@ import '../services/brief_service.dart';
 import '../services/department_service.dart';
 import '../services/import_export_service.dart';
 import '../services/license_service.dart';
+import '../services/notes_service.dart';
 import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../services/remote_config_service.dart';
 import '../services/reminder_service.dart';
+import '../services/section_config_service.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
 import '../services/trial_service.dart';
+import '../widgets/service_avatar.dart';
+import '../widgets/verified_badge.dart';
 import 'account_dialogs.dart';
 import 'activity_screen.dart';
 import 'agent_chat_screen.dart';
@@ -42,12 +48,14 @@ import 'extensions_screen.dart';
 import 'geo_settings_screen.dart';
 import 'guide_screen.dart';
 import 'license_screen.dart';
+import 'notes_screen.dart';
 import 'notifications_screen.dart';
 import 'permissions_screen.dart';
 import 'profile_screen.dart';
 import 'published_apps_screen.dart';
 import 'purple_style.dart';
 import 'settings_screen.dart';
+import 'support_screen.dart';
 import 'team_map_screen.dart';
 import 'templates_screen.dart';
 
@@ -128,7 +136,6 @@ class _MessengerScreenState extends State<MessengerScreen> {
   final Set<String> _expandedSections = {
     'agents',
     'groups',
-    'automations',
     'apps',
     'cloud',
   };
@@ -144,6 +151,10 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// Unread message notifications (badge on the home bell).
   int _unreadNotifications = 0;
 
+  /// Notes count, for the home-menu notes card subtitle.
+  /// Loaded best-effort in [_load]; a failure leaves it at 0.
+  int _notesCount = 0;
+
   /// Promo announcement from the bot (announcements.json in the
   /// repo). Null when there is none, or when the user dismissed
   /// this one (its id is stored in secure storage).
@@ -151,15 +162,56 @@ class _MessengerScreenState extends State<MessengerScreen> {
   static const _storage = FlutterSecureStorage();
   static const _dismissedKey = 'turkbot_announcement_dismissed';
 
-  /// Council sessions, for the sidebar section count only. Loaded
-  /// best-effort in [_load]: a failure leaves the count at 0 and
-  /// never breaks the home screen.
+  /// Remote home-menu sections (app_sections.json in the
+  /// turkbot-config repo, edited from the bot). Defaults until
+  /// the first fetch finishes: every section visible, none
+  /// locked, app titles, fixed order. A failed fetch leaves the
+  /// default in place — a config error never hides or locks
+  /// anything. See [_loadSectionConfig].
+  AppSectionsConfig _sections = AppSectionsConfig.defaults();
+
+  /// Council sessions, for the sidebar council subtitle only.
+  /// Loaded best-effort in [_load]: a failure leaves the count
+  /// at 0 and never breaks the home screen.
   List<CouncilSession> _councilSessions = [];
-  /// Auto-hide the announcement banner 2 minutes after it is
+
+  /// Council entitlement (code / licence / none + today's quota),
+  /// resolved best-effort in [_load]. Null until the first load
+  /// finishes; the council subtitle falls back to the generic
+  /// text until then. The lock/activation logic itself lives in
+  /// [CouncilHomeScreen] — this is only the menu subtitle.
+  CouncilAccess? _councilAccess;
+
+  /// Sidebar council subtitle, from data already loaded here:
+  /// an active session first, then the entitlement state
+  /// (needs activation / today's quota used up / sessions left
+  /// today + how many sessions exist). Never claims access the
+  /// user does not have — [CouncilAccess] is the single source
+  /// for the entitlement rules.
+  String get _councilSubtitle {
+    final activeCount =
+        _councilSessions.where((s) => !s.isFinished).length;
+    if (activeCount > 0) return 'جلسه فعال';
+    final access = _councilAccess;
+    if (access == null) return 'جلسه شورا با هوش مصنوعی';
+    if (!access.hasAccess) return 'نیاز به فعال‌سازی';
+    if (access.sessionsLeftToday <= 0) return 'سهمیه امروز تمام شد';
+    if (_councilSessions.isEmpty) {
+      return '${access.sessionsLeftToday} جلسه امروز باقی مانده';
+    }
+    return '${_councilSessions.length} جلسه • '
+        '${access.sessionsLeftToday} جلسه امروز باقی مانده';
+  }
+  /// Auto-hide the announcement banner 1 minute after it is
   /// shown (the user asked: once read, it should disappear
   /// instead of sitting on the home page). The timer is
   /// cancelled on manual dismiss and on dispose.
   Timer? _announcementTimer;
+
+  /// Drives the banner's fade-out ([AnimatedOpacity] in
+  /// [_homeView]): dismissing first flips this to false, and
+  /// the banner itself is only removed when the fade ends.
+  bool _announcementVisible = true;
 
   bool get _isWide => MediaQuery.of(context).size.width >= 700;
 
@@ -200,6 +252,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
     super.initState();
     _load();
     _loadAnnouncement();
+    _loadSectionConfig();
     if (widget.trialMode) _startTrialTimer();
   }
 
@@ -275,8 +328,10 @@ class _MessengerScreenState extends State<MessengerScreen> {
     AppSettings s = const AppSettings();
     LicenseResult? lic;
     int unreadNotifs = 0;
+    int notesCount = 0;
     List<CouncilSession> councilSessions = [];
-    // The 8 loads are independent: run them in parallel with
+    CouncilAccess? councilAccess;
+    // The loads are independent: run them in parallel with
     // Future.wait so the sidebar opens fast instead of waiting
     // for 8 sequential awaits. Each keeps its own try/catch, so
     // one failing source does not fail the others (same as before,
@@ -324,11 +379,23 @@ class _MessengerScreenState extends State<MessengerScreen> {
       }(),
       () async {
         try {
+          notesCount = (await NotesStore().list()).length;
+        } catch (_) {}
+      }(),
+      () async {
+        try {
           councilSessions = await CouncilStore()
               .loadSessions()
               .timeout(const Duration(seconds: 3));
         } catch (_) {
           councilSessions = [];
+        }
+      }(),
+      () async {
+        try {
+          councilAccess = await CouncilAccess.resolve();
+        } catch (_) {
+          councilAccess = null;
         }
       }(),
     ]);
@@ -348,7 +415,9 @@ class _MessengerScreenState extends State<MessengerScreen> {
       settings = s;
       _license = lic;
       _unreadNotifications = unreadNotifs;
+      _notesCount = notesCount;
       _councilSessions = councilSessions;
+      _councilAccess = councilAccess;
       lastMessages = lasts;
       _recomputeStats(acc, conf);
       if (_selectedAgentId != null &&
@@ -361,6 +430,10 @@ class _MessengerScreenState extends State<MessengerScreen> {
       }
     });
     if (generation == _loadGeneration) await _refreshBrief();
+    // Home reload: re-check the remote section config. The
+    // service TTL-gates the network (10 min), so this is
+    // usually just the in-memory copy — no extra fetch.
+    await _loadSectionConfig();
   }
 
   /// Stats snapshot (finding 28): computed ONLY from the freshly
@@ -396,29 +469,114 @@ class _MessengerScreenState extends State<MessengerScreen> {
       if (a == null || !mounted) return;
       final dismissed = await _storage.read(key: _dismissedKey);
       if (dismissed == a.id || !mounted) return;
-      setState(() => _announcement = a);
-      // Auto-hide 2 minutes after the banner is shown: once the
+      setState(() {
+        _announcement = a;
+        _announcementVisible = true;
+      });
+      // Auto-hide 1 minute after the banner is shown: once the
       // user has read it, it should disappear instead of sitting
       // on the home page. Dismissing stores the id, so the same
       // announcement never comes back.
       _announcementTimer?.cancel();
       _announcementTimer =
-          Timer(const Duration(minutes: 2), () => _dismissAnnouncement());
+          Timer(const Duration(minutes: 1), () => _dismissAnnouncement());
       _refreshBrief();
     } catch (_) {
       // No banner — the shell works without it.
     }
   }
 
+  /// Remote home-menu sections (app_sections.json, edited from
+  /// the bot). Never throws and never locks the user out: on
+  /// any failure the service returns the full default and this
+  /// just keeps it. Only rebuilds when the config actually
+  /// changed, so the frequent home reloads stay cheap.
+  Future<void> _loadSectionConfig() async {
+    try {
+      final cfg = await SectionConfigService.fetchSections();
+      if (!mounted || cfg == _sections) return;
+      setState(() => _sections = cfg);
+    } catch (_) {
+      // Defaults stay — the menu works without the config.
+    }
+  }
+
+  /// Remote title for a section, or the app's [fallback] when
+  /// the file sets no title override.
+  String _sectionTitle(String id, String fallback) =>
+      _sections.titleFor(id, fallback);
+
+  /// Remote subtitle for a section, or the app's [fallback]
+  /// when the file sets no subtitle override.
+  String _sectionSubtitle(String id, String fallback) =>
+      _sections.subtitleFor(id, fallback);
+
+  bool _sectionVisible(String id) => _sections.isVisible(id);
+
+  bool _sectionLocked(String id) => _sections.isLocked(id);
+
+  /// A locked section never opens: tapping its card only says
+  /// so (in Persian) instead of navigating.
+  void _showSectionLocked() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('این بخش قفل است')),
+    );
+  }
+
+  /// A section rendered as a locked card: same glass style as
+  /// [_menuCard], but with a lock instead of the chevron, and
+  /// tapping it only shows «این بخش قفل است».
+  Widget _lockedMenuCard({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    bool gold = false,
+    bool goldAvatar = false,
+    bool verifiedBadge = false,
+  }) {
+    return _menuCard(
+      icon: icon,
+      title: title,
+      subtitle: subtitle,
+      gold: gold,
+      goldAvatar: goldAvatar,
+      verifiedBadge: verifiedBadge,
+      onTap: _showSectionLocked,
+      trailing: const Icon(Icons.lock,
+          color: PurpleStyle.labelText, size: 18),
+    );
+  }
+
+  /// The home-menu sections in remote-config order. Each entry
+  /// is the section's whole block (header + body for the
+  /// expandable ones), so `order` moves a section as one unit
+  /// and never splits a header from its rows.
+  List<Widget> _orderedSidebarParts(
+      Map<String, List<Widget>> parts) {
+    final out = <Widget>[];
+    for (final id in _sections.orderedIds(parts.keys)) {
+      out.addAll(parts[id]!);
+    }
+    return out;
+  }
+
   /// Dismiss the banner and remember its id, so the same
-  /// announcement is not shown again.
+  /// announcement is not shown again. The banner fades out
+  /// (400 ms) instead of vanishing at once: this only flips
+  /// [_announcementVisible] to false, and the banner itself is
+  /// removed in the [AnimatedOpacity.onEnd] in [_homeView].
+  /// When there is nothing to fade (already invisible or gone)
+  /// it is removed directly, as before.
   Future<void> _dismissAnnouncement() async {
     _announcementTimer?.cancel();
     final a = _announcement;
     if (a != null) {
       await _storage.write(key: _dismissedKey, value: a.id);
     }
-    if (mounted) {
+    if (!mounted) return;
+    if (_announcement != null && _announcementVisible) {
+      setState(() => _announcementVisible = false);
+    } else {
       setState(() => _announcement = null);
     }
     _refreshBrief();
@@ -427,7 +585,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
   /// Tap on the banner (not the ×): tapping the banner counts as
   /// reading it, so it is dismissed for good first (its id is
   /// stored, so it never comes back) and only then is its link
-  /// opened. The 2-minute auto-hide timer is untouched.
+  /// opened. The 1-minute auto-hide timer is untouched.
   Future<void> _onAnnouncementTap() async {
     final link = _announcement?.link.trim() ?? '';
     await _dismissAnnouncement();
@@ -833,16 +991,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
               children: [
                 for (final a in accounts)
                   ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: Color(a.avatarColorValue),
-                      child: Text(
-                        a.avatarLetter,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
+                    leading: ServiceAvatar.forAccount(a, radius: 20),
                     title: Text(a.displayName),
                     subtitle: Text(
                         providerLabels[a.providerSlug] ?? a.providerSlug),
@@ -861,6 +1010,17 @@ class _MessengerScreenState extends State<MessengerScreen> {
       ),
     );
     if (picked != null) _selectAgent(picked);
+  }
+
+  /// Empty agents section: the add-account dialog (same entry
+  /// point as "گفت‌وگوی جدید" with no agents); the new agent's
+  /// chat opens at once.
+  Future<void> _addAgentFromEmpty() async {
+    final created = await AccountDialogs.showAddAccount(context);
+    if (created != null) {
+      await _load();
+      _selectAgentById(created.id);
+    }
   }
 
   /// "ایجنت جدید": ONE-CLICK create from the saved defaults
@@ -1443,33 +1603,238 @@ class _MessengerScreenState extends State<MessengerScreen> {
     });
   }
 
-  Widget _sectionHeader(String key, String title, int count) {
-    final expanded = _sectionExpanded(key);
-    return InkWell(
-      onTap: () => _toggleSection(key),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                '$title • $count',
-                style: const TextStyle(
-                  color: PurpleStyle.labelText,
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
+  /// Full-width glass menu card — the one shape every sidebar
+  /// section uses (same as the "خانه" card): a 40px icon
+  /// circle, bold white title, grey-lavender subtitle, and a
+  /// chevron on the edge. [gold] gives the gold avatar circle
+  /// (Home / Council). [trailing] replaces the chevron, e.g.
+  /// with an expand arrow or a gold "+" for empty sections.
+  Widget _menuCard({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required VoidCallback onTap,
+    bool active = false,
+    bool goldAvatar = false,
+    bool gold = false,
+    bool verifiedBadge = false,
+    Widget? trailing,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          padding:
+              const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          decoration: BoxDecoration(
+            color: PurpleStyle.cardFill
+                .withOpacity(active ? 0.65 : 0.45),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+                color: Colors.white
+                    .withOpacity(active ? 0.25 : 0.10)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: goldAvatar
+                      ? PurpleStyle.warnAmber
+                      : gold
+                          ? PurpleStyle.warnAmber.withOpacity(0.25)
+                          : PurpleStyle.accent.withOpacity(0.25),
+                  shape: BoxShape.circle,
+                ),
+                child: goldAvatar
+                    ? const Center(
+                        child: Text(
+                          '؟',
+                          style: TextStyle(
+                            color: PurpleStyle.bgMid,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 20,
+                          ),
+                        ),
+                      )
+                    : Icon(icon,
+                        color: gold
+                            ? PurpleStyle.warnAmber
+                            : PurpleStyle.lavender,
+                        size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (verifiedBadge)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              title,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          const VerifiedBadge(size: 16),
+                        ],
+                      )
+                    else
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          color: PurpleStyle.labelText,
+                          fontSize: 13,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            ),
-            Icon(
-              expanded
-                  ? Icons.keyboard_arrow_up
-                  : Icons.keyboard_arrow_down,
-              color: PurpleStyle.labelText,
-              size: 18,
-            ),
-          ],
+              trailing ??
+                  const Icon(Icons.chevron_left,
+                      color: PurpleStyle.faintText, size: 18),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  /// Small gold "+" circle shown on an empty section's card;
+  /// taps create the first item instead of toggling the section.
+  Widget _cardAddButton(VoidCallback onTap) {
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 6),
+      child: Material(
+        color: PurpleStyle.warnAmber,
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: const Padding(
+            padding: EdgeInsets.all(5),
+            child: Icon(Icons.add,
+                color: PurpleStyle.bgMid, size: 16),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Beautiful full-width create button shown under an empty
+  /// section's card (glass card + gold "+" circle + label +
+  /// chevron), replacing the old grey empty text.
+  Widget _emptyCreateButton({
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          padding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: PurpleStyle.glass(radius: 16),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: PurpleStyle.warnAmber,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: PurpleStyle.warnAmber.withOpacity(0.35),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: const Icon(Icons.add,
+                    color: PurpleStyle.bgMid, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+              const Icon(Icons.chevron_left,
+                  color: PurpleStyle.faintText, size: 18),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A section header is now a [_menuCard] too: tapping it
+  /// toggles the section open/closed (expand arrow on the
+  /// edge), and the counter stays as its subtitle ("• N").
+  /// [onAdd] puts a gold "+" on the card when the section is
+  /// empty, so the first item can be created right from it.
+  Widget _sectionHeader(
+    String key,
+    String title,
+    int count, {
+    required IconData icon,
+    VoidCallback? onAdd,
+  }) {
+    final expanded = _sectionExpanded(key);
+    return _menuCard(
+      icon: icon,
+      // Remote title/subtitle overrides win when the file sets
+      // them; otherwise the app title and the live '• N' count.
+      title: _sectionTitle(key, title),
+      subtitle: _sectionSubtitle(key, '• $count'),
+      onTap: () => _toggleSection(key),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onAdd != null) _cardAddButton(onAdd),
+          Icon(
+            expanded
+                ? Icons.keyboard_arrow_up
+                : Icons.keyboard_arrow_down,
+            color: PurpleStyle.labelText,
+            size: 18,
+          ),
+        ],
       ),
     );
   }
@@ -1507,6 +1872,290 @@ class _MessengerScreenState extends State<MessengerScreen> {
             providerInfoFor(a.providerSlug)?.kind == 'app')
         .toList();
     final driveAccount = _accountByProvider('drive');
+    // Home-menu sections, keyed by section id for the remote
+    // config (app_sections.json, edited from the bot): a hidden
+    // section is left out entirely, a locked section becomes a
+    // single locked card (its body never renders), and the rest
+    // keep their app behaviour. Built in the default order;
+    // [_orderedSidebarParts] re-orders by the remote `order`.
+    final parts = <String, List<Widget>>{};
+    if (_sectionVisible('home')) {
+      parts['home'] = [
+        if (_sectionLocked('home'))
+          _lockedMenuCard(
+            icon: Icons.home,
+            title: _sectionTitle('home', 'خانه'),
+            subtitle:
+                _sectionSubtitle('home', 'خلاصه روزت و آمار'),
+          )
+        else
+          _navRow(
+            icon: Icons.home,
+            title: _sectionTitle('home', 'خانه'),
+            subtitle:
+                _sectionSubtitle('home', 'خلاصه روزت و آمار'),
+            active: _selectedAgentId == null &&
+                _selectedConferenceId == null,
+            onTap: _goHome,
+          ),
+      ];
+    }
+    if (_sectionVisible('council')) {
+      // Council at the top level, like Home: always visible,
+      // never hidden inside a collapsed section. Opens the
+      // council home screen, which owns the lock / activation /
+      // daily-quota logic. A remote lock takes precedence.
+      parts['council'] = [
+        if (_sectionLocked('council'))
+          _lockedMenuCard(
+            icon: Icons.forum,
+            title: _sectionTitle(
+                'council', 'شورای مشاوره هوش مصنوعی'),
+            subtitle:
+                _sectionSubtitle('council', _councilSubtitle),
+            gold: true,
+            verifiedBadge: true,
+          )
+        else
+          _navRow(
+            icon: Icons.forum,
+            title: _sectionTitle(
+                'council', 'شورای مشاوره هوش مصنوعی'),
+            subtitle:
+                _sectionSubtitle('council', _councilSubtitle),
+            gold: true,
+            verifiedBadge: true,
+            onTap: () =>
+                _pushAndReload(const CouncilHomeScreen()),
+          ),
+      ];
+    }
+    if (_sectionVisible('agents')) {
+      if (_sectionLocked('agents')) {
+        parts['agents'] = [
+          _lockedMenuCard(
+            icon: Icons.smart_toy,
+            title: _sectionTitle('agents', 'ایجنت‌ها'),
+            subtitle: _sectionSubtitle(
+                'agents', '• ${_visibleAgents.length}'),
+          ),
+        ];
+      } else {
+        parts['agents'] = [
+          _sectionHeader(
+            'agents',
+            'ایجنت‌ها',
+            _visibleAgents.length,
+            icon: Icons.smart_toy,
+            // Empty: a gold "+" on the card opens the
+            // add-account dialog (same as "گفت‌وگوی جدید").
+            onAdd: accounts.isEmpty ? _addAgentFromEmpty : null,
+          ),
+          if (_sectionExpanded('agents')) ...[
+            ..._agentsSectionBody(hiddenCount),
+          ],
+        ];
+      }
+    }
+    if (_sectionVisible('groups')) {
+      if (_sectionLocked('groups')) {
+        parts['groups'] = [
+          _lockedMenuCard(
+            icon: Icons.groups,
+            title: _sectionTitle('groups', 'گروه‌ها'),
+            subtitle: _sectionSubtitle(
+                'groups', '• ${_visibleConferences.length}'),
+          ),
+        ];
+      } else {
+        parts['groups'] = [
+          _sectionHeader(
+            'groups',
+            'گروه‌ها',
+            _visibleConferences.length,
+            icon: Icons.groups,
+            // Empty: a gold "+" on the card opens the
+            // create-conference dialog.
+            onAdd: conferences.isEmpty ? _createConference : null,
+          ),
+          if (_sectionExpanded('groups')) ...[
+            ..._groupsSectionBody(),
+          ],
+        ];
+      }
+    }
+    if (_sectionVisible('automations')) {
+      parts['automations'] = [
+        if (_sectionLocked('automations'))
+          _lockedMenuCard(
+            icon: Icons.schedule,
+            title:
+                _sectionTitle('automations', 'خودکارسازی‌ها'),
+            subtitle: _sectionSubtitle(
+              'automations',
+              reminders.isEmpty
+                  ? 'یادآوری تنظیم نشده است'
+                  : '${reminders.length} یادآور',
+            ),
+          )
+        else
+          // Automations is a direct card now (no header +
+          // nested row): tapping it opens the page.
+          _navRow(
+            icon: Icons.schedule,
+            title:
+                _sectionTitle('automations', 'خودکارسازی‌ها'),
+            subtitle: _sectionSubtitle(
+              'automations',
+              reminders.isEmpty
+                  ? 'یادآوری تنظیم نشده است'
+                  : '${reminders.length} یادآور',
+            ),
+            onTap: () => _pushAndReload(AutomationsScreen()),
+          ),
+      ];
+    }
+    if (_sectionVisible('apps')) {
+      if (_sectionLocked('apps')) {
+        parts['apps'] = [
+          _lockedMenuCard(
+            icon: Icons.apps,
+            title: _sectionTitle('apps', 'اپ‌های متصل'),
+            subtitle: _sectionSubtitle(
+                'apps', '• ${appAccounts.length + 1}'),
+          ),
+        ];
+      } else {
+        parts['apps'] = [
+          _sectionHeader(
+            'apps',
+            'اپ‌های متصل',
+            appAccounts.length + 1,
+            icon: Icons.apps,
+          ),
+          if (_sectionExpanded('apps')) ...[
+            _navRow(
+              icon: Icons.apps,
+              title: 'همه اپ‌ها',
+              subtitle: 'مدیریت اپ‌های متصل',
+              onTap: () => _pushAndReload(AppsScreen()),
+            ),
+            for (final a in appAccounts) _agentRow(a),
+          ],
+        ];
+      }
+    }
+    if (_sectionVisible('cloud')) {
+      if (_sectionLocked('cloud')) {
+        parts['cloud'] = [
+          _lockedMenuCard(
+            icon: Icons.cloud,
+            title: _sectionTitle('cloud', 'فضای ابری من'),
+            subtitle: _sectionSubtitle('cloud', '• 2'),
+          ),
+        ];
+      } else {
+        parts['cloud'] = [
+          _sectionHeader(
+            'cloud',
+            'فضای ابری من',
+            2,
+            icon: Icons.cloud,
+          ),
+          if (_sectionExpanded('cloud')) ...[
+            if (driveAccount != null)
+              _agentRow(driveAccount)
+            else
+              _navRow(
+                icon: Icons.cloud,
+                title: 'Google Drive',
+                subtitle:
+                    'هنوز درایو اضافه نشده است — برای افزودن بزنید',
+                onTap: () async {
+                  final created =
+                      await AccountDialogs.showAddAccount(
+                    context,
+                    initialProvider: 'drive',
+                  );
+                  if (created != null) {
+                    await _load();
+                    _selectAgentById(created.id);
+                  }
+                },
+              ),
+            _navRow(
+              icon: Icons.apps,
+              title: 'مدیریت اپ‌ها',
+              subtitle: 'افزودن و مدیریت اپ‌های متصل',
+              onTap: () => _pushAndReload(AppsScreen()),
+            ),
+          ],
+        ];
+      }
+    }
+    if (settings.showHelperAgent && _sectionVisible('guide')) {
+      parts['guide'] = [
+        if (_sectionLocked('guide'))
+          _lockedMenuCard(
+            icon: Icons.help_outline,
+            title: _sectionTitle('guide', 'راهنمای TurkBot'),
+            subtitle:
+                _sectionSubtitle('guide', 'راهنمای کامل برنامه'),
+            goldAvatar: true,
+          )
+        else
+          _navRow(
+            icon: Icons.help_outline,
+            title: _sectionTitle('guide', 'راهنمای TurkBot'),
+            subtitle:
+                _sectionSubtitle('guide', 'راهنمای کامل برنامه'),
+            goldAvatar: true,
+            onTap: () => _pushAndReload(GuideScreen()),
+          ),
+      ];
+    }
+    // Support: next to the guide card; hidden only when the
+    // remote config hides it.
+    if (_sectionVisible('support')) {
+      parts['support'] = [
+        if (_sectionLocked('support'))
+          _lockedMenuCard(
+            icon: Icons.support_agent,
+            title: _sectionTitle('support', 'پشتیبانی'),
+            subtitle: _sectionSubtitle(
+                'support', 'واتساپ و روبیکا — Aref_5G'),
+          )
+        else
+          _navRow(
+            icon: Icons.support_agent,
+            title: _sectionTitle('support', 'پشتیبانی'),
+            subtitle: _sectionSubtitle(
+                'support', 'واتساپ و روبیکا — Aref_5G'),
+            onTap: () => _pushAndReload(const SupportScreen()),
+          ),
+      ];
+    }
+    // Notes: next to the support card; hidden only when the
+    // remote config hides it.
+    if (_sectionVisible('notes')) {
+      parts['notes'] = [
+        if (_sectionLocked('notes'))
+          _lockedMenuCard(
+            icon: Icons.edit_note,
+            title: _sectionTitle('notes', 'یادداشت‌ها'),
+            subtitle: _sectionSubtitle(
+                'notes', '$_notesCount یادداشت'),
+          )
+        else
+          _navRow(
+            icon: Icons.edit_note,
+            title: _sectionTitle('notes', 'یادداشت‌ها'),
+            subtitle: _sectionSubtitle(
+                'notes', '$_notesCount یادداشت'),
+            onTap: () => _pushAndReload(const NotesScreen()),
+          ),
+      ];
+    }
     return Container(
       color: Color(settings.sidebarColor),
       child: Column(
@@ -1546,93 +2195,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
           Expanded(
             child: ListView(
               padding: const EdgeInsets.only(bottom: 8),
-              children: [
-                _navRow(
-                  icon: Icons.home,
-                  title: 'خانه',
-                  subtitle: 'خلاصه روزت و آمار',
-                  active: _selectedAgentId == null &&
-                      _selectedConferenceId == null,
-                  onTap: _goHome,
-                ),
-                _sectionHeader(
-                    'agents', 'ایجنت‌ها', _visibleAgents.length),
-                if (_sectionExpanded('agents')) ...[
-                  ..._agentsSectionBody(hiddenCount),
-                ],
-                _sectionHeader(
-                    'groups', 'گروه‌ها', _visibleConferences.length),
-                if (_sectionExpanded('groups')) ...[
-                  ..._groupsSectionBody(),
-                ],
-                _sectionHeader('council', 'شورا', _councilSessions.length),
-                if (_sectionExpanded('council'))
-                  _navRow(
-                    icon: Icons.forum,
-                    title: 'AREF AI COUNCIL',
-                    subtitle: 'جلسه شورا با هوش مصنوعی',
-                    onTap: () =>
-                        _pushAndReload(const CouncilHomeScreen()),
-                  ),
-                _sectionHeader('automations', 'خودکارسازی‌ها', 1),
-                if (_sectionExpanded('automations'))
-                  _navRow(
-                    icon: Icons.schedule,
-                    title: 'خودکارسازی‌ها',
-                    subtitle: reminders.isEmpty
-                        ? 'یادآوری تنظیم نشده است'
-                        : '${reminders.length} یادآور',
-                    onTap: () => _pushAndReload(AutomationsScreen()),
-                  ),
-                _sectionHeader(
-                    'apps', 'اپ‌های متصل', appAccounts.length + 1),
-                if (_sectionExpanded('apps')) ...[
-                  _navRow(
-                    icon: Icons.apps,
-                    title: 'همه اپ‌ها',
-                    subtitle: 'مدیریت اپ‌های متصل',
-                    onTap: () => _pushAndReload(AppsScreen()),
-                  ),
-                  for (final a in appAccounts) _agentRow(a),
-                ],
-                _sectionHeader('cloud', 'فضای ابری من', 2),
-                if (_sectionExpanded('cloud')) ...[
-                  if (driveAccount != null)
-                    _agentRow(driveAccount)
-                  else
-                    _navRow(
-                      icon: Icons.cloud,
-                      title: 'Google Drive',
-                      subtitle:
-                          'هنوز درایو اضافه نشده است — برای افزودن بزنید',
-                      onTap: () async {
-                        final created =
-                            await AccountDialogs.showAddAccount(
-                          context,
-                          initialProvider: 'drive',
-                        );
-                        if (created != null) {
-                          await _load();
-                          _selectAgentById(created.id);
-                        }
-                      },
-                    ),
-                  _navRow(
-                    icon: Icons.apps,
-                    title: 'مدیریت اپ‌ها',
-                    subtitle: 'افزودن و مدیریت اپ‌های متصل',
-                    onTap: () => _pushAndReload(AppsScreen()),
-                  ),
-                ],
-                if (settings.showHelperAgent)
-                  _navRow(
-                    icon: Icons.help_outline,
-                    title: 'راهنمای TurkBot',
-                    subtitle: 'راهنمای کامل برنامه',
-                    goldAvatar: true,
-                    onTap: () => _pushAndReload(GuideScreen()),
-                  ),
-              ],
+              children: _orderedSidebarParts(parts),
             ),
           ),
           const Divider(height: 1, color: Colors.white12),
@@ -1750,89 +2313,121 @@ class _MessengerScreenState extends State<MessengerScreen> {
   }
 
   /// Footer: profile row (opens the profile menu) + gear.
+  /// Footer: profile row (opens the profile menu) + gear.
+  /// Remote `account` section: hidden hides the profile row
+  /// (the gear stays), locked shows it with a lock icon and
+  /// tapping it only says «این بخش قفل است». The remote title
+  /// override replaces the displayed name line and the subtitle
+  /// override replaces 'حساب شما'.
   Widget _sidebarFooter() {
-    final name = settings.userName.trim();
-    final letter = name.isEmpty ? 'ط' : name[0];
+    final gear = IconButton(
+      icon: const Icon(Icons.settings,
+          color: PurpleStyle.labelText),
+      tooltip: 'تنظیمات',
+      onPressed: () => _pushAndReload(SettingsScreen()),
+    );
+    if (!_sectionVisible('account')) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+        child: Row(
+          children: [
+            const Spacer(),
+            gear,
+          ],
+        ),
+      );
+    }
+    final profileRow = Row(
+      children: [
+        // The user's own photo when one is set (Settings →
+        // profile photo), otherwise the first letter of the
+        // name on the purple accent — same shared avatar as
+        // everywhere else, never a hand-built letter circle.
+        CouncilAvatar(
+          avatarPath: settings.userAvatarPath,
+          name: settings.userName,
+          avatarColor: PurpleStyle.accent.value,
+          radius: 20,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _sectionTitle('account', settings.userName),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                _sectionSubtitle('account', 'حساب شما'),
+                style: const TextStyle(
+                  color: PurpleStyle.labelText,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_sectionLocked('account'))
+          const Icon(Icons.lock,
+              color: PurpleStyle.labelText, size: 18),
+      ],
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
       child: Row(
         children: [
           Expanded(
-            child: PopupMenuButton<String>(
-              tooltip: 'منو',
-              onSelected: _onProfileSelected,
-              itemBuilder: (context) => const [
-                PopupMenuItem(value: 'profile', child: Text('شما')),
-                PopupMenuItem(
-                    value: 'devices', child: Text('دستگاه‌ها')),
-                PopupMenuItem(
-                    value: 'settings', child: Text('تنظیمات')),
-                PopupMenuItem(
-                    value: 'automations',
-                    child: Text('خودکارسازی‌ها')),
-                PopupMenuItem(
-                    value: 'team_map', child: Text('نقشه تیم')),
-                PopupMenuItem(
-                    value: 'published_apps',
-                    child: Text('اپ‌های منتشرشده')),
-                PopupMenuItem(
-                    value: 'skills', child: Text('مهارت‌ها')),
-                PopupMenuItem(
-                    value: 'plan', child: Text('پلن و پرداخت')),
-                PopupMenuItem(
-                    value: 'geo', child: Text('تغییر محل')),
-                PopupMenuItem(
-                    value: 'notifications', child: Text('اعلان‌ها')),
-                PopupMenuItem(value: 'guide', child: Text('راهنما')),
-                PopupMenuItem(value: 'apps', child: Text('اپ‌ها')),
-              ],
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    backgroundColor: PurpleStyle.accent,
-                    child: Text(
-                      letter,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+            child: _sectionLocked('account')
+                ? InkWell(
+                    onTap: _showSectionLocked,
+                    child: profileRow,
+                  )
+                : PopupMenuButton<String>(
+                    tooltip: 'منو',
+                    onSelected: _onProfileSelected,
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(
+                          value: 'profile', child: Text('شما')),
+                      PopupMenuItem(
+                          value: 'devices',
+                          child: Text('دستگاه‌ها')),
+                      PopupMenuItem(
+                          value: 'settings',
+                          child: Text('تنظیمات')),
+                      PopupMenuItem(
+                          value: 'automations',
+                          child: Text('خودکارسازی‌ها')),
+                      PopupMenuItem(
+                          value: 'team_map',
+                          child: Text('نقشه تیم')),
+                      PopupMenuItem(
+                          value: 'published_apps',
+                          child: Text('اپ‌های منتشرشده')),
+                      PopupMenuItem(
+                          value: 'skills', child: Text('مهارت‌ها')),
+                      PopupMenuItem(
+                          value: 'plan', child: Text('پلن و پرداخت')),
+                      PopupMenuItem(
+                          value: 'geo', child: Text('تغییر محل')),
+                      PopupMenuItem(
+                          value: 'notifications',
+                          child: Text('اعلان‌ها')),
+                      PopupMenuItem(
+                          value: 'guide', child: Text('راهنما')),
+                      PopupMenuItem(
+                          value: 'apps', child: Text('اپ‌ها')),
+                    ],
+                    child: profileRow,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          settings.userName,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const Text(
-                          'حساب شما',
-                          style: TextStyle(
-                            color: PurpleStyle.labelText,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ),
-          IconButton(
-            icon: const Icon(Icons.settings,
-                color: PurpleStyle.labelText),
-            tooltip: 'تنظیمات',
-            onPressed: () => _pushAndReload(SettingsScreen()),
-          ),
+          gear,
         ],
       ),
     );
@@ -1844,15 +2439,24 @@ class _MessengerScreenState extends State<MessengerScreen> {
   List<Widget> _agentsSectionBody(int hiddenCount) {
     final visible = _visibleAgents;
     if (visible.isEmpty) {
+      // Truly empty (no agents at all): a beautiful create
+      // button instead of grey text. A search with no match
+      // keeps its small note — there is nothing to create there.
+      if (accounts.isEmpty) {
+        return [
+          _emptyCreateButton(
+            label: 'افزودن اولین ایجنت',
+            onTap: _addAgentFromEmpty,
+          ),
+        ];
+      }
       return [
-        Padding(
+        const Padding(
           padding:
-              const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Text(
-            accounts.isEmpty
-                ? 'هنوز ایجنتی اضافه نشده است. با دکمه + بالای صفحه یکی بسازید.'
-                : 'ایجنت‌ای با این مشخصات پیدا نشد.',
-            style: const TextStyle(color: PurpleStyle.labelText),
+            'ایجنت‌ای با این مشخصات پیدا نشد.',
+            style: TextStyle(color: PurpleStyle.labelText),
           ),
         ),
       ];
@@ -1982,29 +2586,26 @@ class _MessengerScreenState extends State<MessengerScreen> {
   List<Widget> _groupsSectionBody() {
     final visible = _visibleConferences;
     if (visible.isEmpty) {
+      // Truly empty (no conferences at all): a beautiful create
+      // button instead of grey text. A search with no match
+      // keeps its small note — there is nothing to create there.
+      if (conferences.isEmpty) {
+        return [
+          _emptyCreateButton(
+            label: 'ساخت کنفرانس',
+            onTap: _createConference,
+          ),
+        ];
+      }
       return [
-        Padding(
+        const Padding(
           padding:
-              const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Text(
-            conferences.isEmpty
-                ? 'هنوز کنفرانسی ساخته نشده است. با دکمه + بالای صفحه یکی بسازید.'
-                : 'کنفرانسی با این مشخصات پیدا نشد.',
-            style: const TextStyle(color: PurpleStyle.labelText),
+            'کنفرانسی با این مشخصات پیدا نشد.',
+            style: TextStyle(color: PurpleStyle.labelText),
           ),
         ),
-        // Finding 43: an empty-state create button, so the groups
-        // section is never a dead end.
-        if (conferences.isEmpty)
-          Padding(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('+ ساخت کنفرانس'),
-              onPressed: _createConference,
-            ),
-          ),
       ];
     }
     return [for (final r in visible) _conferenceRow(r)];
@@ -2050,18 +2651,7 @@ class _MessengerScreenState extends State<MessengerScreen> {
             ),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: Color(a.avatarColorValue),
-                  child: Text(
-                    a.avatarLetter,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                  ),
-                ),
+                ServiceAvatar.forAccount(a, radius: 20),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -2199,6 +2789,10 @@ class _MessengerScreenState extends State<MessengerScreen> {
     );
   }
 
+  /// A navigation row is a [_menuCard]: the same full-width
+  /// glass card as every other sidebar section (Home, Council,
+  /// guide, apps, drive...). Kept as a thin wrapper so existing
+  /// call sites do not change.
   Widget _navRow({
     required IconData icon,
     required String title,
@@ -2206,80 +2800,20 @@ class _MessengerScreenState extends State<MessengerScreen> {
     required VoidCallback onTap,
     bool active = false,
     bool goldAvatar = false,
+    // Gold avatar circle + gold icon (council). Unlike
+    // [goldAvatar] (the guide "؟" badge) this keeps the icon.
+    bool gold = false,
+    bool verifiedBadge = false,
   }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Container(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-          decoration: BoxDecoration(
-            color: active
-                ? Colors.white.withOpacity(0.08)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: goldAvatar
-                      ? PurpleStyle.warnAmber
-                      : PurpleStyle.accent.withOpacity(0.25),
-                  shape: BoxShape.circle,
-                ),
-                child: goldAvatar
-                    ? const Center(
-                        child: Text(
-                          '؟',
-                          style: TextStyle(
-                            color: PurpleStyle.bgMid,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 20,
-                          ),
-                        ),
-                      )
-                    : Icon(icon,
-                        color: PurpleStyle.lavender, size: 20),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        color: PurpleStyle.labelText,
-                        fontSize: 13,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              const Icon(Icons.chevron_left,
-                  color: PurpleStyle.faintText, size: 18),
-            ],
-          ),
-        ),
-      ),
+    return _menuCard(
+      icon: icon,
+      title: title,
+      subtitle: subtitle,
+      onTap: onTap,
+      active: active,
+      goldAvatar: goldAvatar,
+      gold: gold,
+      verifiedBadge: verifiedBadge,
     );
   }
 
@@ -2320,7 +2854,19 @@ class _MessengerScreenState extends State<MessengerScreen> {
         _homeHeader(),
         if (_announcement != null) ...[
           const SizedBox(height: 12),
-          _announcementBanner(),
+          // The banner fades out (400 ms) on dismiss instead of
+          // vanishing at once; it is removed when the fade ends
+          // (see [_dismissAnnouncement]).
+          AnimatedOpacity(
+            opacity: _announcementVisible ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 400),
+            onEnd: () {
+              if (!_announcementVisible && mounted) {
+                setState(() => _announcement = null);
+              }
+            },
+            child: _announcementBanner(),
+          ),
         ],
         if (briefItems.isNotEmpty) ...[
           const SizedBox(height: 20),
@@ -2425,6 +2971,12 @@ class _MessengerScreenState extends State<MessengerScreen> {
                 icon: Icons.groups,
                 label: 'کنفرانس جدید',
                 onTap: _createConference,
+              ),
+              _quickAction(
+                icon: Icons.forum,
+                label: 'شورا',
+                onTap: () =>
+                    _pushAndReload(const CouncilHomeScreen()),
               ),
               _quickAction(
                 icon: Icons.analytics,
@@ -2702,30 +3254,16 @@ class _MessengerScreenState extends State<MessengerScreen> {
   }
 
   Widget _homeHeader() {
-    final name = settings.userName.trim();
-    final letter = name.isEmpty ? 'ط' : name[0];
     return Row(
       children: [
-        Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [PurpleStyle.accent, PurpleStyle.accentSoft],
-            ),
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white.withOpacity(0.25)),
-          ),
-          child: Center(
-            child: Text(
-              letter,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
+        // The user's own photo when one is set, otherwise the
+        // first letter of the name — same shared avatar as the
+        // sidebar footer (see [_sidebarFooter]).
+        CouncilAvatar(
+          avatarPath: settings.userAvatarPath,
+          name: settings.userName,
+          avatarColor: PurpleStyle.accent.value,
+          radius: 24,
         ),
         const SizedBox(width: 12),
         Expanded(

@@ -7,6 +7,7 @@ import '../models/account.dart';
 import '../services/api_client.dart';
 import '../services/notification_service.dart';
 import '../services/trial_service.dart';
+import '../widgets/service_avatar.dart';
 import 'agent_chat_screen.dart';
 import 'license_screen.dart';
 import 'purple_style.dart';
@@ -197,10 +198,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Widget _card(AppNotification n) {
     final account = _accounts[n.accountId];
     final name = account?.displayName ?? n.accountName;
-    final color = account != null
-        ? Color(account.avatarColorValue)
-        : PurpleStyle.accent;
-    final letter = name.trim().isEmpty ? '؟' : name.trim()[0];
     return Dismissible(
       key: ValueKey(n.id),
       direction: DismissDirection.horizontal,
@@ -233,24 +230,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: Text(
-                    letter,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
+              // Brand avatar: the account's photo, else the
+              // service logo / brand letter (see ServiceAvatar).
+              // System entries (no account) get the generic
+              // avatar for the notification's name.
+              account != null
+                  ? ServiceAvatar.forAccount(account, radius: 20)
+                  : ServiceAvatar(
+                      slug: 'generic', name: name, radius: 20),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -326,8 +313,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         for (final entry in byAccount.entries) ...[
           Row(
             children: [
-              const Icon(Icons.apps,
-                  color: PurpleStyle.labelText, size: 16),
+              // Brand avatar of the group (the account when there
+              // is one, else the generic avatar).
+              _accounts[entry.key] != null
+                  ? ServiceAvatar.forAccount(_accounts[entry.key]!,
+                      radius: 12)
+                  : ServiceAvatar(
+                      slug: 'generic',
+                      name: entry.value.first.accountName,
+                      radius: 12,
+                    ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(

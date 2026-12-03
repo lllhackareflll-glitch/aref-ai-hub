@@ -14,6 +14,7 @@ import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
+import '../widgets/service_avatar.dart';
 import 'account_dialogs.dart';
 import 'announcements_screen.dart';
 import 'automations_screen.dart';
@@ -1077,44 +1078,17 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
 
   // ---------- widgets ----------
 
-  /// Header avatar: the account's profile photo when one was
-  /// picked (with a fallback to the letter avatar when the file
-  /// is gone or unreadable), otherwise exactly the current
-  /// letter + colour avatar. Display only — no chat logic here.
+  /// Header avatar: the account's profile photo first, then the
+  /// service's brand logo on its brand colour, then the brand
+  /// letter (see [ServiceAvatar]). Tapping it opens the account
+  /// edit dialog, where [EditableAvatar] lives — the photo is
+  /// saved on the account there and survives restarts.
   Widget _headerAvatar() {
-    final path = _account.avatarPath;
-    if (path != null && path.isNotEmpty) {
-      return CircleAvatar(
-        radius: 18,
-        backgroundColor: Color(_account.avatarColorValue),
-        child: ClipOval(
-          child: Image.file(
-            File(path),
-            width: 36,
-            height: 36,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Text(
-              _account.avatarLetter,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    return CircleAvatar(
-      radius: 18,
-      backgroundColor: Color(_account.avatarColorValue),
-      child: Text(
-        _account.avatarLetter,
-        style: const TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.bold,
-          fontSize: 16,
-        ),
+    return Tooltip(
+      message: 'ویرایش پروفایل ایجنت',
+      child: GestureDetector(
+        onTap: _editProfile,
+        child: ServiceAvatar.forAccount(_account, radius: 18),
       ),
     );
   }

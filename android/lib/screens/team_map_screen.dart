@@ -8,6 +8,8 @@ import '../models/conference.dart';
 import '../services/api_client.dart';
 import '../services/department_service.dart';
 import '../services/provider_urls.dart';
+import '../council/widgets/council_avatar.dart';
+import '../widgets/service_avatar.dart';
 import 'agent_chat_screen.dart';
 import 'conference_screen.dart';
 import 'purple_style.dart';
@@ -386,16 +388,9 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       decoration: PurpleStyle.glass(radius: 14),
       child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: Color(a.avatarColorValue),
-          child: Text(
-            a.avatarLetter,
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
+        // Brand avatar: the account's photo, else the service
+        // logo / brand letter (see ServiceAvatar).
+        leading: ServiceAvatar.forAccount(a, radius: 20),
         title: Row(
           children: [
             Expanded(
@@ -636,18 +631,13 @@ class _TeamMapScreenState extends State<TeamMapScreen> {
                           margin: const EdgeInsets.only(bottom: 8),
                           decoration: PurpleStyle.glass(radius: 14),
                           child: ListTile(
-                            leading: Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: PurpleStyle.accent
-                                    .withOpacity(0.25),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.groups_outlined,
-                                color: PurpleStyle.lavender,
-                              ),
+                            // Room avatar: the saved photo, else
+                            // the first letter of the title on gold.
+                            leading: CouncilAvatar(
+                              avatarPath: r.avatarPath,
+                              name: r.title,
+                              radius: 20,
+                              brandColor: 0xFFD4AF37,
                             ),
                             title: Text(
                               r.title,

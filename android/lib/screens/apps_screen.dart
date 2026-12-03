@@ -5,6 +5,7 @@ import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
+import '../widgets/service_avatar.dart';
 import 'account_dialogs.dart';
 import 'agent_chat_screen.dart';
 import 'purple_style.dart';
@@ -71,17 +72,6 @@ class _AppsScreenState extends State<AppsScreen> {
     ('developer', 'توسعه‌دهنده'),
   ];
 
-  static const _palette = [
-    0xFF8B5CF6, // violet
-    0xFF34D399, // green
-    0xFF60A5FA, // blue
-    0xFFF59E0B, // amber
-    0xFF14B8A6, // teal
-    0xFFF472B6, // pink
-    0xFFF87171, // red
-    0xFFA78BFA, // lavender
-  ];
-
   @override
   void initState() {
     super.initState();
@@ -105,26 +95,6 @@ class _AppsScreenState extends State<AppsScreen> {
         _loading = false;
       });
     }
-  }
-
-  /// Deterministic colour for a provider slug (same palette idea
-  /// as AgentAccount.avatarColorValue, hashed on the slug).
-  static int _providerColor(String slug) {
-    var h = 0;
-    for (var i = 0; i < slug.length; i++) {
-      h = (h * 31 + slug.codeUnitAt(i)) & 0x7fffffff;
-    }
-    return _palette[h % _palette.length];
-  }
-
-  /// First Latin letter of the provider label (Gmail → G); falls
-  /// back to the slug's first letter for Persian labels.
-  static String _providerLetter(ProviderInfo info) {
-    for (final rune in info.label.runes) {
-      final ch = String.fromCharCode(rune);
-      if (RegExp(r'[A-Za-z]').hasMatch(ch)) return ch.toUpperCase();
-    }
-    return info.slug.isEmpty ? '؟' : info.slug[0].toUpperCase();
   }
 
   static String _statusText(String status) {
@@ -210,10 +180,9 @@ class _AppsScreenState extends State<AppsScreen> {
     if (changed) await _load();
   }
 
-  /// Disconnect: confirm, delete the account, then delete its
-  /// browser profile store (same flow as the dashboard's
-  /// _deleteAccount — other accounts' profiles are untouched, and
-  /// a busy profile is reported instead of claimed deleted).
+  /// Disconnect (finding 49, wording only): the account STAYS —
+  /// only its connection is cut (status → 'paused'). Deleting is
+  /// the separate "حذف حساب" action below.
   Future<void> _disconnect(AgentAccount account) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -221,7 +190,8 @@ class _AppsScreenState extends State<AppsScreen> {
         textDirection: TextDirection.rtl,
         child: AlertDialog(
           title: const Text('قطع اتصال'),
-          content: Text('اتصال «${account.displayName}» قطع شود؟'),
+          content: Text(
+              'اتصال «${account.displayName}» قطع شود؟ حساب می‌ماند، فقط اتصال قطع می‌شود.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -230,6 +200,64 @@ class _AppsScreenState extends State<AppsScreen> {
             ElevatedButton(
               onPressed: () => Navigator.pop(context, true),
               child: const Text('قطع اتصال'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final saved =
+          await _api.saveAccount(account.copyWith(status: 'paused'));
+      if (!saved) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('قطع اتصال انجام نشد.')),
+          );
+        }
+        return;
+      }
+      await _activity.record('اتصال قطع شد', account.displayName);
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('اتصال «${account.displayName}» قطع شد.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('قطع اتصال ناموفق بود. دوباره تلاش کنید.')),
+        );
+      }
+    }
+  }
+
+  /// Delete (finding 49, wording only): the account AND its data
+  /// are removed. Distinct from "قطع اتصال" above, which keeps the
+  /// account. Same flow as the dashboard's _deleteAccount — other
+  /// accounts' profiles are untouched, and a busy profile is
+  /// reported instead of claimed deleted.
+  Future<void> _deleteAccount(AgentAccount account) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('حذف حساب'),
+          content: Text(
+              '«${account.displayName}» و داده‌هایش حذف شود؟ حساب و داده‌هایش حذف می‌شود.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('لغو'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('حذف حساب'),
             ),
           ],
         ),
@@ -263,34 +291,17 @@ class _AppsScreenState extends State<AppsScreen> {
     }
   }
 
-  Widget _letterCircle(ProviderInfo info) {
-    final color = Color(_providerColor(info.slug));
-    return Container(
-      width: 44,
-      height: 44,
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.25),
-        shape: BoxShape.circle,
-      ),
-      child: Center(
-        child: Text(
-          _providerLetter(info),
-          style: TextStyle(
-            color: color,
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _accountRow(AgentAccount account, ProviderInfo info) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: PurpleStyle.glass(radius: 16),
       child: ListTile(
-        leading: _letterCircle(info),
+        // Brand avatar: the account's photo first, then the
+        // service's logo on its brand colour, then its brand
+        // letter (see ServiceAvatar). The edit flow
+        // (AccountDialogs.showEditAccount) lets the user pick the
+        // photo; it is saved on the account and survives restarts.
+        leading: ServiceAvatar.forAccount(account, radius: 22),
         title: Text(
           account.displayName,
           style: const TextStyle(
@@ -312,6 +323,8 @@ class _AppsScreenState extends State<AppsScreen> {
               await _editAccount(account);
             } else if (value == 'disconnect') {
               await _disconnect(account);
+            } else if (value == 'delete') {
+              await _deleteAccount(account);
             }
           },
           itemBuilder: (context) => const [
@@ -323,9 +336,33 @@ class _AppsScreenState extends State<AppsScreen> {
               value: 'edit',
               child: Text('تغییر'),
             ),
+            // Finding 49: the two actions are named distinctly,
+            // with a subtitle each saying what really happens.
             PopupMenuItem(
               value: 'disconnect',
-              child: Text('قطع اتصال'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('قطع اتصال'),
+                  Text(
+                    'حساب می‌ماند، فقط اتصال قطع می‌شود',
+                    style: TextStyle(color: Colors.grey, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: 'delete',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('حذف حساب'),
+                  Text(
+                    'حساب و داده‌هایش حذف می‌شود',
+                    style: TextStyle(color: Colors.grey, fontSize: 11),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -339,7 +376,7 @@ class _AppsScreenState extends State<AppsScreen> {
       margin: const EdgeInsets.only(bottom: 10),
       decoration: PurpleStyle.glass(radius: 16),
       child: ListTile(
-        leading: _letterCircle(info),
+        leading: ServiceAvatar.forProvider(info, radius: 22),
         title: Text(
           info.label,
           style: const TextStyle(

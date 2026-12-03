@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../services/license_service.dart';
 import '../services/settings_service.dart';
 import '../services/trial_service.dart';
+import '../widgets/editable_avatar.dart';
 import 'computer_assistant_screen.dart';
 import 'license_screen.dart';
 import 'purple_style.dart';
@@ -119,6 +120,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  /// Saves the picked profile photo immediately (it is the
+  /// user's own photo, not part of the name form below): the path
+  /// goes into AppSettings.userAvatarPath, which is stored in the
+  /// settings blob (AppSettingsStore), so the photo is still
+  /// there when the profile is opened again. Null = remove.
+  Future<void> _saveUserAvatar(String? path) async {
+    final ok = await _settingsStore.save(_settings.copyWith(
+      userAvatarPath: path,
+      clearUserAvatar: path == null,
+    ));
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ذخیره عکس انجام نشد.')),
+        );
+      }
+      return;
+    }
+    if (mounted) {
+      setState(() => _settings = _settings.copyWith(
+            userAvatarPath: path,
+            clearUserAvatar: path == null,
+          ));
+    }
+  }
+
   String get _licenseLine {
     if (_hasLicense) {
       final planName =
@@ -179,9 +206,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final letter = _settings.userName.trim().isEmpty
-        ? '؟'
-        : _settings.userName.trim()[0];
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -230,17 +254,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   children: [
                     Center(
-                      child: CircleAvatar(
+                      child: EditableAvatar(
+                        avatarPath: _settings.userAvatarPath,
+                        name: _settings.userName,
+                        onChanged: _saveUserAvatar,
                         radius: 44,
-                        backgroundColor: PurpleStyle.warnAmber,
-                        child: Text(
-                          letter,
-                          style: const TextStyle(
-                            color: PurpleStyle.bgMid,
-                            fontSize: 36,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                        brandColor: 0xFFFBBF24,
+                        prefix: 'user-avatar',
                       ),
                     ),
                     const SizedBox(height: 16),

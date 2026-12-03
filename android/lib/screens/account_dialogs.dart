@@ -1,8 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
-import '../council/avatar_service.dart';
 import '../models/account.dart';
 import '../services/activity_service.dart';
 import '../services/api_client.dart';
@@ -10,6 +7,7 @@ import '../services/department_service.dart';
 import '../services/geo_spoof_service.dart';
 import '../services/provider_urls.dart';
 import '../services/settings_service.dart';
+import '../widgets/editable_avatar.dart';
 
 /// Shared add/edit account dialogs, extracted from the old
 /// dashboard so every screen uses the same flow: provider
@@ -40,86 +38,42 @@ class AccountDialogs {
   ];
 
   /// Profile-photo picker row, shared by the add and edit
-  /// dialogs: the current photo (or the letter + colour avatar),
-  /// «انتخاب عکس» (AvatarService picks, enforces the 2 MB cap
-  /// and copies into the app's documents dir) and «حذف عکس».
-  /// [onPicked] receives the saved path, or null to clear.
+  /// dialogs: [EditableAvatar] (tap = pick a photo, × badge =
+  /// remove it; the brand logo / letter shows when there is no
+  /// photo). [onPicked] receives the saved path, or null to
+  /// clear — the caller saves it on the account (add: the
+  /// post-create save; edit: the verified save in the dialog),
+  /// so the photo survives app restarts.
   static Widget _avatarPickerRow(
     BuildContext context, {
+    required String slug,
     required String? avatarPath,
-    required String letter,
-    required int avatarColorValue,
+    required String name,
     required ValueChanged<String?> onPicked,
   }) {
     return Row(
       children: [
-        CircleAvatar(
+        EditableAvatar.forService(
+          slug: slug,
+          avatarPath: avatarPath,
+          name: name.trim().isEmpty ? '؟' : name.trim(),
+          onChanged: onPicked,
           radius: 24,
-          backgroundColor: Color(avatarColorValue),
-          child: avatarPath != null
-              ? ClipOval(
-                  child: Image.file(
-                    File(avatarPath),
-                    width: 48,
-                    height: 48,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Text(
-                      letter,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 18,
-                      ),
-                    ),
-                  ),
-                )
-              : Text(
-                  letter,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                  ),
-                ),
+          prefix: 'account-avatar',
         ),
         const SizedBox(width: 12),
-        Expanded(
+        const Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'عکس پروفایل',
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  OutlinedButton(
-                    onPressed: () async {
-                      try {
-                        final picked = await AvatarService
-                            .pickAndSaveAvatar();
-                        if (picked != null) onPicked(picked);
-                      } catch (e) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                                content: Text(
-                                    'انتخاب عکس انجام نشد: $e')),
-                          );
-                        }
-                      }
-                    },
-                    child: const Text('انتخاب عکس'),
-                  ),
-                  if (avatarPath != null) ...[
-                    const SizedBox(width: 8),
-                    TextButton(
-                      onPressed: () => onPicked(null),
-                      child: const Text('حذف عکس'),
-                    ),
-                  ],
-                ],
+              SizedBox(height: 4),
+              Text(
+                'روی عکس بزنید تا عکس پروفایل را انتخاب کنید؛ بدون عکس، لوگوی سرویس نشان داده می‌شود.',
+                style: TextStyle(color: Colors.grey, fontSize: 12),
               ),
             ],
           ),
@@ -285,11 +239,9 @@ class AccountDialogs {
                     const SizedBox(height: 12),
                     _avatarPickerRow(
                       context,
+                      slug: provider,
                       avatarPath: avatarPath,
-                      letter: nameController.text.trim().isEmpty
-                          ? '؟'
-                          : nameController.text.trim()[0],
-                      avatarColorValue: _avatarColors.first,
+                      name: nameController.text.trim(),
                       onPicked: (p) =>
                           setDialogState(() => avatarPath = p),
                     ),
@@ -713,10 +665,11 @@ class AccountDialogs {
                   const SizedBox(height: 12),
                   _avatarPickerRow(
                     context,
+                    slug: account.providerSlug,
                     avatarPath: avatarPath,
-                    letter: account.avatarLetter,
-                    avatarColorValue: avatarColor ??
-                        account.avatarColorValue,
+                    name: nameController.text.trim().isEmpty
+                        ? account.displayName
+                        : nameController.text.trim(),
                     onPicked: (p) =>
                         setDialogState(() => avatarPath = p),
                   ),

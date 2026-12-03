@@ -4,6 +4,7 @@ import '../models/account.dart';
 import '../services/api_client.dart';
 import '../services/provider_urls.dart';
 import '../services/templates.dart';
+import '../widgets/service_avatar.dart';
 import 'agent_chat_screen.dart';
 import 'conference_screen.dart';
 import 'purple_style.dart';
@@ -54,17 +55,14 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
                 children: [
                   Row(
                     children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: Color(template.color).withOpacity(0.25),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          template.icon,
-                          color: Color(template.color),
-                        ),
+                      // Brand avatar of the template's provider:
+                      // its logo on the brand colour, else its
+                      // brand letter (see ServiceAvatar).
+                      ServiceAvatar(
+                        slug: template.provider,
+                        name: template.name,
+                        avatarColor: template.color,
+                        radius: 24,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -277,17 +275,11 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: Color(template.color).withOpacity(0.25),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  template.icon,
-                  color: Color(template.color),
-                ),
+              ServiceAvatar(
+                slug: template.provider,
+                name: template.name,
+                avatarColor: template.color,
+                radius: 24,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -351,17 +343,16 @@ class _TemplatesScreenState extends State<TemplatesScreen> {
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: Color(template.color).withOpacity(0.25),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  template.icon,
-                  color: Color(template.color),
-                ),
+              // Brand avatar of the first suggested provider
+              // (the conference's "face"); generic when the
+              // template suggests none.
+              ServiceAvatar(
+                slug: template.suggestedProviders.isEmpty
+                    ? 'generic'
+                    : template.suggestedProviders.first,
+                name: template.name,
+                avatarColor: template.color,
+                radius: 24,
               ),
               const SizedBox(width: 12),
               Expanded(
