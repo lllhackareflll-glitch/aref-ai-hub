@@ -52,7 +52,7 @@ Future<bool> showCreateConferenceDialog(
   // the user unchecks the ones they do not want, instead of
   // having to check each one.
   final selected = <String>{
-    ...?initialMemberIds ?? accounts.map((a) => a.id),
+    ...initialMemberIds ?? accounts.map((a) => a.id),
   };
   // Scroll controller: on a validation failure the dialog scrolls
   // to the top, where the inline error sits (finding 13/14).
@@ -432,11 +432,6 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
   /// ("در حال ارسال به X..."), shown as a banner above the
   /// composer while the sequential send runs. Null = idle.
   String? _autoSendProgress;
-
-  /// §2: last auto-send results (memberId -> sent?). Shown in the
-  /// summary dialog after the run; failed members can be opened
-  /// from there to send manually.
-  Map<String, bool>? _autoSendResults;
 
   @override
   void initState() {
@@ -942,7 +937,6 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
       setState(() => _autoSendProgress = 'در حال ارسال به ${m.displayName}...');
       final ok = await _autoSendToMember(m, text);
       results[m.id] = ok;
-      if (mounted) setState(() => _autoSendResults = Map.of(results));
     }
     if (!mounted) return;
     setState(() => _autoSendProgress = null);
