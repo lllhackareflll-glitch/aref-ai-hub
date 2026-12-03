@@ -37,9 +37,22 @@ both `OLLAMA_API_KEY` is set **and** `COUNCIL_ENABLE_OLLAMA=true`.
 
 ### `POST /council/sessions` (201)
 Body: `{"title": string, "message": string, "agentIds"?: [string],
-"settings": {"maxRounds": 1..5 (default 5), "tokenBudget": int (default
-60000), "enableOllama": bool (default false)}}`
+"agents"?: [{"id": string, "name": string, "role": string,
+"systemPrompt": string}], "settings": {"maxRounds": 1..5 (default 5),
+"tokenBudget": int (default 60000), "enableOllama": bool (default false)}}`
 → `{"sessionId": string, "status": "running"}`
+
+`agents` (when present) takes precedence over `agentIds`: each spec's
+`role` (`manager` | `chief` = chair | `supervisor` | `researcher` |
+`analyst` | `specialist`) and `systemPrompt` — the prompt the user
+sees and can edit in the app — are used live by the orchestrator
+instead of the backend's built-in role prompt (truncated to 4000
+chars; the shared rules — Persian, concise, no fake consensus — are
+always appended). `agentIds` is still sent alongside, so an older
+backend ignores `agents` and resolves from the ids. Plain ids also
+resolve: `council-agent-<role>` (the app's form) and bare
+`manager`/`chair`/… both map to their role; unknown ids become
+specialist members named by their id.
 
 Default roster when `agentIds` is omitted: مدیر کل (`manager`), رئیس
 شورا (`chair`), ناظر ارشد (`supervisor`), پژوهشگر (`researcher`),
@@ -93,6 +106,56 @@ the supported fallback; SSE is best-effort.
 Copies the SQLite file to `backups/council-<UTC timestamp>.db`.
 → `{"ok": true, "path": string, "size": int}`. With PostgreSQL
 (`DATABASE_URL` non-SQLite) returns 501 — use `pg_dump` instead.
+
+### Council-code auto-activation (Item 1a) — `POST /council/codes/register`, `GET /council/codes/pending`, `POST /council/codes/consume`
+
+Flow: the Telegram bot issues a CB- code with `make_council_key()`
+and **immediately** registers it here, **before** sending the code
+to the user. The app, when the council section opens (and on launch
+via the same load path), asks for its own device's pending code,
+validates it locally (checksum + device binding + expiry, same as
+manual entry), activates it offline, then marks it consumed. Manual
+entry stays the fallback — if registration ever fails, the bot still
+sends the code to the user, who types it into the CB- field.
+
+- `POST /council/codes/register` (201; duplicate re-registration
+  of the same code returns 200 `{"duplicate": true}`).
+  Bot-only: header `X-Bot-Secret: <COUNCIL_BOT_SECRET>` (shared
+  secret, in the backend `.env` and the bot `.env`, never committed;
+  while unset, 503 — fail closed, never open). Body:
+  `{"code": "CB-XXXX-XXXX-XXXX", "deviceId": string,
+  "plan"?: "1"|"3"|"5"|"10", "expiresAt"?: ISO date}`. The server
+  re-validates the CB- checksum itself (FNV-1a over
+  `COUNCIL_SECRET + payload + deviceId`, same value the bot holds
+  as `COUNCIL_SECRET`; while unset, 503 instead of accepting a code
+  on format alone) and derives plan + expiry from the code — a
+  `plan`/`expiresAt` that disagrees with the code is 400. 401
+  without/invalid secret; 400 on a malformed code or a code not
+  issued for this device; **409 when a DIFFERENT pending code
+  already exists for this device** (the existing code is NOT
+  replaced; the bot must still send the new code to the user).
+  → `{"ok": true, "duplicate": bool, "code", "deviceId", "plan",
+  "expiresAt", "status": "pending", "createdAt"}`.
+- `GET /council/codes/pending?deviceId=…` (200 or 404). No secret
+  needed: it returns at most one row, only for the device id in the
+  query, only while `status == 'pending'` and unexpired (pending
+  codes expire with the plan, 30 days; expired rows are never
+  returned and never block a new registration). 404 = "nothing to
+  auto-activate" (normal case).
+- `POST /council/codes/consume` (200 or 404). Body:
+  `{"deviceId": string, "code": "CB-…"}`. No secret: the code itself
+  is the credential (only a device that holds it and passed the
+  local checksum can consume it). One atomic
+  `UPDATE … WHERE status='pending'` (plus device, code, unexpired):
+  exactly one caller can ever succeed, so a code can never be
+  claimed by a second device. 404 = already consumed / expired /
+  never registered (the app treats that as fine — its local
+  activation already stands). → `{"ok": true, "consumed": true}`.
+  Rows live in table `council_pending_codes`
+  (`device_id`, `code`, `plan`, `expires_at`, `status`,
+  `created_at`). The full bot-side spec (exact URL, headers,
+  payload example, retry rule, error handling) is in
+  `~/workspace/turkbot-round5/bot-spec.md` (not in this repo).
 
 ## Orchestrator cycle (exact)
 

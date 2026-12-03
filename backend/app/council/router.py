@@ -5,6 +5,17 @@ e.g. /accounts, /conferences). The council follows the same convention.
 POST /council/admin/backup additionally requires the X-Admin-Token
 header when the COUNCIL_ADMIN_TOKEN env var is set; set it in
 production. Never send an API key to any endpoint here.
+
+Council-code auto-activation (Item 1a) is the one authenticated
+corner: POST /council/codes/register requires the X-Bot-Secret
+header (shared secret COUNCIL_BOT_SECRET, in the backend .env and
+the bot .env — never committed). GET /council/codes/pending needs
+no secret: it returns at most one code, only for the device id in
+the query, and only while it is pending and unexpired. POST
+/council/codes/consume needs no secret either: the code itself is
+the credential (only a device that holds it and passed the local
+checksum can consume it), and consumption is one atomic UPDATE …
+WHERE status='pending', so a code can never be claimed twice.
 """
 import json
 import os
@@ -12,19 +23,28 @@ import shutil
 import time
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import SessionLocal, get_db
 from . import orchestrator
-from .models import CouncilMessage, CouncilSession, CouncilVote
+from .codes import (
+    expiry_end_of_day,
+    format_code,
+    normalise_code,
+    parse_council_code,
+)
+from .models import CouncilMessage, CouncilPendingCode, CouncilSession, CouncilVote
 from .providers import provider_statuses
 from .schemas import (
+    CouncilCodeConsume,
+    CouncilCodeRegister,
     CouncilHealthOut,
     CouncilMessageCreate,
     CouncilMessageOut,
+    CouncilPendingCodeOut,
     CouncilProviderHealth,
     CouncilSessionCreate,
     CouncilSessionListItem,
@@ -105,6 +125,162 @@ def council_health(db: Session = Depends(get_db)):
     )
 
 
+# ---------------- Council-code auto-activation (Item 1a) ----------------
+# Flow: bot issues a CB- code with make_council_key() -> immediately
+# POSTs it here (BEFORE sending the code to the user) -> the app,
+# when the council section opens, GETs its own device's pending code,
+# validates it locally (checksum + device binding + expiry, the same
+# check as manual entry), activates it offline, then POSTs /consume.
+# Manual entry stays the fallback: if registration ever fails, the
+# bot still sends the code to the user and the user types it in.
+
+def _require_bot_secret(request: Request) -> None:
+    """Bot-only auth for POST /council/codes/register, following the
+    X-Admin-Token pattern of /council/admin/backup. Fail closed:
+    while COUNCIL_BOT_SECRET is unset, registration is unavailable
+    (503), never open."""
+    secret = settings.council_bot_secret
+    if not secret:
+        raise HTTPException(
+            status_code=503, detail="council bot secret not configured")
+    if request.headers.get("X-Bot-Secret") != secret:
+        raise HTTPException(status_code=401, detail="bot secret required")
+
+
+def _pending_code_out(row: CouncilPendingCode) -> CouncilPendingCodeOut:
+    return CouncilPendingCodeOut(
+        code=row.code,
+        deviceId=row.device_id,
+        plan=row.plan,
+        expiresAt=row.expires_at.isoformat() if row.expires_at else "",
+        status=row.status,
+        createdAt=row.created_at.isoformat() if row.created_at else "",
+    )
+
+
+@router.post("/codes/register", status_code=201)
+def register_pending_code(
+        payload: CouncilCodeRegister, request: Request,
+        db: Session = Depends(get_db)):
+    """Bot-only: store a freshly issued CB- code as pending for one
+    device. 401 without/invalid X-Bot-Secret, 503 while the bot
+    secret or the CB- checksum secret is unconfigured, 400 on a
+    malformed code / a code not issued for this device / a plan or
+    expiry that disagrees with the code, 409 when a DIFFERENT
+    pending code already exists for this device (the bot must still
+    send the new code to the user — manual entry is the fallback).
+    Re-registering the SAME code for the same device is idempotent
+    (200, duplicate=true) so a bot retry after a timeout is safe.
+    Expired pending rows never block a new registration."""
+    _require_bot_secret(request)
+    if not settings.council_secret:
+        raise HTTPException(
+            status_code=503, detail="council secret not configured")
+    try:
+        plan, expiry = parse_council_code(
+            payload.code, payload.deviceId, settings.council_secret)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if payload.plan is not None and str(payload.plan) != plan:
+        raise HTTPException(
+            status_code=400,
+            detail="plan does not match the code")
+    if payload.expiresAt:
+        try:
+            given = datetime.fromisoformat(
+                payload.expiresAt.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail="expiresAt is not a valid date")
+        if given.date() != expiry:
+            raise HTTPException(
+                status_code=400,
+                detail="expiresAt does not match the code")
+    formatted = format_code(normalise_code(payload.code))
+    now = datetime.utcnow()
+    existing = (
+        db.query(CouncilPendingCode)
+        .filter(CouncilPendingCode.device_id == payload.deviceId,
+                CouncilPendingCode.status == "pending",
+                CouncilPendingCode.expires_at > now)
+        .order_by(CouncilPendingCode.created_at.desc())
+        .first()
+    )
+    if existing is not None:
+        if existing.code == formatted:
+            # Idempotent retry: same code, same device — 200, not
+            # the decorator's 201 (a new row was NOT created).
+            return JSONResponse(
+                status_code=200,
+                content={"ok": True, "duplicate": True,
+                         **_pending_code_out(existing).model_dump()})
+        raise HTTPException(
+            status_code=409,
+            detail="a pending council code already exists for this device")
+    row = CouncilPendingCode(
+        device_id=payload.deviceId,
+        code=formatted,
+        plan=plan,
+        expires_at=expiry_end_of_day(expiry),
+        status="pending",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"ok": True, "duplicate": False,
+            **_pending_code_out(row).model_dump()}
+
+
+@router.get("/codes/pending", response_model=CouncilPendingCodeOut)
+def get_pending_code(deviceId: str = Query(..., min_length=1),
+                     db: Session = Depends(get_db)):
+    """The app's pickup call: the one pending, unexpired code for
+    this device id, or 404 when there is none. No secret needed —
+    the row is only ever returned for the device id in the query,
+    and the app still has to pass its own local checksum check
+    before the code activates. Expired rows are never returned."""
+    now = datetime.utcnow()
+    row = (
+        db.query(CouncilPendingCode)
+        .filter(CouncilPendingCode.device_id == deviceId,
+                CouncilPendingCode.status == "pending",
+                CouncilPendingCode.expires_at > now)
+        .order_by(CouncilPendingCode.created_at.desc())
+        .first()
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=404, detail="no pending council code for this device")
+    return _pending_code_out(row)
+
+
+@router.post("/codes/consume")
+def consume_pending_code(payload: CouncilCodeConsume,
+                         db: Session = Depends(get_db)):
+    """Mark a pending code consumed after the app activated it
+    locally. One atomic UPDATE … WHERE status='pending' (and
+    unexpired, same device, same code): exactly one caller can
+    ever succeed, so a code cannot be claimed by a second device.
+    404 when there is no such pending row (already consumed,
+    expired, or never registered) — the app treats that as fine,
+    its local activation already stands."""
+    formatted = format_code(normalise_code(payload.code))
+    now = datetime.utcnow()
+    updated = (
+        db.query(CouncilPendingCode)
+        .filter(CouncilPendingCode.device_id == payload.deviceId,
+                CouncilPendingCode.code == formatted,
+                CouncilPendingCode.status == "pending",
+                CouncilPendingCode.expires_at > now)
+        .update({"status": "consumed"}, synchronize_session=False)
+    )
+    db.commit()
+    if updated == 0:
+        raise HTTPException(
+            status_code=404, detail="no pending council code found")
+    return {"ok": True, "consumed": True}
+
+
 @router.post("/sessions", status_code=201)
 def create_session(payload: CouncilSessionCreate, db: Session = Depends(get_db)):
     settings_in = payload.settings
@@ -113,13 +289,20 @@ def create_session(payload: CouncilSessionCreate, db: Session = Depends(get_db))
     settings_json = json.dumps(
         settings_in.model_dump() if settings_in else {}, ensure_ascii=False)
     agent_ids = payload.agentIds or []
+    # Full agent specs (id + name + role + user-editable systemPrompt)
+    # take precedence: they are what makes the app's prompts live.
+    # agentIds is still stored/sent as well, so an older backend that
+    # ignores the new `agents` field keeps working from the ids.
+    stored_roster: list = (
+        [a.model_dump() for a in payload.agents]
+        if payload.agents else agent_ids)
     session = CouncilSession(
         title=payload.title or "",
         status="running",
         current_round=0,
         max_rounds=max_rounds,
         token_budget=token_budget,
-        agent_ids_json=json.dumps(agent_ids),
+        agent_ids_json=json.dumps(stored_roster),
         settings_json=settings_json,
     )
     db.add(session)

@@ -8,10 +8,26 @@ class CouncilSettings(BaseModel):
     enableOllama: bool = False  # paid; also needs COUNCIL_ENABLE_OLLAMA=true
 
 
+class CouncilAgentSpec(BaseModel):
+    """One council member as sent by the app in POST /council/sessions.
+
+    ``systemPrompt`` is the prompt the user sees and can edit in the
+    app; the backend uses it instead of its built-in ROLE_PROMPT for
+    that agent (truncated to 4000 chars), while the shared rules
+    (Persian, concise, no fake consensus) are always appended.
+    ``role`` uses the app's names (``chief`` = backend ``chair``)."""
+
+    id: str = Field(..., min_length=1, max_length=200)
+    name: str = Field(default="", max_length=200)
+    role: str = Field(default="specialist", max_length=50)
+    systemPrompt: str = Field(default="", max_length=4000)
+
+
 class CouncilSessionCreate(BaseModel):
     title: str = Field(default="", max_length=500)
     message: str = Field(..., min_length=1)
     agentIds: list[str] | None = None
+    agents: list[CouncilAgentSpec] | None = None
     settings: CouncilSettings | None = None
 
 
@@ -82,3 +98,32 @@ class CouncilHealthOut(BaseModel):
     status: str  # ok | degraded
     providers: list[CouncilProviderHealth]
     version: str
+
+
+class CouncilCodeRegister(BaseModel):
+    """Body of POST /council/codes/register (bot only). ``plan`` and
+    ``expiresAt`` are optional cross-checks: when given they must
+    agree with what the code itself encodes, otherwise 400."""
+
+    code: str = Field(..., min_length=1, max_length=20)
+    deviceId: str = Field(..., min_length=1, max_length=200)
+    plan: str | int | None = None
+    expiresAt: str | None = None
+
+
+class CouncilCodeConsume(BaseModel):
+    """Body of POST /council/codes/consume (app, after local
+    activation). The code itself is the credential: only a device
+    that holds it — and passed the local checksum — can consume it."""
+
+    deviceId: str = Field(..., min_length=1, max_length=200)
+    code: str = Field(..., min_length=1, max_length=20)
+
+
+class CouncilPendingCodeOut(BaseModel):
+    code: str
+    deviceId: str
+    plan: str
+    expiresAt: str
+    status: str = "pending"
+    createdAt: str = ""

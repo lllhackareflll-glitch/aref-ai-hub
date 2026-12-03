@@ -95,3 +95,32 @@ class CouncilUsage(Base):
     errors_429 = Column(Integer, nullable=False, default=0)
     errors_402 = Column(Integer, nullable=False, default=0)
     errors_auth = Column(Integer, nullable=False, default=0)
+
+
+class CouncilPendingCode(Base):
+    """A council activation code (CB-…) the Telegram bot registered
+    for a device right after issuing it, so the app can pick it up
+    and activate it WITHOUT the user typing it (auto-activation).
+
+    The bot is the only writer (POST /council/codes/register,
+    X-Bot-Secret). The app only reads its own device's row
+    (GET /council/codes/pending?deviceId=…) and consumes it after
+    local activation (POST /council/codes/consume). A row is
+    claimable only while ``status == 'pending'`` and
+    ``expires_at`` is in the future; consumption is one atomic
+    UPDATE … WHERE status='pending', so a second device can never
+    claim the same code. Expired rows are never returned — they
+    simply stop being pending (30 days, the plan length). The code
+    itself is the only secret here; no user id or payment data is
+    stored in this table."""
+
+    __tablename__ = "council_pending_codes"
+    id = Column(String(36), primary_key=True, default=_uuid)
+    device_id = Column(String(200), nullable=False, index=True)
+    code = Column(String(20), nullable=False, index=True)
+    plan = Column(String(10), nullable=False, default="")
+    expires_at = Column(DateTime, nullable=False)
+    status = Column(String(20), nullable=False, default="pending")
+    # pending | consumed
+    created_at = Column(DateTime, default=_now, nullable=False)
+

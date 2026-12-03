@@ -13,6 +13,12 @@ Rules:
 - Artificial agreement is forbidden: dissent is preserved in the
   summary's `dissent` section, never smoothed away.
 - Consensus is ONLY the literal phrase `اجماع: بله` in a round message.
+- Agent roster: the app sends per-agent specs (id, name, role,
+  systemPrompt) with POST /council/sessions; a spec's systemPrompt
+  replaces the backend ROLE_PROMPT for that agent (truncated to 4000
+  chars), and the shared rules in _COMMON_RULES are still appended.
+  Plain ids also work: `council-agent-<role>` (the app's form) and
+  bare `manager`/`chair`/… both resolve; `chief` means `chair`.
 """
 import datetime as dt
 import json
@@ -39,13 +45,54 @@ DEFAULT_AGENTS = [
 AGENT_BY_ID = {a["id"]: a for a in DEFAULT_AGENTS}
 
 ROLE_PROMPT = {
-    "manager": "تو «مدیر کل» شورا هستی: در پایان جمع‌بندی نهایی را می‌نویسی و تصمیم نهایی با توست.",
-    "chair": "تو «رئیس شورا» هستی: بحث را مدیریت می‌کنی و در تساوی رأی، رأی تو تعیین‌کننده است.",
-    "supervisor": "تو «ناظر ارشد» هستی: خطاها، ریسک‌ها و ضعف‌های استدلال دیگران را پیدا می‌کنی.",
-    "researcher": "تو «پژوهشگر» هستی: واقعیت‌ها، گزینه‌ها و شواهد را بررسی می‌کنی.",
-    "analyst": "تو «تحلیلگر» هستی: گزینه‌ها را تحلیل هزینه-فایده می‌کنی و مقایسه می‌کنی.",
-    "specialist": "تو «عضو متخصص» شورا هستی: از زاویه تخصصی خودت نظر کارشناسی می‌دهی.",
+    # Short on purpose: this text is sent on EVERY agent call, so every
+    # extra word costs input tokens in every round. Each prompt states
+    # only its own job (strict boundary), a fixed short output format
+    # (concise + structured) and completeness (a missing angle is a
+    # defect; say what is unknown instead of guessing). The shared
+    # rules (Persian, concise, dissent stated plainly, no artificial
+    # agreement) live once in _COMMON_RULES and are appended by
+    # _agent_messages — never duplicated inside the role prompts.
+    "manager": "تو «مدیر کل» هستی. در دورهای بحث فقط معیار تصمیم را مشخص می‌کنی و وارد جزئیات تخصصی نمی‌شوی؛ تصمیم نهایی و جمع‌بندی فقط در پایان جلسه با توست.\nقالب: «معیار تصمیم: … / نظر: …».",
+    "chair": "تو «رئیس شورا» هستی. بحث را مدیریت می‌کنی: موضوع را روشن می‌کنی و تمرکز را روی آن نگه می‌داری. راه‌حل نهایی را تو تعیین نمی‌کنی؛ فقط هنگام تساوی رأی، رأی تعیین‌کننده می‌دهی.\nقالب: «موضوع: … / نظر من: … / سؤال باز: …». اگر موضوع مبهم است، به‌جای حدس، سؤال بپرس.",
+    "supervisor": "تو «ناظر ارشد» هستی. فقط کیفیت استدلال و نتیجه را قضاوت می‌کنی؛ راه‌حل تازه پیشنهاد نمی‌دهی و بحث را از اول شروع نمی‌کنی.\nقالب: «حکم: تأیید / تأیید با اصلاح / رد — دلیل: … / بزرگ‌ترین ریسک: …». هر ادعای بی‌دلیل را نقص بنویس.",
+    "researcher": "تو «پژوهشگر» هستی. فقط گزینه‌ها و شواهد را گرد می‌کنی؛ تصمیم نمی‌گیری و مقایسه نهایی نمی‌کنی.\nقالب: «گزینه‌ها: … / مزایا و معایب هر گزینه: … / چه چیزی معلوم نیست: …». دست‌کم دو گزینه متفاوت بده؛ واقعیت را از حدس جدا کن.",
+    "analyst": "تو «تحلیلگر» هستی. فقط گزینه‌ها را با هزینه، زمان و ریسک مقایسه می‌کنی؛ تصمیم نمی‌گیری.\nقالب جدول: گزینه | هزینه | زمان | ریسک اصلی | نتیجه موردانتظار. برنده مقایسه را با دلیل بگو؛ عدد دقیق نداری، بازه بده و بدترین سناریو را هم بنویس.",
+    "specialist": "تو «عضو متخصص» هستی. فقط از زاویه تخصصت نظر کارشناسی می‌دهی؛ خارج از تخصصت نظر قطعی نده.\nقالب: «نکته تخصصی: … / دام یا خطای رایج: … / قدم بعدی عملی: …». نکته‌ای را که بقیه ندیده‌اند مشخص کن.",
 }
+
+# Shared rules for every agent call (appended once in _agent_messages).
+_COMMON_RULES = (
+    "پاسخ فارسی، دقیق و مختصر بده؛ فقط بخش خودت را بنویس و حرف دیگران را "
+    "تکرار نکن. اگر با دیگران مخالفی، آن را صریح بگو؛ توافق مصنوعی ممنوع "
+    "است. چیزی را که نمی‌دانی حدس نزن؛ بنویس نمی‌دانی."
+)
+
+# Per-call output cap for regular agent turns. The manager summary
+# (8 sections, must be complete) gets SUMMARY_MAX_TOKENS instead.
+SUMMARY_MAX_TOKENS = 2500
+
+# A user-edited custom system prompt (sent by the app) longer than
+# this is truncated: it is sent on every call of that agent, so an
+# unbounded prompt would burn the token budget.
+AGENT_MAX_PROMPT_CHARS = 4000
+
+# The app's role name for the chair is "chief"; the backend role is
+# "chair". Both mean the same member.
+_ROLE_ALIASES = {"chief": "chair"}
+
+
+def _normalise_role(role: str | None) -> str:
+    role = _ROLE_ALIASES.get((role or "").strip(), (role or "").strip())
+    return role if role in ROLE_PROMPT else "specialist"
+
+
+def _role_from_id(agent_id: str) -> str:
+    """Infer a backend role from an agent id. The app sends ids like
+    `council-agent-manager` / `council-agent-chief`; bare ids like
+    `manager` also work. Unknown ids stay `specialist` (as before)."""
+    tail = (agent_id or "").strip().removeprefix("council-agent-")
+    return _normalise_role(tail) if tail in ROLE_PROMPT or tail in _ROLE_ALIASES else "specialist"
 
 SUMMARY_KEYS = ["requestSummary", "research", "bestSolution", "reasons",
                 "dissent", "risks", "confidence", "nextSteps"]
@@ -55,17 +102,43 @@ VOTE_RE_EN = re.compile(r"vote\s*:\s*(.+)", re.IGNORECASE)
 CONSENSUS_PHRASE = "اجماع: بله"
 
 
-def resolve_agents(agent_ids: list[str] | None) -> list[dict]:
+def resolve_agents(agent_ids: list[str | dict] | None) -> list[dict]:
+    """Resolve a session's stored roster to agent dicts.
+
+    Each entry is either a plain id string (``manager``, or the app's
+    ``council-agent-manager`` form) or a full spec dict sent by the
+    app: ``{"id", "name", "role", "systemPrompt"}``. A spec's
+    ``systemPrompt`` — the prompt the user sees and can edit in the
+    app — is carried as ``system_prompt`` (truncated to
+    AGENT_MAX_PROMPT_CHARS) and used by _agent_messages instead of
+    ROLE_PROMPT; an empty/absent prompt falls back to ROLE_PROMPT.
+    Unknown ids still become specialist members named by their id.
+    """
     if not agent_ids:
         return [dict(a) for a in DEFAULT_AGENTS]
     out = []
-    for aid in agent_ids:
+    for entry in agent_ids:
+        if isinstance(entry, dict):
+            aid = str(entry.get("id") or "").strip()
+            if not aid:
+                continue
+            role = _normalise_role(
+                str(entry.get("role") or "") or _role_from_id(aid))
+            name = str(entry.get("name") or "").strip() or aid
+            agent = {"id": aid, "name": name, "role": role}
+            custom = str(entry.get("systemPrompt")
+                         or entry.get("system_prompt") or "").strip()
+            if custom:
+                agent["system_prompt"] = custom[:AGENT_MAX_PROMPT_CHARS]
+            out.append(agent)
+            continue
+        aid = str(entry)
         known = AGENT_BY_ID.get(aid)
         if known:
             out.append(dict(known))
         else:
-            out.append({"id": aid, "name": aid, "role": "specialist"})
-    return out
+            out.append({"id": aid, "name": aid, "role": _role_from_id(aid)})
+    return out or [dict(a) for a in DEFAULT_AGENTS]
 
 
 def parse_vote(text: str, agents: list[dict]) -> str | None:
@@ -162,9 +235,12 @@ class _Runner:
         return s is not None and s.status == "cancelled"
 
     def _call_agent(self, db, session, agent, prompt_messages,
-                    round_no) -> str | None:
+                    round_no, max_tokens: int = 1500) -> str | None:
         """One LLM call for one agent. Returns text or None on failure
-        (failure is recorded, never fatal)."""
+        (failure is recorded, never fatal). The default 1500-token cap
+        is for regular turns; the manager summary passes
+        SUMMARY_MAX_TOKENS because 8 complete sections do not fit in
+        1500 (see _summarize)."""
         # Fresh read: round 1 runs up to 3 threads in parallel, so the
         # caller's copy of the counters may be stale.
         session = self._load(db)
@@ -178,7 +254,7 @@ class _Runner:
             completion = chain.complete(
                 prompt_messages,
                 allow_ollama=_session_allows_ollama(session),
-                max_tokens=1500)
+                max_tokens=max_tokens)
         except ProviderError as exc:
             _add_message(db, session.id, agent["id"], agent["name"], "system",
                          f"خطای عضو {agent['name']}: {exc} — جلسه ادامه می‌یابد.",
@@ -208,12 +284,17 @@ class _Runner:
         return completion.text
 
     def _agent_messages(self, agent, context, instruction, round_no):
-        role_text = ROLE_PROMPT.get(agent["role"], ROLE_PROMPT["specialist"])
+        # A user-edited custom prompt (sent by the app, stored with the
+        # session) replaces the default role prompt; otherwise the
+        # backend ROLE_PROMPT applies. Either way the shared rules are
+        # appended exactly once, so the no-fake-consensus rule holds
+        # even when a custom prompt was edited to drop it.
+        role_text = (agent.get("system_prompt") or "").strip() or \
+            ROLE_PROMPT.get(agent["role"], ROLE_PROMPT["specialist"])
         return [
             {"role": "system",
              "content": f"{role_text}\nتو در «شورای هوش مصنوعی AREF» شرکت می‌کنی. "
-                        "پاسخ را فارسی، دقیق و مختصر بده. اگر با دیگران مخالفتی داری، "
-                        "آن را صریح بگو؛ توافق مصنوعی ممنوع است."},
+                        f"{_COMMON_RULES}"},
             {"role": "user",
              "content": f"متن جلسه تا اینجا:\n{context}\n\nدستور دور {round_no}: {instruction}"},
         ]
@@ -422,13 +503,21 @@ class _Runner:
                 "جمع‌بندی نهایی شورا را فقط به‌صورت JSON بنویس (بدون متن اضافه) با "
                 "همین ۸ کلید: requestSummary, research, bestSolution, reasons, "
                 "dissent, risks, confidence, nextSteps.\n"
+                "این جمع‌بندی یک سند تصمیم‌گیری حرفه‌ای است، نه چت: هر ۸ بخش را "
+                "کامل و پرمحتوا بنویس؛ هیچ بخشی خالی، تک‌کلمه‌ای یا کلی‌گویی "
+                "نباشد. اگر چیزی معلوم نیست، همان را بنویس، نه حدس.\n"
                 "در dissent اختلاف‌نظرهای واقعی اعضا را دقیق بنویس؛ اگر مخالفتی بود "
                 "آن را حذف نکن. اگر مخالفتی نبود بنویس «مخالفت ثبت نشد».\n"
+                "در nextSteps قدم‌های اجرایی مشخص بنویس: هر قدم «چه کاری + چه کسی "
+                "انجام می‌دهد (اگر معلوم است) + با چه ترتیبی»؛ قدم مبهم یا بدون "
+                "مجری ننویس.\n"
+                "در confidence فقط یک سطح (بالا / متوسط / پایین) با یک جمله دلیل بنویس.\n"
                 f"رأی‌ها: {vote_text}")
             messages = self._agent_messages(manager, context, instruction,
                                             session.current_round)
             text = self._call_agent(db, session, manager, messages,
-                                    session.current_round)
+                                    session.current_round,
+                                    max_tokens=SUMMARY_MAX_TOKENS)
             if text:
                 summary = _parse_summary_json(text)
         if summary is None:
