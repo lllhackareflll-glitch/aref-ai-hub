@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../services/safe_decode.dart';
+import '../../widgets/editable_avatar.dart';
 import '../avatar_service.dart';
 import '../council_store.dart';
 import '../models/council_agent.dart';
 import '../provider_manager.dart';
-import '../widgets/council_avatar.dart';
 
 const Map<String, String> _roleLabels = {
   'manager': 'مدیر کل',
@@ -68,21 +68,6 @@ class _CouncilAgentScreenState extends State<CouncilAgentScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(msg)));
-  }
-
-  Future<void> _pickAvatar() async {
-    try {
-      final path = await AvatarService.pickAndSaveAvatar();
-      if (path == null) return;
-      if (!mounted) return;
-      setState(() => _avatarPath = path);
-    } catch (e) {
-      _snack(e.toString().replaceFirst('Exception: ', ''));
-    }
-  }
-
-  void _removeAvatar() {
-    setState(() => _avatarPath = null);
   }
 
   Future<void> _save() async {
@@ -159,33 +144,26 @@ class _CouncilAgentScreenState extends State<CouncilAgentScreen> {
           Center(
             child: Column(
               children: [
-                CouncilAvatar(
+                // Tap the avatar to pick a photo (× badge removes
+                // it). The path is kept in _avatarPath and saved
+                // on the agent in _save (CouncilStore.saveAgents
+                // persists avatarPath), so the photo is still
+                // there when the agent is opened again. Without a
+                // photo the letter on the agent's colour shows.
+                EditableAvatar(
                   avatarPath: _avatarPath,
-                  avatarColor: widget.agent?.avatarColor,
                   name: _nameController.text.trim().isEmpty
                       ? '؟'
                       : _nameController.text.trim(),
+                  onChanged: (p) => setState(() => _avatarPath = p),
                   radius: 36,
+                  brandColor: widget.agent?.avatarColor,
+                  prefix: 'council-avatar',
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    TextButton.icon(
-                      icon: const Icon(Icons.photo, color: _gold),
-                      label: const Text('انتخاب عکس',
-                          style: TextStyle(color: _gold)),
-                      onPressed: _pickAvatar,
-                    ),
-                    if (_avatarPath != null)
-                      TextButton.icon(
-                        icon: const Icon(Icons.delete,
-                            color: Colors.redAccent),
-                        label: const Text('حذف عکس',
-                            style: TextStyle(color: Colors.redAccent)),
-                        onPressed: _removeAvatar,
-                      ),
-                  ],
+                const Text(
+                  'روی عکس بزنید تا عکس پروفایل را تغییر دهید.',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
                 ),
               ],
             ),

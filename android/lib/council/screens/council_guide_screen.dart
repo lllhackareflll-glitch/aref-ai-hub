@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/remote_config_service.dart';
+import '../../widgets/verified_badge.dart';
 import '../council_plans.dart';
 import 'council_home_screen.dart';
 
@@ -21,7 +22,7 @@ const Map<String, String> _roleLines = {
   'specialist': 'عضو متخصص — نظر تخصصی در حوزه خودش می‌دهد.',
 };
 
-/// In-app guide for AREF AI COUNCIL (Persian, RTL).
+/// In-app guide for شورای مشاوره هوش مصنوعی (Persian, RTL).
 ///
 /// Static content + live plan prices only. No backend calls: the
 /// prices come from [RemoteConfigService.fetchCouncilPlans], which
@@ -61,9 +62,21 @@ class _CouncilGuideScreenState extends State<CouncilGuideScreen> {
       backgroundColor: _bg,
       appBar: AppBar(
         backgroundColor: _bg,
-        title: const Text(
-          'راهنمای شورا',
-          style: TextStyle(color: _gold, fontWeight: FontWeight.bold),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                'راهنمای شورای مشاوره هوش مصنوعی',
+                style: TextStyle(
+                    color: _gold, fontWeight: FontWeight.bold),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            SizedBox(width: 6),
+            VerifiedBadge(size: 16),
+          ],
         ),
         iconTheme: const IconThemeData(color: Colors.white),
       ),
@@ -71,8 +84,9 @@ class _CouncilGuideScreenState extends State<CouncilGuideScreen> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           _section(
-            'شورا چیست؟',
-            'AREF AI COUNCIL یک شورای چندایجنتی است: شما یک موضوع می‌نویسید، شش ایجنت مستقل درباره آن بحث می‌کنند، رأی می‌دهند و مدیر کل در پایان جمع‌بندی نهایی را می‌نویسد — با مشخص شدن مجری، ناظر و رئیس. اختلاف‌نظرها حفظ می‌شوند و به اجماع مصنوعی تبدیل نمی‌شوند. بحث روی بک‌اند هاست‌شده اجرا می‌شود؛ گوشی شما فقط پیام می‌فرستد و نتیجه را می‌بیند.',
+            'شورای مشاوره هوش مصنوعی چیست؟',
+            'شورای مشاوره هوش مصنوعی یک شورای چندایجنتی است: شما یک موضوع می‌نویسید، شش ایجنت مستقل درباره آن بحث می‌کنند، رأی می‌دهند و مدیر کل در پایان جمع‌بندی نهایی را می‌نویسد — با مشخص شدن مجری، ناظر و رئیس. اختلاف‌نظرها حفظ می‌شوند و به اجماع مصنوعی تبدیل نمی‌شوند. بحث روی بک‌اند هاست‌شده اجرا می‌شود؛ گوشی شما فقط پیام می‌فرستد و نتیجه را می‌بیند.',
+            verifiedBadge: true,
           ),
           _section(
             'ایجنت‌های شورا',
@@ -237,7 +251,8 @@ class _CouncilGuideScreenState extends State<CouncilGuideScreen> {
     );
   }
 
-  Widget _section(String title, String? body, {List<Widget>? children}) {
+  Widget _section(String title, String? body,
+      {List<Widget>? children, bool verifiedBadge = false}) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
@@ -249,14 +264,33 @@ class _CouncilGuideScreenState extends State<CouncilGuideScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: const TextStyle(
-              color: _gold,
-              fontWeight: FontWeight.bold,
-              fontSize: 16,
+          if (verifiedBadge)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      color: _gold,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const VerifiedBadge(size: 16),
+              ],
+            )
+          else
+            Text(
+              title,
+              style: const TextStyle(
+                color: _gold,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
             ),
-          ),
           const SizedBox(height: 8),
           if (body != null)
             Text(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/notification_service.dart';
 import '../../services/safe_decode.dart';
+import '../../services/settings_service.dart';
 import '../council_access_service.dart';
 import '../council_backend_client.dart';
 import '../council_settings.dart';
@@ -69,6 +70,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
   bool _running = false;
   bool _notifiedDone = false;
   CouncilSettings _settings = const CouncilSettings();
+  String? _userAvatarPath;
 
   /// Live-poll timer (every 2 s) while a backend session runs.
   Timer? _pollTimer;
@@ -99,6 +101,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
       final sessions = await _store.loadSessions();
       final agents = await _store.loadAgents();
       final settings = await CouncilSettings.load();
+      final appSettings = await AppSettingsStore().load();
       CouncilSession? found;
       for (final s in sessions) {
         if (s.id == widget.sessionId) found = s;
@@ -108,6 +111,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
         _session = found;
         _agents = agents;
         _settings = settings;
+        _userAvatarPath = appSettings.userAvatarPath;
         _loading = false;
       });
       // Resume live polling when this session already runs on
@@ -613,7 +617,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
         AppNotification(
           id: newId('council-notif'),
           accountId: 'council',
-          accountName: 'AREF AI COUNCIL',
+          accountName: 'شورای مشاوره هوش مصنوعی',
           body: 'جلسه «${s.title}» به پایان رسید — جمع‌بندی مدیر آماده است.',
           createdAt: DateTime.now(),
         ),
@@ -1197,13 +1201,10 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                   radius: 18,
                 )
               else
-                const CircleAvatar(
+                CouncilAvatar(
+                  avatarPath: _userAvatarPath,
+                  name: 'شما',
                   radius: 18,
-                  backgroundColor: _gold,
-                  child: Text('ش',
-                      style: TextStyle(
-                          color: Colors.black,
-                          fontWeight: FontWeight.bold)),
                 ),
               const SizedBox(width: 8),
               Expanded(

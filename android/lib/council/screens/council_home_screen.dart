@@ -15,6 +15,7 @@ import '../models/council_agent.dart';
 import '../models/council_session.dart';
 import '../provider_manager.dart';
 import '../widgets/council_avatar.dart';
+import '../../widgets/verified_badge.dart';
 import 'council_agent_screen.dart';
 import 'council_guide_screen.dart';
 import 'council_session_screen.dart';
@@ -49,7 +50,7 @@ String councilFormatDate(DateTime d) {
   return '${d.year}/${p(d.month)}/${p(d.day)} ${p(d.hour)}:${p(d.minute)}';
 }
 
-/// Home of AREF AI COUNCIL: API-key status, stats, test (Mock) mode,
+/// Home of شورای مشاوره هوش مصنوعی: API-key status, stats, test (Mock) mode,
 /// council settings, the session list, new-session creation and
 /// agent management.
 ///
@@ -955,9 +956,19 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
       backgroundColor: _bg,
       appBar: AppBar(
         backgroundColor: _bg,
-        title: const Text(
-          'AREF AI COUNCIL',
-          style: TextStyle(color: _gold, fontWeight: FontWeight.bold),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Flexible(
+              child: Text(
+                'شورای مشاوره هوش مصنوعی',
+                style: TextStyle(color: _gold, fontWeight: FontWeight.bold),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            SizedBox(width: 6),
+            VerifiedBadge(),
+          ],
         ),
         iconTheme: const IconThemeData(color: Colors.white),
       ),
@@ -970,13 +981,20 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'AREF AI COUNCIL',
-                      style: TextStyle(
-                        color: _gold,
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Text(
+                          'شورای مشاوره هوش مصنوعی',
+                          style: TextStyle(
+                            color: _gold,
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        SizedBox(width: 8),
+                        VerifiedBadge(size: 22),
+                      ],
                     ),
                     const SizedBox(height: 4),
                     const Text(
