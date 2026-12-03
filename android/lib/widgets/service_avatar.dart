@@ -10,9 +10,10 @@ import '../services/provider_urls.dart';
 /// to [CouncilAvatar] — no duplicated avatar logic here.
 ///
 /// Priority (from [CouncilAvatar]): the account's saved profile
-/// photo first, then the service's brand logo asset, then the
-/// brand letter on the brand colour; an unknown slug gets its
-/// first letter on a deterministic colour.
+/// photo first, then the custom app icon, then the service's
+/// brand logo asset, then the brand letter on the brand colour;
+/// an unknown slug gets its first letter on a deterministic
+/// colour. Photos and GIFs animate (see [CouncilAvatar]).
 ///
 /// The per-account [AgentAccount.avatarColor] (the user's own
 /// choice) is passed through as [CouncilAvatar.avatarColor], so
@@ -27,6 +28,18 @@ class ServiceAvatar extends StatelessWidget {
 
   /// Saved profile-photo path (wins over the brand logo).
   final String? avatarPath;
+
+  /// Custom app icon path (photo or GIF): overrides the brand
+  /// logo, never the profile photo — unless [preferCustomIcon]
+  /// is true (app tiles, where the icon IS the tile).
+  final String? customIconPath;
+
+  /// App-tile mode: when true and a custom icon is set, the
+  /// custom icon is drawn instead of the profile photo, so the
+  /// Apps page shows the icon the user picked for the app.
+  /// Default false: the profile photo keeps winning (roster,
+  /// chat header, notifications).
+  final bool preferCustomIcon;
 
   /// User-chosen avatar colour; only used when the slug has no
   /// brand colour (unknown provider).
@@ -44,16 +57,22 @@ class ServiceAvatar extends StatelessWidget {
     required this.slug,
     required this.name,
     this.avatarPath,
+    this.customIconPath,
+    this.preferCustomIcon = false,
     this.avatarColor,
     this.radius = 20,
   });
 
   /// Avatar for a catalog provider. [name] defaults to the
   /// provider's label; [avatarPath]/[avatarColor] are an
-  /// account's own photo / colour when one is shown.
+  /// account's own photo / colour when one is shown;
+  /// [customIconPath] is the provider tile's custom icon from
+  /// [AppIconStore] (the "suggested" rows, which have no
+  /// account yet).
   factory ServiceAvatar.forProvider(
     ProviderInfo info, {
     String? avatarPath,
+    String? customIconPath,
     int? avatarColor,
     String? name,
     double radius = 20,
@@ -62,21 +81,27 @@ class ServiceAvatar extends StatelessWidget {
       slug: info.slug,
       name: name ?? info.label,
       avatarPath: avatarPath,
+      customIconPath: customIconPath,
       avatarColor: avatarColor,
       radius: radius,
     );
   }
 
-  /// Avatar for an account: slug, display name, photo and colour
-  /// all come from the account.
+  /// Avatar for an account: slug, display name, photo, custom
+  /// icon and colour all come from the account. The custom icon
+  /// is per-account ([AgentAccount.customIconPath]), so it never
+  /// leaks to another account of the same provider.
   factory ServiceAvatar.forAccount(
     AgentAccount account, {
     double radius = 20,
+    bool preferCustomIcon = false,
   }) {
     return ServiceAvatar(
       slug: account.providerSlug,
       name: account.displayName,
       avatarPath: account.avatarPath,
+      customIconPath: account.customIconPath,
+      preferCustomIcon: preferCustomIcon,
       avatarColor: account.avatarColor,
       radius: radius,
     );
@@ -85,8 +110,15 @@ class ServiceAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final identity = brandIdentityForSlug(slug);
+    // App-tile mode: the custom icon replaces the photo as the
+    // top layer (it is still drawn through the same animated
+    // Image.file path in CouncilAvatar).
+    final photoPath =
+        preferCustomIcon && customIconPath != null ? customIconPath : avatarPath;
+    final iconPath = preferCustomIcon ? null : customIconPath;
     return CouncilAvatar(
-      avatarPath: avatarPath,
+      avatarPath: photoPath,
+      customIconPath: iconPath,
       avatarColor: avatarColor,
       name: name,
       radius: radius,

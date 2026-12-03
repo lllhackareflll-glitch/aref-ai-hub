@@ -6,13 +6,15 @@ import '../services/provider_urls.dart';
 
 /// Tappable profile-photo picker: the avatar with a small camera
 /// badge. Tapping it opens the image picker
-/// ([AvatarService.pickAndSaveAvatar]), deletes the previous photo
-/// file when it is replaced, and reports the new saved path (or
-/// null when the photo is removed) through [onChanged] — the
-/// calling screen owns saving that path into its model.
+/// ([AvatarService.pickAndSaveAvatar] — photo or animated GIF,
+/// max 5 MiB), deletes the previous photo file when it is
+/// replaced, and reports the new saved path (or null when the
+/// photo is removed) through [onChanged] — the calling screen
+/// owns saving that path into its model. A picked GIF animates:
+/// the avatar is drawn with `Image.file` (see [CouncilAvatar]).
 ///
 /// This widget never talks to any store: it only returns the path.
-/// Errors (e.g. a photo over the 2 MB cap) are shown as a Persian
+/// Errors (e.g. a photo over the 5 MiB cap) are shown as a Persian
 /// SnackBar. Cancelling the picker does nothing.
 class EditableAvatar extends StatelessWidget {
   /// Current saved photo path (null = no photo yet).
