@@ -5,26 +5,35 @@ import 'package:flutter/material.dart';
 /// priority is testable without a widget binding:
 ///
 /// 1. [AvatarDisplay.photo] — the saved profile photo file.
-/// 2. [AvatarDisplay.brandLogo] — the service's brand logo asset.
-/// 3. [AvatarDisplay.letter] — brand letter (or name letter) on
+/// 2. [AvatarDisplay.customIcon] — a custom app icon the user
+///    picked for this account / provider (overrides the brand
+///    logo, never the profile photo).
+/// 3. [AvatarDisplay.brandLogo] — the service's brand logo asset.
+/// 4. [AvatarDisplay.letter] — brand letter (or name letter) on
 ///    the brand / chosen / deterministic colour.
-enum AvatarDisplay { photo, brandLogo, letter }
+enum AvatarDisplay { photo, customIcon, brandLogo, letter }
 
 /// Avatar priority, as pure logic: a photo always wins, then a
-/// brand logo asset, then the letter fallback. [hasPhoto] means a
-/// non-empty [CouncilAvatar.avatarPath] pointing at an existing
-/// file; [hasBrandAsset] means a non-null [CouncilAvatar.brandAsset].
+/// custom icon, then a brand logo asset, then the letter
+/// fallback. [hasPhoto] means a non-empty
+/// [CouncilAvatar.avatarPath] pointing at an existing file;
+/// [hasCustomIcon] means a non-empty
+/// [CouncilAvatar.customIconPath] pointing at an existing file;
+/// [hasBrandAsset] means a non-null [CouncilAvatar.brandAsset].
 AvatarDisplay resolveAvatarDisplay({
   required bool hasPhoto,
   required bool hasBrandAsset,
+  bool hasCustomIcon = false,
 }) {
   if (hasPhoto) return AvatarDisplay.photo;
+  if (hasCustomIcon) return AvatarDisplay.customIcon;
   if (hasBrandAsset) return AvatarDisplay.brandLogo;
   return AvatarDisplay.letter;
 }
 
 /// Shared avatar: the saved photo file when [avatarPath] points
-/// to an existing file, otherwise the service's brand logo asset
+/// to an existing file, otherwise the custom app icon
+/// ([customIconPath]), otherwise the service's brand logo asset
 /// ([brandAsset]) on the brand colour, otherwise the brand letter
 /// ([brandLetter]) — or the first letter of [name] — on a
 /// coloured background.
@@ -32,11 +41,28 @@ AvatarDisplay resolveAvatarDisplay({
 /// A photo or logo that fails to load falls back to the letter —
 /// never a red error screen.
 ///
+/// GIF animation: a photo / custom icon is drawn with
+/// `ClipOval` + `Image.file` — the [Image] widget decodes an
+/// animated GIF frame by frame, so a GIF avatar actually
+/// animates. It is deliberately NOT drawn with
+/// `CircleAvatar(backgroundImage: FileImage(...))`: that path
+/// paints through a [DecorationImage], which only ever shows
+/// the GIF's first frame (a static picture), so a GIF picked as
+/// an avatar would silently stop animating.
+///
 /// Backward compatible: the original parameters ([avatarPath],
 /// [avatarColor], [name], [radius]) behave exactly as before
 /// when no brand parameters are given (council agents).
 class CouncilAvatar extends StatefulWidget {
   final String? avatarPath;
+
+  /// Custom app icon for this account / provider, copied into
+  /// the app's documents dir by [AvatarService] (same rule as
+  /// [avatarPath]). Shown only when there is no profile photo;
+  /// it overrides the brand logo, never the photo, and never
+  /// leaks to another account — it lives on the account (or the
+  /// per-provider icon store), not on the provider catalog.
+  final String? customIconPath;
   final int? avatarColor;
   final String name;
   final double radius;
@@ -61,6 +87,7 @@ class CouncilAvatar extends StatefulWidget {
   const CouncilAvatar({
     super.key,
     this.avatarPath,
+    this.customIconPath,
     this.avatarColor,
     required this.name,
     this.radius = 20,
@@ -79,9 +106,40 @@ class _CouncilAvatarState extends State<CouncilAvatar> {
   @override
   void didUpdateWidget(CouncilAvatar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.avatarPath != widget.avatarPath) {
+    if (oldWidget.avatarPath != widget.avatarPath ||
+        oldWidget.customIconPath != widget.customIconPath) {
       _imageFailed = false;
     }
+  }
+
+  /// An image file drawn through the [Image] widget (never
+  /// through a [DecorationImage]): GIFs animate, a load failure
+  /// flips [_imageFailed] so the next build falls through to the
+  /// logo / letter instead of showing a red error.
+  Widget _animatedFileImage(String path) {
+    final size = widget.radius * 2;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: ClipOval(
+        child: Image.file(
+          File(path),
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) {
+            if (mounted && !_imageFailed) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !_imageFailed) {
+                  setState(() => _imageFailed = true);
+                }
+              });
+            }
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
   }
 
   /// Background colour: the brand colour first, then the chosen
@@ -136,22 +194,24 @@ class _CouncilAvatarState extends State<CouncilAvatar> {
         path != null &&
         path.isNotEmpty &&
         File(path).existsSync();
+    final iconPath = widget.customIconPath;
+    final hasIconFile = !_imageFailed &&
+        iconPath != null &&
+        iconPath.isNotEmpty &&
+        File(iconPath).existsSync();
     final display = resolveAvatarDisplay(
       hasPhoto: hasFile,
       hasBrandAsset: widget.brandAsset != null,
+      hasCustomIcon: hasIconFile,
     );
     switch (display) {
       case AvatarDisplay.photo:
-        return CircleAvatar(
-          radius: widget.radius,
-          backgroundColor: Colors.transparent,
-          backgroundImage: FileImage(File(path!)),
-          onBackgroundImageError: (_, __) {
-            if (mounted && !_imageFailed) {
-              setState(() => _imageFailed = true);
-            }
-          },
-        );
+        // ClipOval + Image.file: a GIF avatar animates here.
+        // (CircleAvatar + FileImage would show only its first
+        // frame — see the class doc.)
+        return _animatedFileImage(path!);
+      case AvatarDisplay.customIcon:
+        return _animatedFileImage(iconPath!);
       case AvatarDisplay.brandLogo:
         return CircleAvatar(
           radius: widget.radius,
