@@ -67,6 +67,13 @@ class AgentAccount {
   /// download path — those break when the file moves). Null =
   /// the current letter + avatarColorValue avatar.
   final String? avatarPath;
+  /// Custom app icon for THIS account only (photo or GIF, same
+  /// AvatarService copy rule as [avatarPath]). It overrides the
+  /// service's brand logo on the app tiles, and is stored on the
+  /// account — never on the provider — so it can never leak to
+  /// another account of the same service. Null = the brand logo
+  /// (or the profile photo, which always wins over the icon).
+  final String? customIconPath;
   /// Desktop mode: the in-app browser sends a desktop Chrome
   /// user agent for this account instead of the platform
   /// WebView's own UA. WhatsApp Web needs it — a mobile UA never
@@ -146,6 +153,7 @@ class AgentAccount {
     this.instructions,
     this.geoPreset,
     this.avatarPath,
+    this.customIconPath,
     this.desktopMode = false,
   });
 
@@ -168,6 +176,7 @@ class AgentAccount {
     String? instructions,
     String? geoPreset,
     String? avatarPath,
+    String? customIconPath,
     bool? desktopMode,
     bool clearModel = false,
     bool clearDepartment = false,
@@ -176,6 +185,7 @@ class AgentAccount {
     bool clearWebsiteUrl = false,
     bool clearGeoPreset = false,
     bool clearAvatarPath = false,
+    bool clearCustomIconPath = false,
   }) =>
       AgentAccount(
         id: id,
@@ -203,6 +213,9 @@ class AgentAccount {
             clearGeoPreset ? null : (geoPreset ?? this.geoPreset),
         avatarPath:
             clearAvatarPath ? null : (avatarPath ?? this.avatarPath),
+        customIconPath: clearCustomIconPath
+            ? null
+            : (customIconPath ?? this.customIconPath),
         desktopMode: desktopMode ?? this.desktopMode,
       );
 
@@ -239,6 +252,7 @@ class AgentAccount {
       instructions: (j['instructions'] as Object?)?.toString(),
       geoPreset: (j['geo_preset'] as Object?)?.toString(),
       avatarPath: safeStrOrNull(j['avatar_path']),
+      customIconPath: safeStrOrNull(j['custom_icon_path']),
       desktopMode: safeBool(j['desktop_mode']),
     );
   }
@@ -263,6 +277,7 @@ class AgentAccount {
         'instructions': instructions,
         'geo_preset': geoPreset,
         'avatar_path': avatarPath,
+        'custom_icon_path': customIconPath,
         'desktop_mode': desktopMode,
       };
 }
