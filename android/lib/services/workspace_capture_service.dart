@@ -81,7 +81,7 @@ class WorkspaceCaptureService {
       final result = await controller
           .runJavaScriptReturningResult(_captureJs)
           .timeout(const Duration(seconds: 8));
-      final raw = result?.toString() ?? '';
+      final raw = result.toString();
       if (raw.isEmpty || raw == 'null') return null;
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) return null;
