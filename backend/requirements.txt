@@ -5,6 +5,7 @@ psycopg[binary]==3.2.4
 pydantic==2.10.4
 pydantic-settings==2.7.0
 cryptography==44.0.0
+bcrypt==4.2.1  # app-account password hashing (backup feature, Item 2)
 redis==5.2.1
 httpx==0.28.1
 pytest==8.3.4
