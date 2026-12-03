@@ -11,7 +11,6 @@ import '../models/conference.dart';
 import 'api_client.dart';
 import 'department_service.dart';
 import 'device_id_service.dart';
-import 'license_service.dart';
 import 'reminder_service.dart';
 import 'settings_service.dart';
 
