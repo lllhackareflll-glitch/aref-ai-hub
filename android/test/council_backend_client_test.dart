@@ -257,6 +257,65 @@ void main() {
       expect(health.providers.last.status, 'no_key');
     });
 
+    test('getPendingCode returns the code and null on 404', () async {
+      final client = CouncilBackendClient(
+        baseUrl: 'https://council.example.com',
+        client: MockClient((request) async {
+          if (request.url.queryParameters['deviceId'] == 'dev-1') {
+            return _jsonResponse({
+              'code': 'CB-AAAA-AAAA-0000',
+              'deviceId': 'dev-1',
+              'plan': '3',
+              'expiresAt': '2027-01-03T23:59:59',
+              'status': 'pending',
+              'createdAt': '2026-12-04T00:00:00',
+            });
+          }
+          return http.Response('no pending council code', 404);
+        }),
+      );
+
+      final pending = await client.getPendingCode('dev-1');
+      expect(pending, isNotNull);
+      expect(pending!.code, 'CB-AAAA-AAAA-0000');
+      expect(pending.plan, '3');
+      expect(pending.expiresAt, DateTime(2027, 1, 3, 23, 59, 59));
+
+      // 404 is the normal "nothing to auto-activate" case, not an error.
+      expect(await client.getPendingCode('dev-2'), isNull);
+    });
+
+    test('consumePendingCode returns true, false on 404', () async {
+      final seen = <String>[];
+      final client = CouncilBackendClient(
+        baseUrl: 'https://council.example.com',
+        client: MockClient((request) async {
+          seen.add(request.url.path);
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['deviceId'], 'dev-1');
+          if (body['code'] == 'CB-AAAA-AAAA-0000') {
+            return http.Response(jsonEncode({'ok': true, 'consumed': true}), 200);
+          }
+          return http.Response('no pending council code', 404);
+        }),
+      );
+
+      expect(
+        await client.consumePendingCode(
+            deviceId: 'dev-1', code: 'CB-AAAA-AAAA-0000'),
+        isTrue,
+      );
+      expect(
+        await client.consumePendingCode(
+            deviceId: 'dev-1', code: 'CB-AAAA-XXXX-0000'),
+        isFalse,
+      );
+      expect(seen, [
+        '/council/codes/consume',
+        '/council/codes/consume',
+      ]);
+    });
+
     test('unreachable backend throws BackendUnavailable', () async {
       final client = CouncilBackendClient(
         baseUrl: 'https://council.example.com',

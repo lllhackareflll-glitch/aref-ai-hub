@@ -151,5 +151,32 @@ void main() {
         AvatarDisplay.photo,
       );
     });
+
+    test('custom icon sits between photo and brand logo', () {
+      // Photo still wins over a custom icon.
+      expect(
+        resolveAvatarDisplay(
+            hasPhoto: true, hasBrandAsset: true, hasCustomIcon: true),
+        AvatarDisplay.photo,
+      );
+      // Custom icon wins over the brand logo...
+      expect(
+        resolveAvatarDisplay(
+            hasPhoto: false, hasBrandAsset: true, hasCustomIcon: true),
+        AvatarDisplay.customIcon,
+      );
+      // ...and over the letter when there is no logo.
+      expect(
+        resolveAvatarDisplay(
+            hasPhoto: false, hasBrandAsset: false, hasCustomIcon: true),
+        AvatarDisplay.customIcon,
+      );
+      // No custom icon: the old priority is unchanged.
+      expect(
+        resolveAvatarDisplay(
+            hasPhoto: false, hasBrandAsset: true, hasCustomIcon: false),
+        AvatarDisplay.brandLogo,
+      );
+    });
   });
 }
