@@ -55,6 +55,13 @@ class AppSettings {
   /// Display name shown in the sidebar profile and greetings.
   final String userName;
 
+  /// Path of the user's own profile photo (Profile / Settings →
+  /// حساب شما), picked with [EditableAvatar] and copied into the
+  /// app's own documents dir by AvatarService. Null = the letter
+  /// avatar on the gold colour. Stored in the settings blob (and
+  /// mirrored to a legacy key), so it survives app restarts.
+  final String? userAvatarPath;
+
   /// Show promo announcements from the bot (announcements.json).
   /// Off = no announcement banner is fetched or shown.
   final bool showAnnouncements;
@@ -82,6 +89,7 @@ class AppSettings {
     this.textScale = 1.0,
     this.askBeforeOpeningWorkspace = false,
     this.userName = 'طاها',
+    this.userAvatarPath,
     this.showAnnouncements = true,
     this.defaultRequireVpn = false,
     this.autoSendToMembers = true,
@@ -100,6 +108,7 @@ class AppSettings {
         'text_scale': textScale,
         'ask_before_opening_workspace': askBeforeOpeningWorkspace,
         'user_name': userName,
+        'user_avatar_path': userAvatarPath,
         'show_announcements': showAnnouncements,
         'default_require_vpn': defaultRequireVpn,
         'auto_send_to_members': autoSendToMembers,
@@ -124,6 +133,7 @@ class AppSettings {
       askBeforeOpeningWorkspace: _asBool(
           j['ask_before_opening_workspace'], false),
       userName: (j['user_name'] as Object?)?.toString() ?? 'طاها',
+      userAvatarPath: (j['user_avatar_path'] as Object?)?.toString(),
       showAnnouncements: _asBool(j['show_announcements'], true),
       defaultRequireVpn: _asBool(j['default_require_vpn'], false),
       autoSendToMembers: _asBool(j['auto_send_to_members'], true),
@@ -150,10 +160,12 @@ class AppSettings {
     double? textScale,
     bool? askBeforeOpeningWorkspace,
     String? userName,
+    String? userAvatarPath,
     bool? showAnnouncements,
     bool? defaultRequireVpn,
     bool? autoSendToMembers,
     bool clearSidebarImage = false,
+    bool clearUserAvatar = false,
     bool clearDefaultModel = false,
   }) =>
       AppSettings(
@@ -173,6 +185,9 @@ class AppSettings {
         askBeforeOpeningWorkspace:
             askBeforeOpeningWorkspace ?? this.askBeforeOpeningWorkspace,
         userName: userName ?? this.userName,
+        userAvatarPath: clearUserAvatar
+            ? null
+            : (userAvatarPath ?? this.userAvatarPath),
         showAnnouncements: showAnnouncements ?? this.showAnnouncements,
         defaultRequireVpn: defaultRequireVpn ?? this.defaultRequireVpn,
         autoSendToMembers: autoSendToMembers ?? this.autoSendToMembers,
@@ -192,6 +207,7 @@ class AppSettingsStore {
   static const _textScaleKey = 'turkbot_text_scale';
   static const _askBeforeOpenKey = 'turkbot_ask_before_open';
   static const _userNameKey = 'turkbot_user_name';
+  static const _userAvatarKey = 'turkbot_user_avatar';
   static const _showAnnouncementsKey = 'turkbot_show_announcements';
   static const _defaultRequireVpnKey = 'turkbot_default_require_vpn';
   static const _autoSendToMembersKey = 'turkbot_auto_send_to_members';
@@ -239,6 +255,7 @@ class AppSettingsStore {
       _readTimed(_textScaleKey),
       _readTimed(_askBeforeOpenKey),
       _readTimed(_userNameKey),
+      _readTimed(_userAvatarKey),
       _readTimed(_showAnnouncementsKey),
       _readTimed(_defaultRequireVpnKey),
       _readTimed(_autoSendToMembersKey),
@@ -255,9 +272,10 @@ class AppSettingsStore {
     final textScale = double.tryParse(values[9] ?? '');
     final ask = values[10];
     final userName = values[11];
-    final showAnnouncements = values[12];
-    final defaultRequireVpn = values[13];
-    final autoSendToMembers = values[14];
+    final userAvatar = values[12];
+    final showAnnouncements = values[13];
+    final defaultRequireVpn = values[14];
+    final autoSendToMembers = values[15];
     return AppSettings(
       browserChoice:
           (browser == 'kiwi' || browser == 'firefox') ? browser : 'chrome',
@@ -277,6 +295,8 @@ class AppSettingsStore {
       askBeforeOpeningWorkspace: ask == 'true',
       userName:
           (userName == null || userName.trim().isEmpty) ? 'طاها' : userName,
+      userAvatarPath:
+          (userAvatar == null || userAvatar.isEmpty) ? null : userAvatar,
       showAnnouncements: showAnnouncements != 'false',
       defaultRequireVpn: defaultRequireVpn == 'true',
       // §2: default ON — a legacy install never stored the key.
@@ -329,6 +349,10 @@ class AppSettingsStore {
         _storage.write(key: _askBeforeOpenKey,
             value: s.askBeforeOpeningWorkspace ? 'true' : 'false'),
         _storage.write(key: _userNameKey, value: s.userName),
+        if (s.userAvatarPath == null)
+          _storage.delete(key: _userAvatarKey)
+        else
+          _storage.write(key: _userAvatarKey, value: s.userAvatarPath!),
         _storage.write(key: _showAnnouncementsKey,
             value: s.showAnnouncements ? 'true' : 'false'),
         _storage.write(key: _defaultRequireVpnKey,

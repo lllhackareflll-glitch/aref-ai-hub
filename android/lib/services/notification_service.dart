@@ -14,12 +14,15 @@ import 'safe_decode.dart';
 /// NEW RULE (user order 2026-12-02 — replaces the build 0adaea0
 /// rule where a banner faded after 2 minutes but the entry stayed
 /// in the notification center): a notification/ad message
-/// VANISHES COMPLETELY after 2 minutes OR after being read.
+/// VANISHES COMPLETELY after 1 minute OR after being read.
+/// (Shortened from 2 minutes to 1 minute by user order
+/// 2026-12-03; the banner timer in messenger_screen.dart is
+/// changed separately to match.)
 /// The two kinds are treated differently (see [purgeExpiredSystem]
 /// and [markRead]):
 ///   * System/council entries (accountId 'system' — e.g. the free
 ///     plan ended — or 'council' — e.g. a council session ended):
-///     auto-deleted 2 minutes after they were created, even if
+///     auto-deleted 1 minute after they were created, even if
 ///     never read.
 ///   * Agent-reply entries (a real accountId): stay until read,
 ///     and reading one DELETES it completely (tap, swipe, or
@@ -119,10 +122,10 @@ class NotificationService {
   static const _maxKept = 100;
 
   /// System/council entries older than this are auto-deleted,
-  /// even unread (new rule 2026-12-02).
-  static const _systemExpiry = Duration(minutes: 2);
+  /// even unread (rule 2026-12-02, shortened to 1 minute 2026-12-03).
+  static const _systemExpiry = Duration(minutes: 1);
 
-  /// True for the entries the 2-minute rule applies to:
+  /// True for the entries the 1-minute rule applies to:
   /// accountId 'system' (e.g. free plan ended) or 'council'
   /// (e.g. council session ended). Agent-reply entries (a real
   /// accountId) are never expired by time — only by being read.
@@ -221,8 +224,9 @@ class NotificationService {
     if (kept.length != items.length) await _save(kept);
   }
 
-  /// Delete system/council entries created more than 2 minutes
-  /// ago, even if unread (new rule 2026-12-02). Agent-reply
+  /// Delete system/council entries created more than 1 minute
+  /// ago, even if unread (rule 2026-12-02, shortened to 1 minute
+  /// 2026-12-03). Agent-reply
   /// entries are never touched by this. Called at the start of
   /// [list] and [add], so expired entries vanish on the next
   /// read — no live timer is needed. No-op when nothing expired.
