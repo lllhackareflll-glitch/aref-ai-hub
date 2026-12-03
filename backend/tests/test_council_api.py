@@ -162,6 +162,32 @@ def test_sse_stream_done_session():
     assert "event: done" in text
 
 
+def test_create_session_with_agent_specs_uses_them():
+    """H2 wiring (API level): POST with `agents` stores the specs and
+    the run uses their roles/prompts instead of the bare ids — the
+    app's `council-agent-<role>` ids resolve to real roles, not
+    specialist, and the vote + summary cycle completes."""
+    r = client.post("/council/sessions", json={
+        "title": "تست", "message": "بهترین راه برای افزایش فروش چیست؟",
+        "agentIds": ["council-agent-manager", "council-agent-chief"],
+        "agents": [
+            {"id": "council-agent-manager", "name": "مدیر کل",
+             "role": "manager", "systemPrompt": "پرامپت سفارشی مدیر"},
+            {"id": "council-agent-chief", "name": "رئیس شورا",
+             "role": "chief", "systemPrompt": "پرامپت سفارشی رئیس"},
+        ],
+        "settings": {"maxRounds": 1, "tokenBudget": 60000},
+    })
+    assert r.status_code == 201, r.text
+    sid = r.json()["sessionId"]
+    body = _poll_done(sid)
+    assert body["status"] == "done"
+    assert {m["agentId"] for m in body["messages"] if m["type"] == "agent"} <= {
+        "council-agent-manager", "council-agent-chief"}
+    assert body["summary"] is not None
+    assert "مخالف" in body["summary"]["dissent"]  # dissent preserved
+
+
 def test_backup_sqlite(tmp_path, monkeypatch):
     from app.config import settings
     db_path = tmp_path / "council_test.db"

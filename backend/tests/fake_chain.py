@@ -13,9 +13,11 @@ class FakeChain:
     def __init__(self, handler=None):
         self.handler = handler or default_handler
         self.calls = 0
+        self.max_tokens_seen: list[int] = []
 
     def complete(self, messages, allow_ollama=False, max_tokens=2000):
         self.calls += 1
+        self.max_tokens_seen.append(max_tokens)
         prompt = "\n".join(m.get("content", "") for m in messages)
         text, tin, tout = self.handler(prompt, self.calls)
         return Completion(text, "mock", "mock-model", tin, tout)
