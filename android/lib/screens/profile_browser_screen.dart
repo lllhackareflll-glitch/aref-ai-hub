@@ -168,7 +168,6 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// the site's chat box. Cleared once the delayed retries are
   /// done, so a stale message can never fill a later page.
   String? _pendingPrefill;
-  bool _prefillHintShown = false;
   bool _prefillRetryScheduled = false;
   /// Mid-session VPN re-check (D6): the kill switch used to be
   /// checked once at open and never again.
@@ -750,7 +749,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       final caps = await controller.getBrowserCapabilities();
       // Finding 25: null-check before use — a null caps object
       // means "no custom selector", never a crash.
-      if (caps?.fileSelector == true) {
+      if (caps.fileSelector == true) {
         await controller.setFileSelector(_onFileSelector);
       }
     } catch (_) {
@@ -1076,7 +1075,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     ''';
     try {
       final result = await controller.runJavaScriptReturningResult(js);
-      final s = result?.toString() ?? '';
+      final s = result.toString();
       if (s.contains('already')) return 'already';
       if (s.contains('found')) return 'found';
       return 'missed';
@@ -1216,7 +1215,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       final result = await controller
           .runJavaScriptReturningResult(js)
           .timeout(const Duration(seconds: 10));
-      final s = result?.toString() ?? '';
+      final s = result.toString();
       return s.contains('clicked') || s.contains('enter');
     } catch (_) {
       return false;
