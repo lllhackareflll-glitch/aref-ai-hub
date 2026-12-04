@@ -15,8 +15,13 @@ Rules:
   (the full transcript cost ~3,500 input tokens per vote call).
 - A vote turn is stored only as type "vote" once parsed; an
   unparsable vote gets one retry, then an abstain system note — never
-  a duplicate-looking agent message. Empty replies are failures, never
-  stored as empty messages.
+  a duplicate-looking agent message. An EMPTY vote turn gets the same
+  one retry (live session e820d876: 4 of 6 first vote attempts came
+  back empty and the old code skipped the retry entirely for them).
+  A budget-refused turn is never retried (the retry would be refused
+  again for free) and stays silent — no abstain note for a vote the
+  budget never let happen.
+- The supervisor review also gets one retry on an empty/error reply.
 - Cancel: the run stops and the session ends cancelled with a cancel message.
 - One member failing never kills the session (its error is recorded
   as a system message and the cycle continues).
@@ -100,7 +105,13 @@ SUMMARY_RESERVE_TOKENS = SUMMARY_MAX_TOKENS + 500
 # A vote is two lines ("رأی: <نام>" + one reason sentence). Capping it
 # low stops a rambling model from burning the 1500-token turn cap on a
 # vote — and a vote cut off mid-sentence still parses or gets retried.
-VOTE_MAX_TOKENS = 300
+# The cap is 600, not 300: the chain's primary models are reasoning
+# models (gpt-oss, qwen3) and max_tokens covers reasoning + output —
+# with 300 the model could spend the whole budget on reasoning and
+# return empty visible content (live session e820d876: 4 of 6 votes
+# empty). 600 leaves reasoning headroom; a real vote still costs ~75
+# output tokens, so the cap only binds runaway calls.
+VOTE_MAX_TOKENS = 600
 
 # A user-edited custom system prompt (sent by the app) longer than
 # this is truncated: it is sent on every call of that agent, so an
@@ -270,6 +281,18 @@ class _Runner:
     def _is_cancelled(self, db) -> bool:
         s = self._load(db)
         return s is not None and s.status == "cancelled"
+
+    def _fresh_agent_budget_stop(self, db) -> bool:
+        """Reserve check on a FRESH read of the session. The run's
+        in-memory session object goes stale the moment any agent turn
+        increments tokens_used in the DB (each turn uses its own DB
+        session), so a gate that reads the stale object can green-light
+        a turn the reserve would refuse — live session e820d876's
+        supervisor-review gate did exactly that. True when the session
+        is gone too (fail closed: do not start new turns)."""
+        db.expire_all()
+        fresh = self._load(db)
+        return fresh is None or _agent_budget_stop(fresh)
 
     def _call_agent(self, db, session, agent, prompt_messages,
                     round_no, max_tokens: int = 1500,
@@ -469,17 +492,30 @@ class _Runner:
             if self._is_cancelled(db):
                 return
 
-            # Supervisor: at most ONE extra round.
+            # Supervisor: at most ONE extra round. The gate reads a
+            # FRESH budget (the run's session object is stale after
+            # voting incremented tokens_used); an empty/error review
+            # gets one retry, like a vote (live session e820d876:
+            # the review came back empty and was dropped). If the
+            # retry also fails, _call_agent already recorded the
+            # "پاسخ خالی بود" / error note and the session continues
+            # to the summary.
             supervisor = next((a for a in agents if a["role"] == "supervisor"),
                               None)
-            if supervisor is not None and not _agent_budget_stop(session):
+            if supervisor is not None and not self._fresh_agent_budget_stop(db):
                 session.current_round += 1
                 db.commit()
-                self._run_one_agent(
+                review = self._run_one_agent(
                     supervisor,
                     "به‌عنوان ناظر ارشد، رأی‌گیری و بحث را بازبینی کن: آیا خطا، "
                     "ریسک یا ضعف استدلال جا مانده؟ حداکثر یک دور نقد بنویس.",
                     session.current_round)
+                if review is None and not self._fresh_agent_budget_stop(db):
+                    self._run_one_agent(
+                        supervisor,
+                        "تلاش دوباره — بازبینی کن: نقد ناظر ارشد را بنویس؛ "
+                        "خطا، ریسک یا ضعف استدلال را مشخص کن. پاسخ خالی نده.",
+                        session.current_round)
 
             db.expire_all()
             session = self._load(db)
@@ -557,14 +593,25 @@ class _Runner:
                 agent, instruction, session.current_round, store=False,
                 system_override=system_override, context_override=positions,
                 max_tokens=VOTE_MAX_TOKENS)
-            if msg is None:
+            if msg is None and self._fresh_agent_budget_stop(db):
+                # The budget refused the call (the reserve already
+                # spoke via the 80% warning): nothing to retry — the
+                # retry would be refused again for free — and no
+                # abstain note, since no vote was ever attempted.
                 continue
-            choice = parse_vote(msg["content"], agents)
-            content = msg["content"]
+            choice = (parse_vote(msg["content"], agents)
+                      if msg is not None else None)
+            content = msg["content"] if msg is not None else ""
             if choice is None:
-                # One retry with a stricter instruction. A vote turn
-                # that ignores the format is NOT stored as an agent
-                # message — it would look like a second discussion turn.
+                # One retry with a stricter instruction. Covers BOTH
+                # an unparsable first vote AND an empty first vote
+                # (live session e820d876: 4 of 6 first vote attempts
+                # came back empty, and the old code skipped the retry
+                # entirely for empty turns — `msg is None` meant
+                # `continue` with no vote and no abstain note).
+                # A vote turn that ignores the format is NOT stored as
+                # an agent message — it would look like a second
+                # discussion turn.
                 retry_instruction = (
                     "تلاش دوباره — رأی بده: فقط همین دو خط را بنویس، هیچ "
                     "متن دیگری ننویس: «رأی: <نام>» و «دلیل: …». رأی به "
@@ -658,6 +705,33 @@ class _Runner:
                                     is_summary=True)
             if text:
                 summary = _parse_summary_json(text)
+            if summary is None and text:
+                # The model answered but its JSON did not parse (live
+                # session e820d876: the call ran and its tokens were
+                # spent, yet the session fell back to the auto-summary
+                # with no retry and no record). One retry with a
+                # stricter instruction: valid JSON only, single-line
+                # values. A refused/empty/error first call is NOT
+                # retried here — the provider chain already fails over
+                # across providers on error/empty, and a budget
+                # refusal would just repeat.
+                retry_instruction = (
+                    "تلاش دوباره — جمع‌بندی نهایی شورا را فقط به‌صورت JSON "
+                    "معتبر بنویس (بدون متن اضافه، بدون بلوک کد) با همین "
+                    "۸ کلید: requestSummary, research, bestSolution, "
+                    "reasons, dissent, risks, confidence, nextSteps. "
+                    "مقدار هر کلید را در یک خط بنویس (بدون خط جدید داخل "
+                    "مقدار) و کامای اضافی نگذار.\n"
+                    f"رأی‌ها: {vote_text}")
+                retry_messages = self._agent_messages(
+                    manager, context, retry_instruction,
+                    session.current_round)
+                retry_text = self._call_agent(
+                    db, session, manager, retry_messages,
+                    session.current_round,
+                    max_tokens=SUMMARY_MAX_TOKENS, is_summary=True)
+                if retry_text:
+                    summary = _parse_summary_json(retry_text)
         if summary is None:
             summary = _fallback_summary(db, self.session_id, votes)
         session.summary_json = json.dumps(summary, ensure_ascii=False)
@@ -702,15 +776,31 @@ def _session_allows_ollama(session: CouncilSession) -> bool:
 
 
 def _parse_summary_json(text: str) -> dict | None:
+    """Extract the 8-key summary JSON from the manager's reply.
+    Lenient on purpose: models routinely emit JSON with literal
+    newlines inside string values (invalid under strict parsing)
+    or a trailing comma — either used to sink the whole model
+    summary into the fallback (live session e820d876: the summary
+    call ran and its tokens were spent, yet the session fell back
+    because the parse failed). Tries strict first (valid JSON parses
+    exactly as before), then lenient, then trailing-comma repair."""
     try:
         start = text.index("{")
         end = text.rindex("}") + 1
-        data = json.loads(text[start:end])
-    except (ValueError, json.JSONDecodeError):
+        raw = text[start:end]
+    except ValueError:
         return None
-    if not isinstance(data, dict):
-        return None
-    return {k: str(data.get(k, "")) for k in SUMMARY_KEYS}
+    attempts = [raw, re.sub(r",\s*([}\]])", r"\1", raw)]
+    for attempt in attempts:
+        for kwargs in ({"strict": True}, {"strict": False}):
+            try:
+                data = json.loads(attempt, **kwargs)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(data, dict):
+                return None
+            return {k: str(data.get(k, "")) for k in SUMMARY_KEYS}
+    return None
 
 
 def _fallback_summary(db, session_id: str, votes,

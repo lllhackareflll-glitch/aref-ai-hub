@@ -307,7 +307,9 @@ def provider_statuses(db=None) -> list[dict]:
 
 
 class ProviderChain:
-    """Tries providers in CHAIN_ORDER; fails over on 429/402/network/5xx."""
+    """Tries providers in CHAIN_ORDER; fails over on 429/402/network/5xx
+    and on empty responses (a provider that answers HTTP 200 with no
+    visible text is a failed inference, not a success)."""
 
     def __init__(self, transport=None, session_factory=None):
         self._transport = transport
@@ -434,15 +436,22 @@ class ProviderChain:
         for model in models:
             try:
                 if kind == "openai":
-                    return self._call_openai(spec, key, model, messages, max_tokens)
-                if kind == "gemini":
-                    return self._call_gemini(spec, key, model, messages, max_tokens)
-                if kind == "cloudflare":
-                    return self._call_cloudflare(spec, key, model, messages, max_tokens)
-                if kind == "pollinations":
-                    return self._call_pollinations(spec, model, messages, max_tokens)
-                if kind == "ollama":
-                    return self._call_ollama(spec, key, model, messages, max_tokens)
+                    completion = self._call_openai(
+                        spec, key, model, messages, max_tokens)
+                elif kind == "gemini":
+                    completion = self._call_gemini(
+                        spec, key, model, messages, max_tokens)
+                elif kind == "cloudflare":
+                    completion = self._call_cloudflare(
+                        spec, key, model, messages, max_tokens)
+                elif kind == "pollinations":
+                    completion = self._call_pollinations(
+                        spec, model, messages, max_tokens)
+                elif kind == "ollama":
+                    completion = self._call_ollama(
+                        spec, key, model, messages, max_tokens)
+                else:
+                    continue
             except ProviderError as exc:
                 last_error = exc
                 if exc.kind in ("rate_limited", "payment", "auth", "network", "server"):
@@ -451,6 +460,21 @@ class ProviderChain:
                         continue
                     raise
                 raise
+            # An empty reply is a failed inference, not a success: a
+            # reasoning model (gpt-oss, qwen3) can spend its whole
+            # max_tokens budget on reasoning and return empty visible
+            # content with HTTP 200 (live session e820d876: 4 of 6
+            # vote calls + the supervisor review came back empty).
+            # Record the prompt tokens the provider did spend, then
+            # try the next model; if every model is empty, the caller
+            # (complete) fails over to the next provider.
+            if not (completion.text or "").strip():
+                record_usage(spec["name"], completion.tokens_in,
+                             completion.tokens_out)
+                last_error = ProviderError(
+                    "server", f"{spec['name']}/{model}: empty response")
+                continue
+            return completion
         raise last_error or ProviderError("server", f"{spec['name']}: no model worked")
 
     @staticmethod
