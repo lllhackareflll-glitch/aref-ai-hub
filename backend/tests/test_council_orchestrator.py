@@ -10,18 +10,21 @@ from tests.fake_chain import (
     empty_first_vote_handler, empty_supervisor_handler,
     failing_member_handler, garbage_first_summary_handler,
     garbage_first_vote_handler, newlines_in_summary_handler,
-    realistic_token_handler, small_token_handler, tie_handler,
+    prose_summary_handler, realistic_token_handler, small_token_handler,
+    tally_3111_handler, tie_handler,
 )
 
 
 def _make_session(db_session, session_factory, monkeypatch, chain,
                   message="بهترین راه برای افزایش فروش چیست؟",
-                  max_rounds=5, token_budget=60000):
+                  max_rounds=5, token_budget=60000, agent_ids=None):
     monkeypatch.setattr(orchestrator, "SessionLocal", session_factory)
     monkeypatch.setattr(orchestrator, "build_chain", lambda: chain)
     s = CouncilSession(title="تست", status="running", max_rounds=max_rounds,
                        token_budget=token_budget,
-                       agent_ids_json="[]", settings_json="{}")
+                       agent_ids_json=(json.dumps(agent_ids, ensure_ascii=False)
+                                       if agent_ids is not None else "[]"),
+                       settings_json="{}")
     db_session.add(s)
     db_session.commit()
     db_session.add(CouncilMessage(session_id=s.id, agent_name="کاربر",
@@ -156,6 +159,11 @@ def test_parse_vote_self_vote_rejected():
     assert parse_vote("رأی: مدیر کل", agents) == "manager"
     assert parse_vote("بدون رأی", agents) is None
     assert parse_vote("رأی: کسی که نیست", agents) is None
+    # App ids are council-agent-<role>: a bare-role vote still counts.
+    app_agents = resolve_agents(["council-agent-manager",
+                                 "council-agent-chief"])
+    assert parse_vote("رأی: manager", app_agents) == "council-agent-manager"
+    assert parse_vote("رأی: chair", app_agents) == "council-agent-chief"
 
 
 def test_resolve_agents_app_ids_map_to_roles():
@@ -645,3 +653,236 @@ def test_realistic_token_profile_model_summary_runs(
     assert len(votes) >= 1  # voting may be cut short by the reserve
     assert s.tokens_used >= 10000, (
         f"realistic profile must materialise, got {s.tokens_used}")
+
+
+# ---------------------------------------------------------------------------
+# Fix 4 — live session 798a834f (1 round, budget 20000, total 25054):
+# the fallback named the wrong winner (votes[0]) and the model summary
+# never ran in three consecutive live sessions.
+
+def test_vote_winner_majority_and_tie():
+    """Fix 4 (defect 1): _vote_winner is the single source of truth
+    for who won — _voting and _fallback_summary must never disagree.
+    Majority wins; on a tie the chair's vote decides; if the chair
+    did not vote for a tied choice, the alphabetically first tied
+    choice wins; no votes -> None."""
+    agents = orchestrator.resolve_agents([])
+
+    def v(agent_id, choice):
+        return CouncilVote(session_id="s", agent_id=agent_id,
+                           agent_name=agent_id, choice=choice, reason="x")
+
+    # 3-1-1-1 (live session 798a834f's tally) -> specialist.
+    votes = [v("manager", "analyst"), v("chair", "specialist"),
+             v("supervisor", "researcher"), v("researcher", "specialist"),
+             v("analyst", "specialist"), v("specialist", "manager")]
+    assert orchestrator._vote_winner(votes, agents) == "specialist"
+    # 1-1 tie, chair voted researcher -> researcher.
+    assert orchestrator._vote_winner(
+        [v("chair", "researcher"), v("manager", "specialist")],
+        agents) == "researcher"
+    # 2-2-1-1 tie at the top (specialist, analyst), chair voted for
+    # manager (1 vote, not tied) -> alphabetically first tied choice.
+    assert orchestrator._vote_winner(
+        [v("chair", "manager"), v("manager", "specialist"),
+         v("researcher", "specialist"), v("analyst", "analyst"),
+         v("supervisor", "analyst"), v("specialist", "researcher")],
+        agents) == "analyst"
+    assert orchestrator._vote_winner([], agents) is None
+
+
+def _seed_discussion(db, sid):
+    """Six round-1 turns with distinct words per agent, so the
+    fallback's bestSolution is identifiable by content."""
+    for aid, name, role, text in [
+        ("manager", "مدیر کل", "manager", "معیار تصمیم: هزینه و سرعت."),
+        ("chair", "رئیس شورا", "chair", "موضوع: فروشگاه صنایع دستی."),
+        ("supervisor", "ناظر ارشد", "supervisor", "معیارها: بازار هدف."),
+        ("researcher", "پژوهشگر", "researcher",
+         "گزینه‌ها: فروشگاه‌ساز آماده."),
+        ("analyst", "تحلیلگر", "analyst",
+         "تحلیل گزینه‌ها: جدول هزینه و زمان."),
+        ("specialist", "عضو متخصص", "specialist",
+         "نکته تخصصی: فروش مستقیم از اینستاگرام با پیش‌فروش."),
+    ]:
+        db.add(CouncilMessage(session_id=sid, agent_id=aid, agent_name=name,
+                              role=role, round=1, type="agent", content=text))
+    db.commit()
+
+
+def test_fallback_summary_picks_vote_winner_not_first_vote(
+        db_session, session_factory, monkeypatch):
+    """Fix 4 (defect 1): live session 798a834f's votes said specialist
+    won 3-1-1-1, but the fallback named the analyst — it used
+    votes[0].choice (whoever voted first). The fallback must name
+    the vote-count winner's own words."""
+    monkeypatch.setattr(orchestrator, "SessionLocal", session_factory)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        FakeChain(), max_rounds=1)
+    db = session_factory()
+    try:
+        _seed_discussion(db, sid)
+        votes = [
+            CouncilVote(session_id=sid, agent_id="manager",
+                        agent_name="مدیر کل", choice="analyst",
+                        reason="جدول خوبی دارد."),
+            CouncilVote(session_id=sid, agent_id="chair",
+                        agent_name="رئیس شورا", choice="specialist",
+                        reason="عملی‌ترین است."),
+            CouncilVote(session_id=sid, agent_id="supervisor",
+                        agent_name="ناظر ارشد", choice="researcher",
+                        reason="گزینه‌ها واضح‌اند."),
+            CouncilVote(session_id=sid, agent_id="researcher",
+                        agent_name="پژوهشگر", choice="specialist",
+                        reason="پیش‌فروش ریسک را کم می‌کند."),
+            CouncilVote(session_id=sid, agent_id="analyst",
+                        agent_name="تحلیلگر", choice="specialist",
+                        reason="فروش مستقیم بهتر است."),
+            CouncilVote(session_id=sid, agent_id="specialist",
+                        agent_name="عضو متخصص", choice="manager",
+                        reason="معیارها کلی‌اند."),
+        ]
+        agents = orchestrator.resolve_agents([])
+        summary = orchestrator._fallback_summary(db, sid, votes, agents)
+    finally:
+        db.close()
+    assert "نکته تخصصی" in summary["bestSolution"], summary["bestSolution"]
+    assert "تحلیل گزینه‌ها" not in summary["bestSolution"]
+
+
+def test_fallback_summary_tie_goes_to_chair_choice(
+        db_session, session_factory, monkeypatch):
+    """Fix 4 (defect 1): 1-1 tie between specialist and researcher;
+    the chair voted researcher, so the fallback names the
+    researcher's words — the same rule _voting applies when it
+    breaks a tie (live session e820d876's fallback ignored the
+    tie-break and named votes[0])."""
+    monkeypatch.setattr(orchestrator, "SessionLocal", session_factory)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        FakeChain(), max_rounds=1)
+    db = session_factory()
+    try:
+        _seed_discussion(db, sid)
+        votes = [
+            CouncilVote(session_id=sid, agent_id="chair",
+                        agent_name="رئیس شورا", choice="researcher",
+                        reason="گزینه‌ها واضح‌اند."),
+            CouncilVote(session_id=sid, agent_id="manager",
+                        agent_name="مدیر کل", choice="specialist",
+                        reason="عملی‌ترین است."),
+        ]
+        agents = orchestrator.resolve_agents([])
+        summary = orchestrator._fallback_summary(db, sid, votes, agents)
+    finally:
+        db.close()
+    assert "گزینه‌ها" in summary["bestSolution"], summary["bestSolution"]
+    assert "نکته تخصصی" not in summary["bestSolution"]
+
+
+def test_fallback_end_to_end_names_vote_winner(
+        db_session, session_factory, monkeypatch):
+    """Fix 4 (defect 1, end to end): a full run whose votes land
+    3-1-1-1 and whose summary calls always return prose (so the
+    session falls back) must still name the vote winner — the
+    specialist — in the summary AND in the final thread message."""
+    chain = FakeChain(tally_3111_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert len(votes) == 6
+    tally = {}
+    for v in votes:
+        tally[v.choice] = tally.get(v.choice, 0) + 1
+    assert tally == {"specialist": 3, "analyst": 1, "researcher": 1,
+                     "manager": 1}, tally
+    assert "نکته تخصصی" in summary["bestSolution"], summary["bestSolution"]
+    assert "تحلیل گزینه‌ها" not in summary["bestSolution"]
+    final = next(m for m in msgs if m.type == "final")
+    assert "نکته تخصصی" in final.content
+
+
+# The app's manager prompt (council_store.dart _managerPrompt,
+# abridged to the conflicting instruction): it tells the manager to
+# write the final summary as 8 numbered Persian sections — prose,
+# not JSON. That is the exact shape that sank the model summary in
+# all three live sessions.
+_APP_MANAGER_PROMPT = (
+    "تو «مدیر کل» شورای مشاوره هوش مصنوعی هستی. بالاترین مرجع "
+    "جمع‌بندی در شورا تویی.\n\n"
+    "جمع‌بندی نهایی را در دقیقاً ۸ بخش بنویس:\n"
+    "۱) تصمیم نهایی\n۲) استدلال\n۳) گزینه‌های ردشده و چرا رد شدند\n"
+    "۴) اختلاف‌نظرهای باقی‌مانده\n۵) ریسک‌ها\n۶) گام‌های اجرا\n"
+    "۷) مجری، ناظر و رئیس جلسه\n"
+    "۸) مواردی که هنوز به تصمیم کاربر نیاز دارند\n")
+
+
+def test_summary_prose_format_overridden_to_json(
+        db_session, session_factory, monkeypatch):
+    """Fix 4 (defect 2, parse): the live failing shape — with the
+    manager carrying the app's 8-section prose prompt, the model
+    answered the summary in prose and _parse_summary_json found no
+    JSON (sessions 798a834f, e820d876, 2967201d all fell back). The
+    summary call now carries a system override that sets the role
+    format aside and demands only the 8-key JSON, so the model
+    summary lands. The handler returns prose unless the override
+    marker is in the prompt."""
+    chain = FakeChain(prose_summary_handler)
+    specs = [
+        {"id": "council-agent-manager", "name": "مدیر کل",
+         "role": "manager", "systemPrompt": _APP_MANAGER_PROMPT},
+        "chair", "supervisor", "researcher", "analyst", "specialist",
+    ]
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1, agent_ids=specs)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert summary["research"] == "یافته‌های پژوهش"
+    assert summary["research"] != ("جمع‌بندی خودکار از متن جلسه "
+                                   "(مدل در دسترس نبود).")
+    assert len(votes) == 6
+    assert summary["bestSolution"] == "راه‌حل الف"
+
+
+def test_summary_uses_compact_context_within_budget(
+        db_session, session_factory, monkeypatch):
+    """Fix 4 (defect 2, budget): live session 798a834f spent 25,054
+    tokens on a 20,000 budget and fell back. Measured before the fix
+    (realistic profile, budget 20000): review prompt 9,793 chars /
+    3,411 tokens, summary prompt 10,830 chars / 4,438 tokens, total
+    20,220. With compact review + summary contexts (stances + votes
+    + review verdict) the same profile completes with a model summary
+    inside the budget: review ~3,600 chars, summary ~4,800 chars,
+    total ~15,200 — leaving room for a summary retry if the first
+    JSON fails to parse."""
+    prompts = []
+
+    def recording_handler(prompt, call_index):
+        prompts.append(prompt)
+        return realistic_token_handler(prompt, call_index)
+
+    chain = FakeChain(recording_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1, token_budget=20000)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert summary["research"] != ("جمع‌بندی خودکار از متن جلسه "
+                                   "(مدل در دسترس نبود).")
+    assert "یافته‌های پژوهش" in summary["research"]
+    assert len(votes) == 6
+    assert s.tokens_used <= s.token_budget, (
+        f"tokens {s.tokens_used} over budget 20000")
+    summary_prompts = [p for p in prompts if "فقط به‌صورت JSON" in p]
+    assert len(summary_prompts) == 1  # no retry needed
+    assert len(summary_prompts[0]) < 6000, (
+        f"summary prompt {len(summary_prompts[0])} chars")
+    assert "دور 1]:" not in summary_prompts[0]  # no full transcript
+    assert "نقد ناظر ارشد" in summary_prompts[0]  # review verdict kept
+    review_prompts = [p for p in prompts if "بازبینی کن" in p]
+    assert len(review_prompts) == 1
+    assert len(review_prompts[0]) < 5000, (
+        f"review prompt {len(review_prompts[0])} chars")
+    assert "دور 1]:" not in review_prompts[0]

@@ -241,3 +241,83 @@ def realistic_token_handler(prompt, call_index):
     tin = max(1, len(prompt) // 3)
     tout = max(1, len(text) // 3)
     return text, tin, tout
+
+
+def prose_summary_handler(prompt, call_index):
+    """The live failing shape (sessions 798a834f, e820d876,
+    2967201d): the manager's system prompt tells it to write the
+    summary as 8 numbered Persian sections, so the model answers
+    in PROSE instead of JSON. This handler models that: a summary
+    call returns the prose 8-section summary UNLESS the prompt
+    carries the summary-mode override ("فقط JSON معتبر"), in which
+    case it returns valid JSON. Discussion/vote/review turns behave
+    like default_handler."""
+    import json
+    if "فقط به‌صورت JSON" in prompt:
+        if "فقط JSON معتبر" in prompt:
+            return default_handler(prompt, call_index)
+        prose = ("تصمیم نهایی: شروع با فروشگاه‌ساز آماده.\n"
+                 "استدلال: هزینه کم و راه‌اندازی سریع دارد.\n"
+                 "گزینه‌های ردشده: فروشگاه اختصاصی، به دلیل هزینه بالا رد شد.\n"
+                 "اختلاف‌نظرها: پژوهشگر بر فروش مستقیم تأکید دارد.\n"
+                 "ریسک‌ها: وابستگی به پلتفرم و هزینه تبلیغات.\n"
+                 "گام‌های اجرا: انتخاب پلتفرم، ثبت محصول، تبلیغات.\n"
+                 "مجری، ناظر و رئیس جلسه: مجری عضو متخصص است.\n"
+                 "موارد نیازمند تصمیم کاربر: انتخاب نهایی پلتفرم.")
+        return prose, 200, 100
+    if "رأی بده" in prompt:
+        # Vote by NAME: the app's agents have council-agent-* ids,
+        # so the default handler's bare-id votes ("manager") would
+        # not parse against "council-agent-manager". Real models
+        # vote by name; the fake does the same here.
+        if "«مدیر کل»" in prompt:
+            return "رأی: رئیس شورا\nدلیل: رئیس شورا بهترین مجری است.", 100, 50
+        return "رأی: مدیر کل\nدلیل: مدیر کل بهترین مجری است.", 100, 50
+    return default_handler(prompt, call_index)
+
+
+def tally_3111_handler(prompt, call_index):
+    """Votes land 3-1-1-1 (live session 798a834f's tally): specialist
+    3 (chair, researcher, analyst), analyst 1 (manager), researcher
+    1 (supervisor), manager 1 (specialist). Discussion turns carry
+    distinct words per agent so the fallback's bestSolution is
+    identifiable. Summary calls always return the manager's prose
+    format (both attempts), so the session falls back and the
+    fallback winner rule is exercised end to end."""
+    if "فقط به‌صورت JSON" in prompt:
+        prose = ("تصمیم نهایی: شروع با فروشگاه‌ساز آماده.\n"
+                 "استدلال: هزینه کم و راه‌اندازی سریع دارد.\n"
+                 "گزینه‌های ردشده: فروشگاه اختصاصی، به دلیل هزینه بالا رد شد.\n"
+                 "اختلاف‌نظرها: پژوهشگر بر فروش مستقیم تأکید دارد.\n"
+                 "ریسک‌ها: وابستگی به پلتفرم.\n"
+                 "گام‌های اجرا: انتخاب پلتفرم و ثبت محصول.\n"
+                 "مجری: عضو متخصص.\n"
+                 "موارد نیازمند تصمیم کاربر: انتخاب نهایی پلتفرم.")
+        return prose, 200, 100
+    if "رأی بده" in prompt:
+        votes = {
+            "مدیر کل": "analyst",
+            "رئیس شورا": "specialist",
+            "ناظر ارشد": "researcher",
+            "پژوهشگر": "specialist",
+            "تحلیلگر": "specialist",
+            "عضو متخصص": "manager",
+        }
+        for role, choice in votes.items():
+            if f"«{role}»" in prompt:
+                return f"رأی: {choice}\nدلیل: مناسب‌ترین است.", 100, 50
+        return "رأی: manager\nدلیل: پیش‌فرض.", 100, 50
+    if "بازبینی کن" in prompt:
+        return "نقد ناظر: موردی نیست.", 100, 50
+    discussion = {
+        "«مدیر کل»": "معیار تصمیم: هزینه و سرعت راه‌اندازی.",
+        "«رئیس شورا»": "موضوع: راه‌اندازی فروشگاه اینترنتی صنایع دستی.",
+        "«ناظر ارشد»": "معیارها: شناخت بازار هدف و ریسک‌های قابل‌بررسی.",
+        "«پژوهشگر»": "گزینه‌ها: فروشگاه‌ساز آماده یا فروشگاه اختصاصی.",
+        "«تحلیلگر»": "تحلیل گزینه‌ها: جدول هزینه و زمان برای سه پلتفرم.",
+        "«عضو متخصص»": "نکته تخصصی: فروش مستقیم از اینستاگرام با پیش‌فروش، ریسک موجودی را کم می‌کند.",
+    }
+    for marker, text in discussion.items():
+        if marker in prompt:
+            return text, 100, 50
+    return "تحلیل من: گزینه الف بهتر است چون ساده‌تر است.", 100, 50
