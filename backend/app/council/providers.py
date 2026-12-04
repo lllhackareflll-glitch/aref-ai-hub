@@ -478,7 +478,8 @@ class ProviderChain:
         raise last_error or ProviderError("server", f"{spec['name']}: no model worked")
 
     @staticmethod
-    def _raise_for_status(resp: httpx.Response, provider: str):
+    def _raise_for_status(resp: httpx.Response, provider: str,
+                          path: str | None = None):
         if resp.status_code < 400:
             return
         if resp.status_code == 429:
@@ -492,7 +493,20 @@ class ProviderChain:
         if resp.status_code in (401, 403):
             raise ProviderError("auth", f"{provider}: HTTP {resp.status_code}")
         if resp.status_code == 404:
-            err = ProviderError("server", f"{provider}: model not found (HTTP 404)")
+            # Diagnostic: keep the provider's error body (truncated) so
+            # the real cause (unknown model vs key/project/access) is
+            # visible instead of a bare "model not found". `path`
+            # labels which endpoint shape failed (e.g. "gemini-openai"
+            # vs "gemini-native"). The body is the provider's error
+            # JSON — it never contains our API key.
+            label = f"{provider}-{path}" if path else provider
+            try:
+                body = (resp.text or "").strip()
+            except Exception:
+                body = ""
+            detail = f": {body[:300]}" if body else ""
+            err = ProviderError(
+                "server", f"{label}: model not found (HTTP 404){detail}")
             err.status = 404
             raise err
         raise ProviderError("server", f"{provider}: HTTP {resp.status_code}")
@@ -503,7 +517,8 @@ class ProviderChain:
         tout = usage.get("completion_tokens") or estimate_tokens(out_text)
         return tin, tout
 
-    def _call_openai(self, spec, key, model, messages, max_tokens) -> Completion:
+    def _call_openai(self, spec, key, model, messages, max_tokens,
+                     error_path: str | None = None) -> Completion:
         prompt_text = "\n".join(m.get("content", "") for m in messages)
         headers = {"Authorization": f"Bearer {key}"}
         if spec["name"] == "openrouter":
@@ -518,7 +533,7 @@ class ProviderChain:
             )
         except httpx.HTTPError as exc:
             raise ProviderError("network", f"{spec['name']}: {exc}") from exc
-        self._raise_for_status(resp, spec["name"])
+        self._raise_for_status(resp, spec["name"], error_path)
         data = resp.json()
         try:
             text = data["choices"][0]["message"]["content"] or ""
@@ -532,7 +547,8 @@ class ProviderChain:
         try:
             return self._call_openai(
                 {**spec, "base_url": f"{spec['base_url']}/openai",
-                 "name": "gemini"}, key, model, messages, max_tokens)
+                 "name": "gemini"}, key, model, messages, max_tokens,
+                error_path="openai")
         except ProviderError as exc:
             if getattr(exc, "status", None) != 404 and "404" not in str(exc):
                 raise
@@ -551,7 +567,7 @@ class ProviderChain:
             )
         except httpx.HTTPError as exc:
             raise ProviderError("network", f"gemini: {exc}") from exc
-        self._raise_for_status(resp, "gemini")
+        self._raise_for_status(resp, "gemini", "native")
         data = resp.json()
         try:
             parts = data["candidates"][0]["content"]["parts"]
