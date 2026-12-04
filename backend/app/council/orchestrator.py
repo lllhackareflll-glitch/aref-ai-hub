@@ -191,11 +191,46 @@ def parse_vote(text: str, agents: list[dict]) -> str | None:
     for a in agents:
         if raw == a["id"] or raw == a["name"]:
             return a["id"]
+        # The app's ids are council-agent-<role>; a model voting the
+        # bare role ("manager") means that agent (a bare-id vote
+        # against a council-agent-* roster parsed to None and the
+        # vote was lost as an abstain). The chair's app id is
+        # council-agent-chief, so the role name ("chair") matches too.
+        if raw and (raw == a["id"].removeprefix("council-agent-")
+                    or raw == a.get("role")):
+            return a["id"]
     # Partial name match (e.g. "مدیر" for "مدیر کل").
     for a in agents:
         if raw and (raw in a["name"] or a["name"] in raw):
             return a["id"]
     return None
+
+
+def _vote_winner(votes, agents=None) -> str | None:
+    """The vote-count winner: the choice with the most votes. On a
+    tie the chair's vote decides (the same rule _voting applies when
+    it breaks a tie); if the chair did not vote for a tied choice,
+    the alphabetically first tied choice wins. None when there are
+    no votes. Single source of truth for the winner — _voting and
+    _fallback_summary must never disagree about who won (live
+    session 798a834f: the fallback used votes[0].choice, so it
+    named the analyst although the specialist won 3-1-1-1)."""
+    if not votes:
+        return None
+    counts: dict[str, int] = {}
+    for v in votes:
+        counts[v.choice] = counts.get(v.choice, 0) + 1
+    top = max(counts.values())
+    tied = [c for c, n in counts.items() if n == top]
+    if len(tied) == 1:
+        return tied[0]
+    chair = next((a for a in (agents or []) if a.get("role") == "chair"),
+                 None)
+    chair_vote = next((v for v in votes
+                       if chair and v.agent_id == chair["id"]), None)
+    if chair_vote is not None and chair_vote.choice in tied:
+        return chair_vote.choice
+    return sorted(tied)[0]
 
 
 def _now():
@@ -502,26 +537,40 @@ class _Runner:
             # to the summary.
             supervisor = next((a for a in agents if a["role"] == "supervisor"),
                               None)
+            review_text = None
             if supervisor is not None and not self._fresh_agent_budget_stop(db):
                 session.current_round += 1
                 db.commit()
+                # Compact context (stances + votes), not the full
+                # transcript: the review judges positions and the
+                # result, and the full context (~3,400 input tokens
+                # in live session 798a834f) ate the reserve the
+                # summary needs.
+                review_context = self._review_context(db, session, agents,
+                                                      votes)
                 review = self._run_one_agent(
                     supervisor,
                     "به‌عنوان ناظر ارشد، رأی‌گیری و بحث را بازبینی کن: آیا خطا، "
                     "ریسک یا ضعف استدلال جا مانده؟ حداکثر یک دور نقد بنویس.",
-                    session.current_round)
+                    session.current_round,
+                    context_override=review_context)
+                if review is not None:
+                    review_text = review["content"]
                 if review is None and not self._fresh_agent_budget_stop(db):
-                    self._run_one_agent(
+                    retry = self._run_one_agent(
                         supervisor,
                         "تلاش دوباره — بازبینی کن: نقد ناظر ارشد را بنویس؛ "
                         "خطا، ریسک یا ضعف استدلال را مشخص کن. پاسخ خالی نده.",
-                        session.current_round)
+                        session.current_round,
+                        context_override=review_context)
+                    if retry is not None:
+                        review_text = retry["content"]
 
             db.expire_all()
             session = self._load(db)
             if session is None or session.status != "running":
                 return
-            self._summarize(db, session, agents, votes)
+            self._summarize(db, session, agents, votes, review_text)
         except Exception as exc:
             try:
                 db.rollback()
@@ -549,13 +598,17 @@ class _Runner:
         )
         return msg.content if msg else ""
 
-    def _compact_positions(self, db, session, agents) -> str:
+    def _compact_positions(self, db, session, agents,
+                           stance_chars: int = 150) -> str:
         """One-line stance per agent, for voting calls only. Voting with
         the full transcript burned ~3,500 input tokens PER vote call in
         the live session (the whole ~6,300-char discussion, in Persian,
         times 6 voters) — about 12,000 tokens to produce a single valid
         vote. A voter only needs each member's stance plus the request:
-        ~1,200 chars total instead of ~6,300."""
+        ~1,200 chars total instead of ~6,300. The review and the
+        summary reuse this with a longer stance (400 chars) — they
+        judge/write from the substance, and 400 keeps the analyst's
+        cost/time/risk numbers and the researcher's option list."""
         user_text = self._user_message(db)
         lines = [f"درخواست کاربر: {user_text[:300]}"]
         for agent in agents:
@@ -567,10 +620,41 @@ class _Runner:
                 .order_by(CouncilMessage.created_at.desc())
                 .first()
             )
-            stance = ((msg.content or "").strip().replace("\n", " ")[:150]
+            stance = ((msg.content or "").strip().replace("\n", " ")[:stance_chars]
                       if msg else "—")
             lines.append(f"{agent['name']} ({agent['id']}): {stance}")
         return "\n".join(lines)
+
+    def _review_context(self, db, session, agents, votes) -> str:
+        """Condensed discussion for the supervisor review: each
+        agent's stance (400 chars) plus the votes with reasons. The
+        review judges the discussion and the result — it needs the
+        positions and who voted for what, not the verbatim transcript
+        (~12,000 chars, ~3,400 input tokens for the review call alone
+        in live session 798a834f). The condensed form is ~2,500 chars
+        and leaves the summary its reserve inside a 20,000 budget."""
+        lines = [self._compact_positions(db, session, agents,
+                                         stance_chars=400)]
+        if votes:
+            vote_lines = "\n".join(
+                f"{v.agent_name} → {v.choice}: {v.reason}" for v in votes)
+            lines.append(f"رأی‌ها:\n{vote_lines}")
+        return "\n".join(lines)
+
+    def _summary_context(self, db, session, agents, votes,
+                         review_text: str | None = None) -> str:
+        """Condensed discussion for the model summary: review context
+        (stances + votes) plus the supervisor's review verdict, if one
+        was recorded — the summary's risks/confidence/dissent need the
+        reviewer's judgement on the result. Live session 798a834f's
+        summary call carried the full ~12,000-char transcript
+        (~3,600 input tokens); the condensed form is ~3,300 chars, so
+        a summary attempt — and its retry, if the first JSON fails to
+        parse — both fit inside the 20,000 budget."""
+        context = self._review_context(db, session, agents, votes)
+        if review_text and review_text.strip():
+            context += (f"\nنقد ناظر ارشد:\n{review_text.strip()[:800]}")
+        return context
 
     def _voting(self, db, session, agents):
         votes = []
@@ -661,10 +745,7 @@ class _Runner:
             tied = [c for c, n in counts.items() if n == top]
             if len(tied) > 1:
                 chair = next((a for a in agents if a["role"] == "chair"), None)
-                chair_vote = next((v for v in votes
-                                   if chair and v.agent_id == chair["id"]), None)
-                winner = (chair_vote.choice if chair_vote
-                          and chair_vote.choice in tied else sorted(tied)[0])
+                winner = _vote_winner(votes, agents)
                 _add_message(db, session.id, chair["id"] if chair else None,
                              chair["name"] if chair else "رئیس شورا",
                              "system",
@@ -673,11 +754,32 @@ class _Runner:
                 memory.remember(db, session.id, None, "tie_break", winner)
         return votes
 
-    def _summarize(self, db, session, agents, votes):
+    def _summarize(self, db, session, agents, votes, review_text=None):
         manager = next((a for a in agents if a["role"] == "manager"),
                        agents[0] if agents else None)
-        context = _context_text(db, self.session_id)
+        # Compact context (stances + votes + review verdict), NOT the
+        # full transcript: the full ~12,000-char context made one
+        # summary attempt ~4,400 tokens in the measured profile
+        # (~6,100 live with a real long answer), so a failed first
+        # attempt pushed the session over budget and the retry was
+        # refused. The condensed form is ~3,300 chars.
+        context = self._summary_context(db, session, agents, votes,
+                                        review_text)
         vote_text = ", ".join(f"{v.agent_name} → {v.choice}" for v in votes)
+        # Summary mode: the manager's role format must NOT override
+        # the JSON instruction — the app's manager prompt tells it to
+        # write the summary as ۸ numbered Persian sections, and the
+        # backend default format is «معیار تصمیم / نظر» prose. The
+        # model followed its system prompt in all three live sessions
+        # (798a834f, e820d876, 2967201d) and answered in prose, so
+        # _parse_summary_json found no JSON and the session fell back.
+        # Same fix class as the vote-mode override (Fix 2).
+        summary_system = (
+            "تو «مدیر کل» هستی و این نوبت فقط جمع‌بندی نهایی است؛ قالب "
+            "نقش خود را کنار بگذار و فقط JSON معتبر با همین ۸ کلید بنویس: "
+            "requestSummary, research, bestSolution, reasons, dissent, risks, "
+            "confidence, nextSteps. بدون متن اضافه، بدون بلوک کد، بدون "
+            "بخش‌های شماره‌دار فارسی.")
         summary = None
         if manager is not None and not _budget_stop(session):
             instruction = (
@@ -686,7 +788,8 @@ class _Runner:
                 "dissent, risks, confidence, nextSteps.\n"
                 "این جمع‌بندی یک سند تصمیم‌گیری حرفه‌ای است، نه چت: هر ۸ بخش را "
                 "کامل و پرمحتوا بنویس؛ هیچ بخشی خالی، تک‌کلمه‌ای یا کلی‌گویی "
-                "نباشد. اگر چیزی معلوم نیست، همان را بنویس، نه حدس.\n"
+                "نباشد. هر بخش را مختصر و کامل بنویس (۲–۴ جمله) تا جمع‌بندی "
+                "در سقف توکن جا شود. اگر چیزی معلوم نیست، همان را بنویس، نه حدس.\n"
                 "در dissent اختلاف‌نظرهای واقعی اعضا را دقیق بنویس؛ اگر مخالفتی بود "
                 "آن را حذف نکن. اگر مخالفتی نبود بنویس «مخالفت ثبت نشد».\n"
                 "در nextSteps قدم‌های اجرایی مشخص بنویس: هر قدم «چه کاری + چه کسی "
@@ -695,7 +798,8 @@ class _Runner:
                 "در confidence فقط یک سطح (بالا / متوسط / پایین) با یک جمله دلیل بنویس.\n"
                 f"رأی‌ها: {vote_text}")
             messages = self._agent_messages(manager, context, instruction,
-                                            session.current_round)
+                                            session.current_round,
+                                            system_override=summary_system)
             # is_summary=True: the summary may use the reserve — agent
             # turns already stopped at budget - reserve, so this call
             # is what the reserve was kept for.
@@ -725,7 +829,8 @@ class _Runner:
                     f"رأی‌ها: {vote_text}")
                 retry_messages = self._agent_messages(
                     manager, context, retry_instruction,
-                    session.current_round)
+                    session.current_round,
+                    system_override=summary_system)
                 retry_text = self._call_agent(
                     db, session, manager, retry_messages,
                     session.current_round,
@@ -733,7 +838,7 @@ class _Runner:
                 if retry_text:
                     summary = _parse_summary_json(retry_text)
         if summary is None:
-            summary = _fallback_summary(db, self.session_id, votes)
+            summary = _fallback_summary(db, self.session_id, votes, agents)
         session.summary_json = json.dumps(summary, ensure_ascii=False)
         session.status = "done"
         session.completed_at = _now()
@@ -754,7 +859,7 @@ class _Runner:
         """Hard stop at 100% of the token budget: partial summary, done."""
         votes = db.query(CouncilVote).filter(
             CouncilVote.session_id == session.id).all()
-        summary = _fallback_summary(db, self.session_id, votes,
+        summary = _fallback_summary(db, self.session_id, votes, agents,
                                     budget_exhausted=True)
         summary["risks"] = (summary.get("risks", "")
                             + " [بودجه توکن جلسه به پایان رسید؛ جمع‌بندی ناقص است.]").strip()
@@ -803,7 +908,7 @@ def _parse_summary_json(text: str) -> dict | None:
     return None
 
 
-def _fallback_summary(db, session_id: str, votes,
+def _fallback_summary(db, session_id: str, votes, agents=None,
                       budget_exhausted: bool = False) -> dict:
     """Last-resort summary when the manager's model call fails. No
     section is ever empty: risks, bestSolution, reasons and nextSteps
@@ -845,16 +950,21 @@ def _fallback_summary(db, session_id: str, votes,
     risks = ("\n".join(risk_lines) if risk_lines else
              "ریسک مشخصی در بحث ثبت نشد؛ پیش از اجرا ریسک‌های مالی و "
              "حقوقی را جداگانه بررسی کنید.")
-    # Best solution: the winning agent's own words, not just its name.
+    # Best solution: the WINNING agent's own words, not just its
+    # name — and the winner is the vote-count winner (chair tie-break),
+    # exactly like _voting decides. votes[0] is just whoever voted
+    # first (live session 798a834f: votes[0] was the analyst, so the
+    # fallback named the analyst although the specialist won 3-1-1-1).
     best = ""
-    if votes:
+    winner = _vote_winner(votes, agents)
+    if winner:
         winner_msgs = [m for m in agent_msgs
-                       if m.agent_id == votes[0].choice]
+                       if m.agent_id == winner]
         if winner_msgs:
             best = (f"{winner_msgs[-1].agent_name}: "
                     f"{(winner_msgs[-1].content or '')[:400]}")
         else:
-            best = votes[0].choice
+            best = winner
     if not best:
         manager_msgs = [m for m in agent_msgs if m.role == "manager"]
         best = ((manager_msgs[-1].content or "")[:400]
