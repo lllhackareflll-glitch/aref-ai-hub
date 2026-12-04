@@ -142,18 +142,24 @@ jobs:
               dep = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'"
           if flag not in s:
               marker = 'compileOptions {'
-              if marker not in s:
-                  print('No compileOptions block in ' + p, file=sys.stderr)
-                  sys.exit(1)
-              s = s.replace(marker, marker + '\n        ' + flag, 1)
+              if marker in s:
+                  s = s.replace(marker, marker + '\n        ' + flag, 1)
+              else:
+                  # No compileOptions block: add one right after android {.
+                  amarker = 'android {'
+                  if amarker not in s:
+                      print('No android block in ' + p, file=sys.stderr)
+                      sys.exit(1)
+                  s = s.replace(amarker, amarker + '\n    compileOptions {\n        ' + flag + '\n    }', 1)
           if 'desugar_jdk_libs' not in s:
               if 'dependencies {}' in s:
                   s = s.replace('dependencies {}', 'dependencies {\n    ' + dep + '\n}', 1)
               elif 'dependencies {' in s:
                   s = s.replace('dependencies {', 'dependencies {\n    ' + dep, 1)
               else:
-                  print('No dependencies block in ' + p, file=sys.stderr)
-                  sys.exit(1)
+                  # Flutter 3.35 template has no dependencies block at all:
+                  # append one at the end of the file (Android #58).
+                  s = s.rstrip() + '\n\ndependencies {\n    ' + dep + '\n}\n'
           open(p, 'w').write(s)
           s = open(p).read()
           if flag not in s or 'desugar_jdk_libs' not in s:
