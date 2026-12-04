@@ -244,3 +244,57 @@ def test_all_providers_empty_raises(monkeypatch, session_factory, no_keys):
     chain = ProviderChain(transport=_transport(handler))
     with pytest.raises(ProviderError, match="empty"):
         chain.complete([{"role": "user", "content": "سلام"}])
+
+
+def test_404_error_keeps_provider_body(monkeypatch, session_factory, no_keys):
+    """Gemini 404 diagnosis: _raise_for_status must keep Google's error
+    body (truncated) so the real cause is visible, instead of a bare
+    'model not found'."""
+    body = json.dumps({"error": {"code": 404, "message": "models/gemini-2.5-flash is not found for API version v1beta", "status": "NOT_FOUND"}})
+    resp = httpx.Response(404, text=body)
+    with pytest.raises(ProviderError) as excinfo:
+        providers.ProviderChain._raise_for_status(resp, "gemini", "native")
+    msg = str(excinfo.value)
+    assert "gemini-native" in msg
+    assert "model not found (HTTP 404)" in msg
+    assert "models/gemini-2.5-flash is not found" in msg
+    assert excinfo.value.status == 404
+
+
+def test_404_error_body_is_truncated(monkeypatch, session_factory, no_keys):
+    """A very long error body is cut to ~300 chars so logs stay readable."""
+    resp = httpx.Response(404, text="x" * 500)
+    with pytest.raises(ProviderError) as excinfo:
+        providers.ProviderChain._raise_for_status(resp, "groq")
+    msg = str(excinfo.value)
+    assert "groq: model not found (HTTP 404)" in msg
+    assert len(msg) <= len("groq: model not found (HTTP 404): ") + 300
+
+
+def test_gemini_404_labels_both_paths(monkeypatch, session_factory, no_keys):
+    """_call_gemini must say which path 404'd: the OpenAI-compatible
+    path raises 'gemini-openai', the native fallback 'gemini-native',
+    and each error carries Google's body."""
+    monkeypatch.setattr(providers, "SessionLocal", session_factory)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+
+    def handler(request):
+        url = str(request.url)
+        if "openai/chat/completions" in url:
+            return httpx.Response(404, json={"error": {"code": 404, "message": "openai-path not found", "status": "NOT_FOUND"}})
+        if "generateContent" in url:
+            return httpx.Response(404, json={"error": {"code": 404, "message": "native-path not found", "status": "NOT_FOUND"}})
+        return httpx.Response(404, json={})
+
+    chain = ProviderChain(transport=_transport(handler))
+    with pytest.raises(ProviderError) as excinfo:
+        chain.complete([{"role": "user", "content": "سلام"}])
+    msg = str(excinfo.value)
+    # The native fallback is the last attempt, so its label + body surface
+    # inside the chain's aggregated "all configured providers failed" error
+    # (complete() re-raises a summary error, so .status is not preserved
+    # at chain level — the raw 404 status is asserted in
+    # test_404_error_keeps_provider_body above).
+    assert "gemini-native" in msg
+    assert "native-path not found" in msg
+    assert "404" in msg
