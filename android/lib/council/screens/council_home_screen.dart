@@ -616,14 +616,18 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
       for (final a in _agents) a.id,
     };
     // Paid default: 1 round (the user may raise it to 5) and a
-    // 20,000-token budget. A complete 1-round session measures
-    // ~17,000 tokens (live test 2026-12-04), so the old 15,000
-    // default guaranteed an over-budget report; 20,000 fits a
-    // complete session while staying cheap. This does NOT change
-    // the CouncilSettings defaults (5 / 60000) or the settings
+    // 30,000-token budget. A complete 1-round session measures
+    // ~20,000 tokens BEFORE the summary and ~23,000 with it (live
+    // tests 2026-12-04: totals 20,220 / 20,227 / 21,001 at budget
+    // 20,000, and 23,241 at budget 30,000 with a real model
+    // summary). The old 20,000 default skipped the model summary
+    // whenever pre-summary usage passed 17,000 (the summary
+    // reserve gate) — the summary is the session's main output,
+    // so the default must fit it. This does NOT change the
+    // CouncilSettings defaults (5 / 60000) or the settings
     // sliders below.
     var rounds = 1;
-    var tokenBudget = 20000;
+    var tokenBudget = 30000;
     final created = await showDialog<CouncilSession>(
       context: context,
       builder: (context) => StatefulBuilder(
