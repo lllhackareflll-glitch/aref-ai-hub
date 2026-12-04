@@ -141,3 +141,103 @@ def small_token_handler(prompt, call_index):
     budget being exhausted first."""
     text, _, _ = default_handler(prompt, call_index)
     return text, 800, 200
+
+
+def empty_first_vote_handler(prompt, call_index):
+    """First vote attempt per agent comes back empty (live session
+    e820d876: 4 of 6 first vote attempts were empty); the retry
+    (marked ``تلاش دوباره``) gets a proper vote."""
+    if "رأی بده" in prompt and "تلاش دوباره" not in prompt:
+        return "", 100, 50
+    return default_handler(prompt, call_index)
+
+
+def always_empty_vote_handler(prompt, call_index):
+    """Every vote attempt (including retries) comes back empty: the
+    agent abstains after exactly one retry, and only system notes
+    are recorded — never an empty agent message."""
+    if "رأی بده" in prompt:
+        return "", 100, 50
+    return default_handler(prompt, call_index)
+
+
+def empty_first_review_handler(prompt, call_index):
+    """The supervisor review comes back empty on the first attempt;
+    the retry (marked ``تلاش دوباره``) gets a proper review."""
+    if "بازبینی کن" in prompt and "تلاش دوباره" not in prompt:
+        return "", 100, 50
+    return default_handler(prompt, call_index)
+
+
+def always_empty_review_handler(prompt, call_index):
+    """Every review attempt comes back empty: the review is retried
+    once, then skipped cleanly with only system notes — the session
+    still completes with a model summary."""
+    if "بازبینی کن" in prompt:
+        return "", 100, 50
+    return default_handler(prompt, call_index)
+
+
+def garbage_first_summary_handler(prompt, call_index):
+    """The first summary attempt returns unparsable text (truncated
+    JSON); the retry (marked ``تلاش دوباره``) returns valid JSON.
+    Reproduces live session e820d876, where the model summary call
+    ran but its output never parsed and the session silently fell
+    back to the auto-summary."""
+    if "فقط به‌صورت JSON" in prompt and "تلاش دوباره" not in prompt:
+        return '{"requestSummary": "ناقص", "research": ', 200, 100
+    return default_handler(prompt, call_index)
+
+
+def newlines_in_summary_handler(prompt, call_index):
+    """The summary JSON carries literal newlines inside string
+    values — the most common model JSON malformation, rejected by
+    strict json.loads but accepted by the lenient parse."""
+    if "فقط به‌صورت JSON" in prompt:
+        text = ('{\n"requestSummary": "درخواست تست",\n'
+                '"research": "یافته‌های پژوهش:\nخط اول\nخط دوم",\n'
+                '"bestSolution": "راه‌حل الف",\n'
+                '"reasons": "چون ساده و ارزان است",\n'
+                '"dissent": "مخالفت ثبت نشد",\n'
+                '"risks": "ریسک تاخیر",\n'
+                '"confidence": "بالا",\n'
+                '"nextSteps": "اجرای قدم اول"\n}')
+        return text, 200, 100
+    return default_handler(prompt, call_index)
+
+
+def realistic_token_handler(prompt, call_index):
+    """Live-session token profile (session e820d876, 1 round, budget
+    15000, total 16972): long Persian agent turns (400–2100 chars),
+    and tokens counted at ~3 chars/token — the measured live average
+    between Groq's real Persian tokenisation (~2 chars/token) and
+    the len//4 estimate used by some providers. Round 1 lands near
+    ~9k tokens, votes ~650 each, the summary ~4k — the tight regime
+    where the summary must still run instead of falling back.
+    Texts are realistic in size; only the token counting differs
+    from default_handler."""
+    import json
+    if "فقط به‌صورت JSON" in prompt:
+        summary = {
+            "requestSummary": "درخواست تست",
+            "research": ("یافته‌های پژوهش: " + "گزینه‌های فروشگاه‌ساز "
+                         "بررسی شد. " * 40),
+            "bestSolution": "راه‌حل الف: " + "شروع با پلتفرم آماده. " * 20,
+            "reasons": "چون ساده و ارزان است. " * 10,
+            "dissent": "مخالفت ثبت نشد",
+            "risks": "ریسک تاخیر و هزینه. " * 10,
+            "confidence": "بالا",
+            "nextSteps": "اجرای قدم اول. " * 10,
+        }
+        text = json.dumps(summary, ensure_ascii=False)
+    elif "رأی بده" in prompt:
+        text, _, _ = default_handler(prompt, call_index)
+    elif "بازبینی کن" in prompt:
+        text = ("نقد ناظر: " + "ریسک زمانی در نظر گرفته نشده است؛ "
+                "هزینه پنهان هم هست. " * 8)
+    else:
+        text = ("تحلیل من: " + "گزینه الف بهتر است چون ساده‌تر و "
+                "ارزان‌تر است. " * 30)
+    tin = max(1, len(prompt) // 3)
+    tout = max(1, len(text) // 3)
+    return text, tin, tout

@@ -173,3 +173,74 @@ def test_pollinations_prompt_never_in_url(monkeypatch, session_factory, no_keys)
     assert seen[0].method == "POST"
     assert "SECRET-PROMPT-XYZ" not in str(seen[0].url)
     assert "SECRET-PROMPT-XYZ" in seen[0].content.decode()
+
+
+def test_empty_response_fails_over_to_next_provider(
+        monkeypatch, session_factory, no_keys):
+    """Fix 3 (defect A): a provider that answers HTTP 200 with empty
+    content is a failed inference, not a success. Live session
+    e820d876: Groq's gpt-oss returned empty content for 4 of 6 vote
+    calls (a reasoning model can spend its whole max_tokens budget
+    on reasoning), and the chain returned the empty completion as if
+    it had succeeded. The chain must try the next model/provider
+    instead — and must record the prompt tokens the empty call did
+    spend."""
+    monkeypatch.setattr(providers, "SessionLocal", session_factory)
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+
+    def handler(request):
+        url = str(request.url)
+        if "groq" in url:
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": ""}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 0},
+            })
+        if "generativelanguage" in url:
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": "پاسخ جمینای"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            })
+        return httpx.Response(404, json={})
+
+    chain = ProviderChain(transport=_transport(handler))
+    out = chain.complete([{"role": "user", "content": "سلام"}])
+    assert out.provider == "gemini"
+    assert out.text == "پاسخ جمینای"
+    # All three Groq models were tried and came back empty; the
+    # prompt tokens they spent are recorded honestly.
+    groq_usage = providers.get_daily_usage("groq", db=session_factory())
+    assert groq_usage["requests"] == 3
+    # 3 x (100 prompt tokens + 1 token: completion_tokens 0 falls
+    # through to estimate_tokens("") == 1 in _openai_usage).
+    assert groq_usage["tokens"] == 303
+    gemini_usage = providers.get_daily_usage("gemini", db=session_factory())
+    assert gemini_usage["requests"] == 1
+    assert gemini_usage["tokens"] == 15
+
+
+def test_all_providers_empty_raises(monkeypatch, session_factory, no_keys):
+    """Fix 3 (defect A): when every configured provider returns an
+    empty response, the chain must raise an honest ProviderError —
+    never return a silent empty completion for the orchestrator to
+    mistake for a failure with no cause."""
+    monkeypatch.setattr(providers, "SessionLocal", session_factory)
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini")
+
+    def handler(request):
+        url = str(request.url)
+        if "groq" in url or "generativelanguage" in url:
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": "   "}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 0},
+            })
+        if "text.pollinations.ai" in url:
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": ""}}],
+            })
+        return httpx.Response(404, json={})
+
+    chain = ProviderChain(transport=_transport(handler))
+    with pytest.raises(ProviderError, match="empty"):
+        chain.complete([{"role": "user", "content": "سلام"}])

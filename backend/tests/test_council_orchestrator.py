@@ -4,10 +4,13 @@ import json
 from app.council import orchestrator
 from app.council.models import CouncilMessage, CouncilSession, CouncilVote
 from tests.fake_chain import (
-    FakeChain, always_garbage_vote_handler, big_token_handler,
-    consensus_handler, default_handler, empty_supervisor_handler,
-    failing_member_handler, garbage_first_vote_handler,
-    small_token_handler, tie_handler,
+    FakeChain, always_empty_review_handler, always_empty_vote_handler,
+    always_garbage_vote_handler, big_token_handler,
+    consensus_handler, default_handler, empty_first_review_handler,
+    empty_first_vote_handler, empty_supervisor_handler,
+    failing_member_handler, garbage_first_summary_handler,
+    garbage_first_vote_handler, newlines_in_summary_handler,
+    realistic_token_handler, small_token_handler, tie_handler,
 )
 
 
@@ -470,3 +473,175 @@ def test_voting_uses_compact_context(db_session, session_factory,
         assert "دور 1]:" not in p
         assert "درخواست کاربر" in p
         assert len(p) < 2500, f"vote prompt too long: {len(p)} chars"
+
+
+def test_empty_vote_retried_once_then_votes(
+        db_session, session_factory, monkeypatch):
+    """Fix 3 (defect A): live session e820d876 had 4 of 6 first vote
+    attempts come back empty, and the old code skipped the retry
+    entirely for empty turns (`msg is None` meant `continue` with no
+    vote and no abstain note). An empty first vote now flows into the
+    same one retry as an unparsable vote, and all six votes land."""
+    chain = FakeChain(empty_first_vote_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert len(votes) == 6
+    assert len([m for m in msgs if m.type == "vote"]) == 6
+    assert not any("رأی نداد" in (m.content or "") for m in msgs)
+    assert not any((m.content or "").strip() == "" for m in msgs)
+    # 6 round-1 turns + 12 vote attempts (6 first + 6 retry) +
+    # 1 review + 1 summary.
+    assert chain.calls == 20, f"chain calls: {chain.calls}"
+
+
+def test_always_empty_vote_abstains_after_one_retry(
+        db_session, session_factory, monkeypatch):
+    """Fix 3 (defect A): when even the retry comes back empty, the
+    agent abstains after exactly ONE retry — a system note is
+    recorded, no vote, no empty agent message, and the session still
+    completes with a model summary."""
+    chain = FakeChain(always_empty_vote_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert len(votes) == 0
+    assert not [m for m in msgs if m.type == "vote"]
+    abstains = [m for m in msgs if "رأی نداد" in (m.content or "")]
+    assert len(abstains) == 6
+    empty_notes = [m for m in msgs if "خالی بود" in (m.content or "")]
+    assert len(empty_notes) == 12  # first attempt + retry, per agent
+    assert not any((m.content or "").strip() == "" for m in msgs)
+    assert summary["research"] == "یافته‌های پژوهش"  # model summary
+    assert chain.calls == 20, f"chain calls: {chain.calls}"
+
+
+def test_budget_refused_vote_stays_silent(
+        db_session, session_factory, monkeypatch):
+    """Fix 3: a vote the budget refuses is NOT retried and gets NO
+    abstain note — the 80% warning already explains it, and 'رأی نداد'
+    would wrongly imply the agent was asked and failed. The tight
+    budget here lets round 1 + the reserve cut voting short, while
+    the model summary still runs."""
+    chain = FakeChain(small_token_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1, token_budget=10000)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert summary["research"] == "یافته‌های پژوهش"
+    # Voting was cut by the reserve (only the manager's vote fit in
+    # the existing reserve test); refused votes stay silent.
+    refused = 6 - len(votes)
+    assert refused >= 1
+    assert not any("رأی نداد" in (m.content or "") for m in msgs), (
+        "budget-refused votes must not produce abstain notes")
+
+
+def test_review_empty_retried_once(db_session, session_factory,
+                                   monkeypatch):
+    """Fix 3: live session e820d876's supervisor review came back
+    empty and was dropped with only a system note. An empty review
+    now gets one retry, and the review lands in the thread."""
+    chain = FakeChain(empty_first_review_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    reviews = [m for m in msgs if m.agent_id == "supervisor"
+               and m.type == "agent" and m.round > 1]
+    assert len(reviews) == 1
+    assert "نقد ناظر" in (reviews[0].content or "")
+    assert len(votes) == 6
+    assert chain.calls == 15, f"chain calls: {chain.calls}"
+
+
+def test_review_always_empty_skipped_cleanly(
+        db_session, session_factory, monkeypatch):
+    """Fix 3: when even the review retry comes back empty, the review
+    is skipped cleanly — two 'خالی بود' notes (first + retry), no
+    empty agent message, and the session still completes with a model
+    summary."""
+    chain = FakeChain(always_empty_review_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert not [m for m in msgs if m.agent_id == "supervisor"
+                and m.type == "agent" and m.round > 1]
+    empty_notes = [m for m in msgs
+                   if "پاسخ ناظر ارشد خالی بود" in (m.content or "")]
+    assert len(empty_notes) == 2
+    assert not any((m.content or "").strip() == "" for m in msgs)
+    assert summary["research"] == "یافته‌های پژوهش"
+    assert len(votes) == 6
+    assert chain.calls == 15, f"chain calls: {chain.calls}"
+
+
+def test_summary_unparsable_json_retried_once(
+        db_session, session_factory, monkeypatch):
+    """Fix 3 (defect B): live session e820d876's summary call ran and
+    its tokens were spent, yet the session fell back to the
+    auto-summary because the JSON never parsed — with no retry and no
+    record. An unparsable model summary now gets one retry with a
+    stricter instruction, and the model summary lands."""
+    chain = FakeChain(garbage_first_summary_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert summary["research"] == "یافته‌های پژوهش"
+    assert summary["research"] != ("جمع‌بندی خودکار از متن جلسه "
+                                   "(مدل در دسترس نبود).")
+    assert len(votes) == 6
+    # 6 round-1 + 6 votes + 1 review + 2 summary attempts.
+    assert chain.calls == 15, f"chain calls: {chain.calls}"
+
+
+def test_summary_lenient_parse_accepts_newlines_in_strings(
+        db_session, session_factory, monkeypatch):
+    """Fix 3 (defect B): the most common model JSON malformation is
+    literal newlines inside string values — rejected by strict
+    json.loads, accepted by the lenient parse. The first attempt
+    parses, so no retry is spent."""
+    chain = FakeChain(newlines_in_summary_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert "خط اول" in summary["research"]
+    assert "خط دوم" in summary["research"]
+    assert len(votes) == 6
+    # 6 round-1 + 6 votes + 1 review + 1 summary (no retry needed).
+    assert chain.calls == 14, f"chain calls: {chain.calls}"
+
+
+def test_realistic_token_profile_model_summary_runs(
+        db_session, session_factory, monkeypatch):
+    """Fix 3 (defect B): reproduces live session e820d876's token
+    profile — 1 round, budget 15000, long Persian turns, ~3
+    chars/token. The model summary must run (not the fallback) and
+    the session must complete, even though the tight budget cuts
+    some late votes via the reserve."""
+    chain = FakeChain(realistic_token_handler)
+    sid = _make_session(db_session, session_factory, monkeypatch,
+                        chain, max_rounds=1, token_budget=15000)
+    orchestrator.run_session(sid)
+    s, msgs, votes, summary = _reload(session_factory, sid)
+    assert s.status == "done"
+    assert summary is not None
+    assert summary["research"] != ("جمع‌بندی خودکار از متن جلسه "
+                                   "(مدل در دسترس نبود)."), (
+        "model summary must run at budget 15000 with realistic sizes")
+    assert "یافته‌های پژوهش" in summary["research"]
+    assert len(votes) >= 1  # voting may be cut short by the reserve
+    assert s.tokens_used >= 10000, (
+        f"realistic profile must materialise, got {s.tokens_used}")
