@@ -8,6 +8,8 @@ on:
       - "windows/**"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   exe:
     runs-on: windows-2022
@@ -95,7 +97,14 @@ jobs:
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "Inno Setup not found at $iscc" }
           & $iscc windows\installer.iss
-      - uses: actions/upload-artifact@v4
-        with:
-          name: aref-ai-hub-windows
-          path: windows/Output/*.exe
+      - name: Upload installer to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = Get-ChildItem windows/Output/*.exe | Select-Object -First 1
+          if (-not $exe) { throw "Installer exe not found in windows/Output" }
+          gh release view v1.1.54 *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create v1.1.54 --title "TurkBot 1.1.54" --notes "TurkBot 1.1.54 Android + Windows" }
+          gh release upload v1.1.54 $exe.FullName --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
