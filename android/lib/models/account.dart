@@ -89,7 +89,19 @@ class AgentAccount {
       {required bool desktopMode, required String url}) {
     if (desktopMode) return true;
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-    return host == 'web.whatsapp.com';
+    // Desktop UA for the messenger/webmail logins (1.1.54): with a
+    // mobile WebView UA, WhatsApp Web refuses to load, Telegram
+    // Web serves a cut-down page, and Google sign-in is blocked
+    // as an embedded webview (disallowed_useragent). A desktop UA
+    // makes these logins behave like a computer browser.
+    const desktopHosts = {
+      'web.whatsapp.com',
+      'web.telegram.org',
+      'mail.google.com',
+      'accounts.google.com',
+      'www.instagram.com',
+    };
+    return desktopHosts.contains(host);
   }
 
   /// Stable, isolated browser-profile name for this account.

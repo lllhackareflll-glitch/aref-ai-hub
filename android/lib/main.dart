@@ -88,6 +88,10 @@ Future<void> main() async {
     );
     _pendingNotificationLaunch =
         await OsNotificationService.consumeLaunchTarget();
+    // 1.1.54: ask for the notification permission at startup
+    // (every launch until granted), not only when the first
+    // notification happens to be created.
+    unawaited(OsNotificationService.ensurePermission());
   } catch (_) {
     // OS notifications stay off; in-app notifications unaffected.
   }

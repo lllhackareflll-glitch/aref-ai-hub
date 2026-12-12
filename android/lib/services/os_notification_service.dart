@@ -139,6 +139,25 @@ class OsNotificationService {
             osNotificationBackgroundResponse,
       );
       _initialized = ok ?? false;
+      if (_initialized) {
+        // Create the high-importance channel up front (1.1.54):
+        // without an explicit channel the first notification can
+        // land silent/low on some OEM skins.
+        await _plugin
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>()
+            ?.createNotificationChannel(
+              const AndroidNotificationChannel(
+                'turkbot_events',
+                'رویدادها',
+                description:
+                    'پاسخ ایجنت‌ها، پایان جلسه شورا، اعلان‌ها و رویدادهای لایسنس و پشتیبان',
+                importance: Importance.high,
+                playSound: true,
+                enableVibration: true,
+              ),
+            );
+      }
     } catch (_) {
       _initialized = false;
     }
@@ -188,8 +207,10 @@ class OsNotificationService {
       var status = await Permission.notification.status;
       if (status.isGranted) return true;
       if (status.isPermanentlyDenied) return false;
-      final asked = await _storage.read(key: _askedPermissionKey);
-      if (asked == 'true') return false;
+      // 1.1.54: ask on every launch until granted. The old
+      // ask-once-ever rule meant one dismissed prompt = no phone
+      // notifications forever, which is exactly what the user
+      // reported («از هیچ اپی نوتیف نمیاد»).
       await _storage.write(key: _askedPermissionKey, value: 'true');
       status = await Permission.notification.request();
       return status.isGranted;
@@ -224,6 +245,10 @@ class OsNotificationService {
   /// hook main.dart wires up — never call the plugin before
   /// [init] (the [_initialized] guard handles that).
   static Future<void> showForNotification(AppNotification n) async {
+    if (Platform.isWindows) {
+      await _showWindowsToast(n);
+      return;
+    }
     if (!Platform.isAndroid || !_initialized) return;
     try {
       if (!await isEnabled) return;
@@ -269,6 +294,36 @@ class OsNotificationService {
         notificationDetails: NotificationDetails(android: details),
         payload: target.toPayload(),
       );
+    } catch (_) {}
+  }
+
+  /// Windows toast (1.1.54) via the WinRT toast API through
+  /// PowerShell. Best-effort: unpackaged apps may be refused by
+  /// Windows, in which case the in-app centre still holds the
+  /// entry. Title/body are passed via environment variables so
+  /// no quoting/injection issue exists.
+  static Future<void> _showWindowsToast(AppNotification n) async {
+    try {
+      if (!await isEnabled) return;
+      final title =
+          n.accountName.trim().isEmpty ? 'TurkBot' : n.accountName.trim();
+      const script = r'''
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$esc = { param($s) [System.Security.SecurityElement]::Escape($s) }
+$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$(& $esc $env:TURKBOT_NOTIF_TITLE)</text><text>$(& $esc $env:TURKBOT_NOTIF_BODY)</text></binding></visual></toast>")
+$toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('TurkBot').Show($toast)
+''';
+      await Process.run(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        environment: {
+          'TURKBOT_NOTIF_TITLE': title,
+          'TURKBOT_NOTIF_BODY': n.body,
+        },
+      ).timeout(const Duration(seconds: 10));
     } catch (_) {}
   }
 

@@ -18,6 +18,7 @@ import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../services/vpn_guard_service.dart';
 import '../services/workspace_capture_service.dart';
+import '../widgets/agent_lock_gate.dart';
 
 /// No user-agent override (D20): the app used to send a hard-coded
 /// `Chrome/131.0.0.0` + `Pixel 8` UA while "pretending to be a
@@ -1593,6 +1594,14 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
 
   @override
   Widget build(BuildContext context) {
+    return AgentLockGate(
+      accountId: widget.account.id,
+      accountName: widget.account.displayName,
+      child: _buildBrowser(context),
+    );
+  }
+
+  Widget _buildBrowser(BuildContext context) {
     return PopScope(
       canPop: false,
       onPopInvoked: (didPop) {

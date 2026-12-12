@@ -49,7 +49,12 @@ void main() {
       expect(
         AgentAccount.needsDesktopUserAgent(
             desktopMode: false, url: 'https://web.telegram.org/'),
-        isFalse,
+        isTrue,
+      );
+      expect(
+        AgentAccount.needsDesktopUserAgent(
+            desktopMode: false, url: 'https://accounts.google.com/'),
+        isTrue,
       );
     });
   });

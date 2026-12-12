@@ -15,6 +15,7 @@ import '../services/os_notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
+import '../widgets/agent_lock_gate.dart';
 import '../widgets/service_avatar.dart';
 import 'account_dialogs.dart';
 import 'announcements_screen.dart';
@@ -631,6 +632,13 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         break;
       case 'unread':
         await _updateAccount(_account.copyWith(unread: !_account.unread));
+        break;
+      case 'agent_lock':
+        await showAgentPinDialog(
+          context,
+          accountId: _account.id,
+          accountName: _account.displayName,
+        );
         break;
       case 'edit':
         await _editProfile();
@@ -1265,6 +1273,10 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
                     _account.unread ? 'خوانده‌شده' : 'علامت خوانده‌نشده'),
               ),
               const PopupMenuItem(
+                value: 'agent_lock',
+                child: Text('قفل رمز ۴ رقمی این ایجنت'),
+              ),
+              const PopupMenuItem(
                 value: 'edit',
                 child: Text('ویرایش پروفایل'),
               ),
@@ -1896,6 +1908,14 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return AgentLockGate(
+      accountId: _account.id,
+      accountName: _account.displayName,
+      child: _buildChat(context),
+    );
+  }
+
+  Widget _buildChat(BuildContext context) {
     return Scaffold(
       body: Container(
         decoration:
