@@ -11,7 +11,11 @@ import 'backup_screen.dart';
 /// restore offer appears ([BackupService.maybeOfferRestore]):
 /// that is the first-login-after-reinstall flow (C4).
 class AccountScreen extends StatefulWidget {
-  const AccountScreen({super.key});
+  /// Gate mode (1.1.55): shown before entry until the user
+  /// registers/logs in with email + password.
+  final bool gateMode;
+  final VoidCallback? onSignedIn;
+  const AccountScreen({super.key, this.gateMode = false, this.onSignedIn});
 
   @override
   State<AccountScreen> createState() => _AccountScreenState();
@@ -76,6 +80,7 @@ class _AccountScreenState extends State<AccountScreen> {
             : 'وارد شدید — $signedEmail';
       });
       await _refresh();
+      if (widget.gateMode) widget.onSignedIn?.call();
       // First login after reinstall: offer the server restore
       // when this install has no local data yet (C4).
       final restore = await BackupService.maybeOfferRestore(context);
@@ -111,7 +116,11 @@ class _AccountScreenState extends State<AccountScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        appBar: AppBar(title: const Text('حساب پشتیبان')),
+        appBar: AppBar(
+            title: Text(widget.gateMode
+                ? 'ثبت‌نام / ورود با ایمیل'
+                : 'حساب پشتیبان')),
+        automaticallyImplyLeading: !widget.gateMode,
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(

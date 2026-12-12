@@ -30,6 +30,7 @@ import 'services/trial_service.dart';
 import 'services/windows_tray_service.dart';
 import 'widgets/app_lock_gate.dart';
 import 'widgets/background_sync_host.dart';
+import 'widgets/email_auth_gate.dart';
 import 'widgets/terms_gate.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
@@ -314,7 +315,9 @@ class ArefAiHubApp extends StatelessWidget {
       // Terms acceptance first (phone equivalent of the Windows
       // installer «قبول قوانین» checkbox), then app password.
       home: const TermsGate(
-          child: AppLockGate(child: BackgroundSyncHost(child: _RootGate()))),
+          child: EmailAuthGate(
+              child: AppLockGate(
+                  child: BackgroundSyncHost(child: _RootGate())))),
     );
   }
 }
@@ -566,14 +569,18 @@ class _RootGateState extends State<_RootGate> {
         ),
       );
     }
-    return LicenseScreen(
-      onActivated: _check,
-      // A trial user who opened the license screen from the banner
-      // can go back to use the remaining trial time; a user whose
-      // trial is over has no way back without a license.
-      onBack: _trialActive
-          ? () => setState(() => _showLicense = false)
-          : null,
+    if (_showLicense) {
+      return LicenseScreen(
+        onActivated: _check,
+        onBack: () => setState(() => _showLicense = false),
+      );
+    }
+    // 1.1.55: plan/free time ended — NO blocking license page.
+    // The user enters, sees own work/data/settings and can buy/
+    // renew; paid features stay disabled until renewal.
+    return MessengerScreen(
+      expiredMode: true,
+      onGoToLicense: () => setState(() => _showLicense = true),
     );
   }
 }

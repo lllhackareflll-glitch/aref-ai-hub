@@ -88,11 +88,17 @@ class MessengerScreen extends StatefulWidget {
   final VoidCallback? onTrialExpired;
   final VoidCallback? onGoToLicense;
 
+  /// 1.1.55: plan/free time ended. App opens normally (own
+  /// work/data/settings/subscription visible) but paid
+  /// features/actions are disabled until renewal.
+  final bool expiredMode;
+
   const MessengerScreen({
     super.key,
     this.trialMode = false,
     this.onTrialExpired,
     this.onGoToLicense,
+    this.expiredMode = false,
   });
 
   @override
@@ -659,6 +665,11 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// Open a section page only after its own PIN (if set).
   Future<void> _openSection(
       String id, String title, Widget page) async {
+    const freeSections = {'settings', 'guide', 'notifications', 'notes'};
+    if (widget.expiredMode && !freeSections.contains(id)) {
+      _expiredBlocked();
+      return;
+    }
     if (!await _unlockSection(id, title)) return;
     if (mounted) _pushAndReload(page);
   }
@@ -1009,7 +1020,37 @@ class _MessengerScreenState extends State<MessengerScreen>
     );
   }
 
+  bool _expiredBlocked() {
+    if (!widget.expiredMode) return false;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('اشتراک تمام شده است'),
+          content: const Text(
+              'کارها و داده‌هایت سر جایش است و تنظیمات باز است؛ برای استفاده از اپ‌ها و ایجنت‌ها اشتراک را تمدید کن.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('بعداً'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.onGoToLicense?.call();
+              },
+              child: const Text('تمدید اشتراک'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return true;
+  }
+
   Future<void> _selectAgent(AgentAccount a) async {
+    if (_expiredBlocked()) return;
     if (a.unread) {
       final updated = a.copyWith(unread: false);
       // SHARED A: check the save; on failure say so and do NOT
@@ -1060,6 +1101,7 @@ class _MessengerScreenState extends State<MessengerScreen>
   }
 
   Future<void> _selectConference(ConferenceRoom r) async {
+    if (_expiredBlocked()) return;
     if (_isWide) {
       setState(() {
         _selectedConferenceId = r.id;
@@ -3740,6 +3782,27 @@ class _MessengerScreenState extends State<MessengerScreen>
               const BoxDecoration(gradient: PurpleStyle.pageGradient),
           child: Scaffold(
             backgroundColor: Colors.transparent,
+            bottomNavigationBar: widget.expiredMode
+                ? Container(
+                    color: const Color(0xFF4A3600),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 8),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'اشتراک تمام شده — داده‌ها و تنظیمات باز است؛ امکانات پولی غیرفعال است.',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        ElevatedButton(
+                          onPressed: widget.onGoToLicense,
+                          child: const Text('تمدید اشتراک'),
+                        ),
+                      ],
+                    ),
+                  )
+                : null,
             body: SafeArea(
               child: wide
                   ? Row(
