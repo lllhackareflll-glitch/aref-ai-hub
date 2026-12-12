@@ -26,6 +26,7 @@ import '../services/reminder_service.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
 import '../services/trial_service.dart';
+import '../services/update_service.dart';
 import '../services/vault_service.dart';
 import '../widgets/agent_lock_gate.dart';
 import '../widgets/editable_avatar.dart';
@@ -2225,6 +2226,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 );
               },
             ),
+        ]),
+        _card([
+          _title('به‌روزرسانی'),
+          _note('نسخه فعلی: ${UpdateService.currentVersion}'),
+          _navRow(
+            title: 'بررسی به‌روزرسانی',
+            subtitle: 'آخرین نسخه آنلاین بررسی می‌شود؛ اگر جدیدتر باشد دانلودش باز می‌شود.',
+            onTap: () async {
+              final info = await UpdateService.check();
+              if (!mounted) return;
+              if (info == null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                      content: Text('برنامه به‌روز است.')),
+                );
+                return;
+              }
+              await launchUrl(Uri.parse(info.url),
+                  mode: LaunchMode.externalApplication);
+            },
+          ),
         ]),
         _card([
           _title('مرکز تأییدها'),

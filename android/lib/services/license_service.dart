@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
 
 import 'device_id_service.dart';
 import 'notification_service.dart';
@@ -340,10 +342,62 @@ class LicenseService {
     return validate(stored);
   }
 
-  /// True when a stored key exists and is valid and not expired.
+  /// True when a stored key exists and is valid and not expired,
+  /// or an auto-activated entitlement (below) is still valid.
   Future<bool> hasValidLicense() async {
     final result = await storedLicense();
-    return result != null && result.valid && !result.expired;
+    if (result != null && result.valid && !result.expired) return true;
+    return _autoEntitlementValid();
+  }
+
+  static const _autoKey = 'turkbot_auto_license';
+
+  Future<bool> _autoEntitlementValid() async {
+    try {
+      final raw = await _storage.read(key: _autoKey);
+      if (raw == null || raw.isEmpty) return false;
+      final data = jsonDecode(raw);
+      if (data is! Map || data['active'] != true) return false;
+      final expiry = DateTime.tryParse('${data['expires_at'] ?? ''}');
+      if (expiry == null) return '${data['plan']}' == '9';
+      return expiry.isAfter(DateTime.now());
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Auto-activation (1.1.55): the bot publishes a hashed
+  /// activation record at turkbot/activations/<sha256(email|
+  /// device)>.json when a license is issued (and also sends the
+  /// TB key to the buyer). On login/start the app looks its own
+  /// record up by email+device and applies the entitlement
+  /// automatically — no key typing. Manual TB entry remains as
+  /// fallback in the license screen. Returns true when applied.
+  Future<bool> tryAutoActivate(String? email) async {
+    try {
+      final e = (email ?? '').trim().toLowerCase();
+      if (e.isEmpty) return false;
+      final device = await _deviceId();
+      final binding = sha256.convert(utf8.encode('$e|$device')).toString();
+      final url =
+          'https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/turkbot/activations/$binding.json'
+          '?t=${DateTime.now().millisecondsSinceEpoch}';
+      final res = await http
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return false;
+      final data = jsonDecode(res.body);
+      if (data is! Map || data['active'] != true) return false;
+      if ('${data['binding']}' != binding) return false;
+      if ('${data['email_sha256']}' !=
+          sha256.convert(utf8.encode(e)).toString()) return false;
+      if ('${data['device_sha256']}' !=
+          sha256.convert(utf8.encode(device)).toString()) return false;
+      await _storage.write(key: _autoKey, value: jsonEncode(data));
+      return _autoEntitlementValid();
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Item 5: warn once when the stored license is about to

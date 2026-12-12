@@ -11,6 +11,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   http: ^1.2.2
+  crypto: ^3.0.6
   # webview_all replaces webview_flutter: it is API-compatible with it
   # AND adds named browser profiles (WebViewProfile). A named profile
   # owns its own cookies, localStorage, IndexedDB and cache, so two

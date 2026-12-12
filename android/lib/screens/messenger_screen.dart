@@ -36,6 +36,7 @@ import '../widgets/section_image.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
 import '../services/trial_service.dart';
+import '../services/update_service.dart';
 import '../widgets/agent_lock_gate.dart';
 import '../widgets/animated_menu_card.dart';
 import '../widgets/service_avatar.dart';
@@ -300,6 +301,7 @@ class _MessengerScreenState extends State<MessengerScreen>
     _loadAnnouncement();
     _loadSectionConfig();
     if (widget.trialMode) _startTrialTimer();
+    _checkUpdate();
   }
 
   @override
@@ -1017,6 +1019,22 @@ class _MessengerScreenState extends State<MessengerScreen>
         ),
         Expanded(child: _homeView()),
       ],
+    );
+  }
+
+  Future<void> _checkUpdate() async {
+    final info = await UpdateService.check();
+    if (info == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('نسخه جدید TurkBot ${info.version} آماده است.'),
+        duration: const Duration(seconds: 12),
+        action: SnackBarAction(
+          label: 'به‌روزرسانی',
+          onPressed: () => launchUrl(Uri.parse(info.url),
+              mode: LaunchMode.externalApplication),
+        ),
+      ),
     );
   }
 

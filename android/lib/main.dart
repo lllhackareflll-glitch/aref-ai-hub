@@ -18,6 +18,7 @@ import 'screens/license_screen.dart';
 import 'screens/messenger_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/api_client.dart';
+import 'services/account_service.dart';
 import 'services/backup_service.dart';
 import 'services/confirmation_service.dart';
 import 'services/license_service.dart';
@@ -412,6 +413,7 @@ class _RootGateState extends State<_RootGate> {
     bool positiveResult = false;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
+        await _license.tryAutoActivate(await AccountService().currentEmail);
         licensed = await _license.hasValidLicense().timeout(
               const Duration(seconds: 10),
               onTimeout: () => throw TimeoutException('license check'),
