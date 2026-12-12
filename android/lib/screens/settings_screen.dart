@@ -17,6 +17,7 @@ import '../services/geo_spoof_service.dart';
 import '../services/import_export_service.dart';
 import '../services/license_service.dart';
 import '../services/os_notification_service.dart';
+import '../widgets/background_sync_host.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../services/remote_config_service.dart';
@@ -2192,6 +2193,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
               );
             },
           ),
+          FutureBuilder<bool>(
+            future: BackgroundSyncHost.isEnabled(),
+            builder: (context, snap) {
+              return _switchRow(
+                title: 'همگام‌سازی پس‌زمینه همه اپ‌ها و ایجنت‌ها',
+                subtitle:
+                    'همه حساب‌های واردشده (واتساپ، تلگرام، اینستاگرام، ایجنت‌ها و...) از شروع برنامه در پس‌زمینه باز می‌مانند و پیام جدید بدون ورود به هر بخش با صدا اعلان می‌شود. تغییرش از اجرای بعدی برنامه اعمال می‌شود.',
+                value: snap.data ?? true,
+                onChanged: (v) async {
+                  await BackgroundSyncHost.setEnabled(v);
+                  refresh();
+                },
+              );
+            },
+          ),
+          if (Platform.isWindows)
+            FutureBuilder<bool>(
+              future: BackgroundSyncHost.autostartEnabled(),
+              builder: (context, snap) {
+                return _switchRow(
+                  title: 'اجرای خودکار با روشن شدن ویندوز',
+                  subtitle:
+                      'TurkBot با ورود به ویندوز خودش باز می‌شود تا همگام‌سازی و اعلان‌ها همیشه فعال باشند. بستن پنجره آن را به سینی سیستم می‌برد و در پس‌زمینه می‌ماند.',
+                  value: snap.data ?? false,
+                  onChanged: (v) async {
+                    await BackgroundSyncHost.setAutostart(v);
+                    refresh();
+                  },
+                );
+              },
+            ),
         ]),
         _card([
           _note(

@@ -26,7 +26,9 @@ import 'services/os_notification_target.dart';
 import 'services/proxy_service.dart';
 import 'services/agent_lock_service.dart';
 import 'services/trial_service.dart';
+import 'services/windows_tray_service.dart';
 import 'widgets/app_lock_gate.dart';
+import 'widgets/background_sync_host.dart';
 import 'widgets/terms_gate.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
@@ -57,6 +59,7 @@ Future<void> Function()? _rerunRootGateCheck;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await WindowsTrayService.init();
   // Launch-time council auto-activation (Item 1a). Best-effort
   // and never blocks startup: any failure is silent and the
   // manual CB- field in the council section stays the fallback.
@@ -304,7 +307,8 @@ class ArefAiHubApp extends StatelessWidget {
       // license/trial root gate.
       // Terms acceptance first (phone equivalent of the Windows
       // installer «قبول قوانین» checkbox), then app password.
-      home: const TermsGate(child: AppLockGate(child: _RootGate())),
+      home: const TermsGate(
+          child: AppLockGate(child: BackgroundSyncHost(child: _RootGate()))),
     );
   }
 }

@@ -148,6 +148,28 @@ class OsNotificationService {
       );
       _initialized = ok ?? false;
       if (_initialized) {
+        // 1.1.55 keep-alive: ongoing low-importance notification
+        // so Android is less likely to kill background sync and
+        // the user can see TurkBot is watching for messages.
+        try {
+          await _plugin.show(
+            id: 990001,
+            title: 'TurkBot فعال است',
+            body: 'پیام‌های جدید همه اپ‌ها و ایجنت‌ها در پس‌زمینه بررسی می‌شود.',
+            notificationDetails: const NotificationDetails(
+              android: AndroidNotificationDetails(
+                'turkbot_keepalive',
+                'همگام‌سازی پس‌زمینه',
+                importance: Importance.low,
+                priority: Priority.low,
+                ongoing: true,
+                autoCancel: false,
+                playSound: false,
+                enableVibration: false,
+              ),
+            ),
+          );
+        } catch (_) {}
         // Create the high-importance channel up front (1.1.54):
         // without an explicit channel the first notification can
         // land silent/low on some OEM skins.
