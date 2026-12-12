@@ -1363,6 +1363,8 @@ class _MessengerScreenState extends State<MessengerScreen>
 
   Future<void> _showAgentMenu(AgentAccount a, Offset pos) async {
     final size = MediaQuery.of(context).size;
+    final hasLock = await AgentLockService().hasPin(a.id);
+    if (!mounted) return;
     final value = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
@@ -1380,6 +1382,12 @@ class _MessengerScreenState extends State<MessengerScreen>
           value: 'unread',
           child:
               Text(a.unread ? 'خوانده‌شده' : 'علامت خوانده‌نشده'),
+        ),
+        PopupMenuItem(
+          value: 'lock',
+          child: Text(hasLock
+              ? '🔒 تغییر یا برداشتن قفل اپ'
+              : '🔒 قفل کردن اپ'),
         ),
         const PopupMenuItem(
           value: 'edit',
@@ -1414,6 +1422,14 @@ class _MessengerScreenState extends State<MessengerScreen>
         break;
       case 'unread':
         await api.updateAccount(a.copyWith(unread: !a.unread));
+        await _load();
+        break;
+      case 'lock':
+        await showAgentPinDialog(
+          context,
+          accountId: a.id,
+          accountName: a.displayName,
+        );
         await _load();
         break;
       case 'edit':

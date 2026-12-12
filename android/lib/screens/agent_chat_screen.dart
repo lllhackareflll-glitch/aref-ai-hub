@@ -1274,7 +1274,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
               ),
               const PopupMenuItem(
                 value: 'agent_lock',
-                child: Text('قفل رمز ۴ رقمی این ایجنت'),
+                child: Text('🔒 قفل کردن اپ'),
               ),
               const PopupMenuItem(
                 value: 'edit',

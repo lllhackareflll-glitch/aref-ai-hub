@@ -7,6 +7,7 @@ import '../services/api_client.dart';
 import '../services/app_icon_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
+import '../widgets/agent_lock_gate.dart';
 import '../widgets/service_avatar.dart';
 import 'account_dialogs.dart';
 import 'agent_chat_screen.dart';
@@ -395,6 +396,12 @@ class _AppsScreenState extends State<AppsScreen> {
           onSelected: (value) async {
             if (value == 'open') {
               _openAccount(account);
+            } else if (value == 'lock') {
+              await showAgentPinDialog(
+                context,
+                accountId: account.id,
+                accountName: account.displayName,
+              );
             } else if (value == 'edit') {
               await _editAccount(account);
             } else if (value == 'disconnect') {
@@ -407,6 +414,10 @@ class _AppsScreenState extends State<AppsScreen> {
             PopupMenuItem(
               value: 'open',
               child: Text('باز کردن'),
+            ),
+            PopupMenuItem(
+              value: 'lock',
+              child: Text('🔒 قفل کردن اپ'),
             ),
             PopupMenuItem(
               value: 'edit',
