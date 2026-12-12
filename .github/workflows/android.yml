@@ -28,6 +28,25 @@ jobs:
         working-directory: android
         run: |
           sed -i 's/android:label="[^"]*"/android:label="TurkBot"/' android/app/src/main/AndroidManifest.xml
+      - name: Use FlutterFragmentActivity for fingerprint (local_auth)
+        working-directory: android
+        run: |
+          python3 << 'EOF'
+          import glob, sys
+          files = glob.glob('android/app/src/main/kotlin/**/MainActivity.kt', recursive=True)
+          if not files:
+              print('MainActivity.kt not found', file=sys.stderr); sys.exit(1)
+          p = files[0]
+          s = open(p).read()
+          s = s.replace('import io.flutter.embedding.android.FlutterActivity',
+                        'import io.flutter.embedding.android.FlutterFragmentActivity')
+          s = s.replace(': FlutterActivity()', ': FlutterFragmentActivity()')
+          open(p, 'w').write(s)
+          s = open(p).read()
+          if 'FlutterFragmentActivity' not in s:
+              print('FragmentActivity patch did not apply', file=sys.stderr); sys.exit(1)
+          print('MainActivity now FlutterFragmentActivity: ' + p)
+          EOF
       - name: Ensure permissions in Android manifest
         working-directory: android
         run: |
@@ -58,7 +77,7 @@ jobs:
           #   delivered to a site.
           #   WRITE_EXTERNAL_STORAGE — deprecated (no-op since API 29);
           #   downloads use the system save dialog (SAF).
-          perms = ['INTERNET', 'RECORD_AUDIO', 'CAMERA', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES']
+          perms = ['INTERNET', 'RECORD_AUDIO', 'CAMERA', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'USE_BIOMETRIC']
           # Anchor on the <manifest> opening tag, which always exists.
           # The Flutter template puts INTERNET only in the debug/profile
           # manifests, so the old step anchored its insert on the
