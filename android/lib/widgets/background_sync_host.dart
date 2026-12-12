@@ -7,6 +7,7 @@ import 'package:webview_all/webview_all.dart';
 
 import '../models/account.dart';
 import '../services/api_client.dart';
+import '../services/confirmation_service.dart';
 import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
@@ -108,7 +109,8 @@ class _BgView {
   _BgView(this.account);
 }
 
-class _BackgroundSyncHostState extends State<BackgroundSyncHost> {
+class _BackgroundSyncHostState extends State<BackgroundSyncHost>
+    with WidgetsBindingObserver {
   final List<_BgView> _views = [];
   Timer? _timer;
   bool _started = false;
@@ -116,7 +118,33 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _start();
+  }
+
+  /// Returning from an external browser confirmation/login:
+  /// reload every hidden account view so its session/login
+  /// state refreshes inside TurkBot, and mark pending
+  /// confirmations refreshed in the centre.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    () async {
+      final n = await ConfirmationService().markRefreshed();
+      if (n == 0) return;
+      for (final v in _views) {
+        try {
+          await v.controller?.reload();
+        } catch (_) {}
+      }
+      await NotificationService().add(AppNotification(
+        id: newId('notif-confirm'),
+        accountId: 'system',
+        accountName: 'مرکز تأییدها',
+        body: '$n تأیید خارجی بررسی و وضعیت ورودها داخل برنامه به‌روز شد.',
+        createdAt: DateTime.now(),
+      ));
+    }();
   }
 
   Future<void> _start() async {
@@ -225,6 +253,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     for (final v in _views) {
       final session = v.session;

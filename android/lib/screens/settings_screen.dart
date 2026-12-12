@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/agent_lock_service.dart';
+import '../services/confirmation_service.dart';
 import '../services/app_icon_service.dart';
 import '../services/api_client.dart';
 import '../services/department_service.dart';
@@ -2224,6 +2225,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 );
               },
             ),
+        ]),
+        _card([
+          _title('مرکز تأییدها'),
+          _note(
+              'تأیید یا ورودی که در مرورگر خارجی انجام بدهی اینجا ثبت می‌شود؛ با برگشت به برنامه، وضعیت ورود همه حساب‌ها داخل TurkBot به‌روز می‌شود.'),
+          FutureBuilder<List<ConfirmationItem>>(
+            future: ConfirmationService().list(),
+            builder: (context, snap) {
+              final items = snap.data ?? const <ConfirmationItem>[];
+              if (items.isEmpty) {
+                return _note('هنوز تأیید خارجی ثبت نشده است.');
+              }
+              return Column(
+                children: [
+                  for (final item in items.take(10))
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        item.status == 'done'
+                            ? Icons.check_circle
+                            : item.status == 'refreshed'
+                                ? Icons.refresh
+                                : Icons.hourglass_top,
+                        color: PurpleStyle.accent,
+                      ),
+                      title: Text(item.title,
+                          style:
+                              const TextStyle(color: Colors.white)),
+                      subtitle: Text(
+                        item.status == 'done'
+                            ? 'تأیید شده و داخل برنامه ثبت است'
+                            : item.status == 'refreshed'
+                                ? 'برگشتی؛ وضعیت ورود داخل برنامه به‌روز شد — اگر درست است تأیید کن'
+                                : 'در انتظار برگشت از مرورگر خارجی',
+                        style: const TextStyle(
+                            color: PurpleStyle.labelText,
+                            fontSize: 12),
+                      ),
+                      trailing: item.status == 'done'
+                          ? null
+                          : TextButton(
+                              onPressed: () async {
+                                await ConfirmationService()
+                                    .markDone(item.id);
+                                refresh();
+                              },
+                              child: const Text('تأیید شد'),
+                            ),
+                    ),
+                ],
+              );
+            },
+          ),
         ]),
         _card([
           _note(

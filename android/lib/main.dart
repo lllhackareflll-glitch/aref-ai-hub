@@ -19,6 +19,7 @@ import 'screens/messenger_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/api_client.dart';
 import 'services/backup_service.dart';
+import 'services/confirmation_service.dart';
 import 'services/license_service.dart';
 import 'services/notification_service.dart';
 import 'services/os_notification_service.dart';
@@ -57,9 +58,14 @@ OsNotificationLaunch? _pendingNotificationLaunch;
 /// screen).
 Future<void> Function()? _rerunRootGateCheck;
 
-Future<void> main() async {
+Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
   await WindowsTrayService.init();
+  for (final a in args) {
+    if (a.startsWith('turkbot://')) {
+      await ConfirmationService().handleDeepLink(a);
+    }
+  }
   // Launch-time council auto-activation (Item 1a). Best-effort
   // and never blocks startup: any failure is silent and the
   // manual CB- field in the council section stays the fallback.

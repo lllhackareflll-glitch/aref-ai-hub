@@ -8,6 +8,7 @@ import 'package:flutter_custom_tabs/flutter_custom_tabs.dart' as custom_tabs;
 import 'package:url_launcher/url_launcher.dart';
 import '../models/account.dart';
 import 'browser_choice.dart';
+import 'confirmation_service.dart';
 import 'provider_urls.dart';
 import 'settings_service.dart';
 import 'vpn_guard_service.dart';
@@ -81,6 +82,7 @@ Future<bool> openInChromeProfile(String url, String profileName) async {
 /// everywhere else.
 Future<void> openInChrome(String url, {String? profileName}) async {
   if (url.isEmpty) return;
+  await ConfirmationService().addPending('تأیید در مرورگر خارجی', url);
   if (defaultTargetPlatform == TargetPlatform.android) {
     try {
       await custom_tabs.launchUrl(Uri.parse(url));

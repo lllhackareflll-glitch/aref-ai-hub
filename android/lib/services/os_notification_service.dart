@@ -361,6 +361,14 @@ New-Item -Path $nkey -Force | Out-Null
 if ($null -eq (Get-ItemProperty -Path $nkey -Name 'Enabled' -ErrorAction SilentlyContinue)) {
   Set-ItemProperty -Path $nkey -Name 'Enabled' -Value 1 -Type DWord
 }
+if ($exe) {
+  $proto = 'HKCU:\Software\Classes\turkbot'
+  New-Item -Path $proto -Force | Out-Null
+  Set-ItemProperty -Path $proto -Name '(Default)' -Value 'URL:TurkBot Protocol'
+  Set-ItemProperty -Path $proto -Name 'URL Protocol' -Value ''
+  New-Item -Path "$proto\shell\open\command" -Force | Out-Null
+  Set-ItemProperty -Path "$proto\shell\open\command" -Name '(Default)' -Value ('"' + $exe + '" "%1"')
+}
 if ($exe -and (Test-Path $exe)) {
   $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\TurkBot.lnk'
   if (-not (Test-Path $lnk)) {
