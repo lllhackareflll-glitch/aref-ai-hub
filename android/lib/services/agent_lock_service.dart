@@ -91,12 +91,25 @@ class AgentLockService {
       key: _key(accountId),
       value: '$salt:${hashPin(pin, salt)}',
     );
+    if (accountId == appLockId) {
+      try {
+        await _storage.delete(key: _appPasswordSkippedKey);
+      } catch (_) {}
+    }
     markUnlocked(accountId);
   }
 
   Future<void> removePin(String accountId) async {
     await _storage.delete(key: _key(accountId));
     await _storage.delete(key: _recoveryKey(accountId));
+    if (accountId == appLockId) {
+      // Removing the app password in Settings must not force
+      // the first-run create screen on the next launch.
+      try {
+        await _storage.write(
+            key: _appPasswordSkippedKey, value: 'true');
+      } catch (_) {}
+    }
     markUnlocked(accountId);
   }
 
@@ -179,6 +192,28 @@ class AgentLockService {
   }
 
   Future<bool> hasAppPassword() => hasPin(appLockId);
+
+  static const _appPasswordSkippedKey =
+      'turkbot_app_password_skipped';
+
+  /// 1.1.55: first-run «رد شدن» — no app password gate; the
+  /// user can set one later in Settings > قفل و رمزها.
+  Future<bool> appPasswordSkipped() async {
+    try {
+      return await _storage.read(key: _appPasswordSkippedKey) ==
+          'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> skipAppPassword() async {
+    try {
+      await _storage.write(
+          key: _appPasswordSkippedKey, value: 'true');
+    } catch (_) {}
+    markUnlocked(appLockId);
+  }
 
   Future<void> createAppPassword(
     String pin, {

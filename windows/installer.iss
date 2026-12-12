@@ -8,12 +8,12 @@
 ; if the file is missing.
 [Setup]
 AppName=TurkBot
-AppVersion=1.1.54
+AppVersion=1.1.55
 AppId={{62C80506-4E5E-4590-A333-F227742F28CE}}
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\TurkBot
 DefaultGroupName=TurkBot
-OutputBaseFilename=TurkBot-Setup-1.1.54
+OutputBaseFilename=TurkBot-Setup-1.1.55
 Compression=lzma
 SolidCompression=yes
 LicenseFile=TERMS_FA.txt
@@ -22,8 +22,20 @@ WizardStyle=modern
 Source: "..\android\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs
 Source: "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 [Icons]
-Name: "{group}\TurkBot"; Filename: "{app}\aref_ai_hub.exe"
-Name: "{autodesktop}\TurkBot"; Filename: "{app}\aref_ai_hub.exe"
+; AppUserModelID on the Start Menu shortcut is what registers
+; TurkBot as a toast sender in Windows Notifications settings
+; (without it CreateToastNotifier is silently dropped and no
+; TurkBot entry appears in Notifications & actions).
+Name: "{group}\TurkBot"; Filename: "{app}\aref_ai_hub.exe"; AppUserModelID: "Aref.TurkBot"
+Name: "{autodesktop}\TurkBot"; Filename: "{app}\aref_ai_hub.exe"; AppUserModelID: "Aref.TurkBot"
+[Registry]
+; Unpackaged-app toast registration (1.1.55): DisplayName/IconUri
+; under Classes\AppUserModelId + an Enabled entry (only if the
+; user has not already chosen) so TurkBot shows up in
+; Settings > Notifications with banners + sounds on.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Aref.TurkBot"; ValueType: string; ValueName: "DisplayName"; ValueData: "TurkBot"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Aref.TurkBot"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\aref_ai_hub.exe"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Aref.TurkBot"; ValueType: dword; ValueName: "Enabled"; ValueData: 1; Flags: createvalueifdoesntexist uninsdeletekey
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime..."; Flags: waituntilterminated; Check: not IsWebView2Installed()
 Filename: "{app}\aref_ai_hub.exe"; Description: "Run TurkBot"; Flags: postinstall nowait

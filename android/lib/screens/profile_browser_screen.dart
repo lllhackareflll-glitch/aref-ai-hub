@@ -14,7 +14,9 @@ import '../services/api_client.dart';
 import '../services/browser_launcher.dart';
 import '../services/extension_service.dart';
 import '../services/geo_spoof_service.dart';
+import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
+import '../services/safe_decode.dart';
 import '../services/provider_urls.dart';
 import '../services/vpn_guard_service.dart';
 import '../services/workspace_capture_service.dart';
@@ -181,6 +183,12 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// silently lost.
   Timer? _prefillTimer;
   int _prefillAttempts = 0;
+  /// 1.1.55 WhatsApp Web unread watcher: while this workspace
+  /// is open (app running, even minimized on Windows) poll the
+  /// page title unread count — WhatsApp Web sets "(3) WhatsApp"
+  /// — and raise a notification (toast + sound) on an increase.
+  Timer? _whatsappUnreadTimer;
+  int? _whatsappUnreadCount;
 
   /// §1: the URL the one-time capture already ran for. The
   /// enter-capture fires once per page (onPageFinished), not on
@@ -274,6 +282,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     _urlFieldController.text = _url;
     _pendingPrefill = widget.initialMessage;
     _init();
+    _startWhatsappUnreadWatcher();
   }
 
   /// Finding 39: geo/WebRTC settings changed while the browser is
@@ -292,6 +301,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     _clearLoadTimer();
     _vpnRecheckTimer?.cancel();
     _prefillTimer?.cancel();
+    _whatsappUnreadTimer?.cancel();
     _urlFieldController.dispose();
     _urlFieldFocus.dispose();
     // Remove the widget first, then close the session, then the
@@ -1083,6 +1093,42 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     } catch (_) {
       return 'missed';
     }
+  }
+
+
+  void _startWhatsappUnreadWatcher() {
+    final slug = widget.account.providerSlug;
+    if (slug != 'whatsapp' && !_url.contains('web.whatsapp.com')) return;
+    _whatsappUnreadTimer =
+        Timer.periodic(const Duration(seconds: 5), (_) async {
+      final controller = _controller;
+      if (controller == null || _vpnBlocked) return;
+      try {
+        final result = await controller
+            .runJavaScriptReturningResult(
+                "(function(){return document.title||'';})()")
+            .timeout(const Duration(seconds: 4));
+        final title = result.toString().replaceAll('"', '');
+        final m = RegExp(r'^\((\d+)\)').firstMatch(title.trim());
+        final count = m == null ? 0 : int.parse(m.group(1)!);
+        final prev = _whatsappUnreadCount;
+        _whatsappUnreadCount = count;
+        // First read only sets the baseline; an increase is a
+        // new incoming message -> in-app entry + OS toast/sound
+        // via the NotificationService hook wired in main.dart.
+        if (prev != null && count > prev) {
+          await NotificationService().add(AppNotification(
+            id: newId('notif-wa'),
+            accountId: widget.account.id,
+            accountName: widget.account.displayName.trim().isEmpty
+                ? 'واتساپ'
+                : widget.account.displayName.trim(),
+            body: 'پیام جدید در واتساپ (${count - prev} پیام خوانده‌نشدهٔ تازه)',
+            createdAt: DateTime.now(),
+          ));
+        }
+      } catch (_) {}
+    });
   }
 
   /// §1: one-time capture of the chat, right now. Silent on every

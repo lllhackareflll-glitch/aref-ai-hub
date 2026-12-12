@@ -1,7 +1,7 @@
 name: aref_ai_hub
 description: AREF AI HUB — multi-account AI workspace (Android)
 publish_to: "none"
-version: 1.1.54+54
+version: 1.1.55+55
 environment:
   sdk: ">=3.4.0 <4.0.0"
   flutter: ">=3.22.0"

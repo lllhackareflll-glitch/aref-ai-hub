@@ -2164,14 +2164,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
             builder: (context, snap) {
               final enabled = snap.data ?? true;
               return _switchRow(
-                title: 'اعلان سیستمی (اندروید)',
+                title: 'اعلان سیستمی',
                 subtitle:
-                    'رویدادها (پاسخ ایجنت، پایان جلسه شورا، لایسنس، پشتیبان) در نوار اعلان اندروید هم نشان داده می‌شود.',
+                    'پیام واتساپ، پاسخ ایجنت و رویدادها با صدا در اعلان سیستم (ویندوز/اندروید) نشان داده می‌شود.',
                 value: enabled,
                 onChanged: (v) async {
                   await OsNotificationService.setEnabled(v);
                   refresh();
                 },
+              );
+            },
+          ),
+          _navRow(
+            title: 'ارسال اعلان آزمایشی',
+            subtitle:
+                'یک اعلان با صدا می‌فرستد تا مطمئن شوی اعلان TurkBot در ویندوز/گوشی فعال است.',
+            onTap: () async {
+              final ok =
+                  await OsNotificationService.showTestNotification();
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(ok
+                      ? 'اعلان آزمایشی فرستاده شد.'
+                      : 'ارسال اعلان آزمایشی انجام نشد.'),
+                ),
               );
             },
           ),

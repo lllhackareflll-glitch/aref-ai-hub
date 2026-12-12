@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'notification_service.dart';
+import 'safe_decode.dart';
 import 'os_notification_target.dart';
 import 'thread_service.dart';
 
@@ -125,6 +126,13 @@ class OsNotificationService {
   static Future<void> init({
     required void Function(OsNotificationAction action) onAction,
   }) async {
+    if (Platform.isWindows) {
+      // 1.1.55: register the toast sender (AUMID) at startup so
+      // TurkBot appears in Windows Notifications settings even
+      // for a portable/old install without the new shortcut.
+      await registerWindows();
+      return;
+    }
     if (!Platform.isAndroid) return;
     if (_initialized) return;
     _onAction = onAction;
@@ -202,6 +210,7 @@ class OsNotificationService {
   /// system settings instead. Returns true when OS notifications
   /// may be shown. Never throws.
   static Future<bool> ensurePermission() async {
+    if (Platform.isWindows) { await registerWindows(); return true; }
     if (!Platform.isAndroid) return false;
     try {
       var status = await Permission.notification.status;
@@ -284,6 +293,8 @@ class OsNotificationService {
             'پاسخ ایجنت‌ها، پایان جلسه شورا، اعلان‌ها و رویدادهای لایسنس و پشتیبان',
         importance: Importance.high,
         priority: Priority.high,
+        playSound: true,
+        enableVibration: true,
         styleInformation: BigTextStyleInformation(n.body),
         actions: actions,
       );
@@ -297,34 +308,117 @@ class OsNotificationService {
     } catch (_) {}
   }
 
-  /// Windows toast (1.1.54) via the WinRT toast API through
-  /// PowerShell. Best-effort: unpackaged apps may be refused by
-  /// Windows, in which case the in-app centre still holds the
-  /// entry. Title/body are passed via environment variables so
-  /// no quoting/injection issue exists.
+  /// Windows AppUserModelID (1.1.55). MUST match the installer's
+  /// Start Menu shortcut AppUserModelID and the registry key
+  /// below — CreateToastNotifier with an unregistered name
+  /// ('TurkBot', the 1.1.54 bug) is silently dropped by Windows
+  /// and never appears in Notifications & actions.
+  static const windowsAppUserModelId = 'Aref.TurkBot';
+
+  static bool _windowsRegistered = false;
+
+  /// Self-register the toast sender on Windows: registry
+  /// DisplayName/IconUri under Classes\AppUserModelId, an
+  /// Enabled=1 entry in Notifications\Settings only when the
+  /// user has not already chosen, and a Start Menu shortcut
+  /// (plain shortcut; the installer shortcut carries the AUMID
+  /// property). Best-effort, never throws.
+  static Future<void> registerWindows() async {
+    if (!Platform.isWindows || _windowsRegistered) return;
+    try {
+      const script = r'''
+$ErrorActionPreference = 'SilentlyContinue'
+$aumid = 'Aref.TurkBot'
+$exe = $env:TURKBOT_EXE_PATH
+$key = "HKCU:\Software\Classes\AppUserModelId\$aumid"
+New-Item -Path $key -Force | Out-Null
+Set-ItemProperty -Path $key -Name 'DisplayName' -Value 'TurkBot'
+if ($exe) { Set-ItemProperty -Path $key -Name 'IconUri' -Value $exe }
+$nkey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\$aumid"
+New-Item -Path $nkey -Force | Out-Null
+if ($null -eq (Get-ItemProperty -Path $nkey -Name 'Enabled' -ErrorAction SilentlyContinue)) {
+  Set-ItemProperty -Path $nkey -Name 'Enabled' -Value 1 -Type DWord
+}
+if ($exe -and (Test-Path $exe)) {
+  $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\TurkBot.lnk'
+  if (-not (Test-Path $lnk)) {
+    $ws = New-Object -ComObject WScript.Shell
+    $sc = $ws.CreateShortcut($lnk)
+    $sc.TargetPath = $exe
+    $sc.WorkingDirectory = Split-Path $exe
+    $sc.Save()
+  }
+}
+''';
+      await Process.run(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        environment: {'TURKBOT_EXE_PATH': Platform.resolvedExecutable},
+      ).timeout(const Duration(seconds: 15));
+      _windowsRegistered = true;
+    } catch (_) {}
+  }
+
+  /// Test notification (Settings button, 1.1.55): proves the
+  /// toast + sound path on this device. Returns true when the
+  /// OS call was dispatched (Windows cannot confirm display).
+  static Future<bool> showTestNotification() async {
+    try {
+      if (Platform.isWindows) {
+        await registerWindows();
+        await _showWindowsToastText(
+          'TurkBot',
+          'اعلان آزمایشی — صدا و اعلان ویندوز فعال است.',
+        );
+        return true;
+      }
+      if (Platform.isAndroid) {
+        await showForNotification(AppNotification(
+          id: newId('notif-test'),
+          accountId: 'system',
+          accountName: 'TurkBot',
+          body: 'اعلان آزمایشی — صدا و اعلان فعال است.',
+          createdAt: DateTime.now(),
+        ));
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Windows toast via the WinRT toast API through PowerShell,
+  /// addressed to the registered AUMID, with the IM sound so it
+  /// is audible and duration=long so the banner stays visible.
+  /// Title/body pass via environment variables (no injection).
   static Future<void> _showWindowsToast(AppNotification n) async {
     try {
       if (!await isEnabled) return;
       final title =
           n.accountName.trim().isEmpty ? 'TurkBot' : n.accountName.trim();
-      const script = r'''
+      await _showWindowsToastText(title, n.body);
+    } catch (_) {}
+  }
+
+  static Future<void> _showWindowsToastText(
+      String title, String body) async {
+    await registerWindows();
+    const script = r'''
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $esc = { param($s) [System.Security.SecurityElement]::Escape($s) }
-$xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$(& $esc $env:TURKBOT_NOTIF_TITLE)</text><text>$(& $esc $env:TURKBOT_NOTIF_BODY)</text></binding></visual></toast>")
+$xml.LoadXml("<toast duration='long'><visual><binding template='ToastGeneric'><text>$(& $esc $env:TURKBOT_NOTIF_TITLE)</text><text>$(& $esc $env:TURKBOT_NOTIF_BODY)</text></binding></visual><audio src='ms-winsoundevent:Notification.IM'/></toast>")
 $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('TurkBot').Show($toast)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Aref.TurkBot').Show($toast)
 ''';
-      await Process.run(
-        'powershell',
-        ['-NoProfile', '-NonInteractive', '-Command', script],
-        environment: {
-          'TURKBOT_NOTIF_TITLE': title,
-          'TURKBOT_NOTIF_BODY': n.body,
-        },
-      ).timeout(const Duration(seconds: 10));
-    } catch (_) {}
+    await Process.run(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      environment: {
+        'TURKBOT_NOTIF_TITLE': title,
+        'TURKBOT_NOTIF_BODY': body,
+      },
+    ).timeout(const Duration(seconds: 10));
   }
 
   /// Dismiss the OS notification for an in-app notification id.

@@ -54,6 +54,11 @@ class _AppLockGateState extends State<AppLockGate> {
       return;
     }
     final has = await _lock.hasAppPassword();
+    if (!has && await _lock.appPasswordSkipped()) {
+      AgentLockService.markUnlocked(AgentLockService.appLockId);
+      if (mounted) setState(() {});
+      return;
+    }
     if (!mounted) return;
     setState(() => _mode = has ? _Mode.unlock : _Mode.create);
     if (has) {
@@ -236,7 +241,7 @@ class _AppLockGateState extends State<AppLockGate> {
                   const SizedBox(height: 8),
                   Text(
                     creating
-                        ? 'قبل از ورود، رمز برنامه را بساز. هر بار که برنامه را باز کنی همین رمز خواسته می‌شود.'
+                        ? 'اگر می‌خواهی، رمز برنامه بساز؛ هر بار که برنامه را باز کنی همین رمز خواسته می‌شود. نمی‌خواهی؟ «رد شدن» را بزن — بعداً از تنظیمات هم می‌توانی رمز بگذاری.'
                         : recovering
                             ? 'به سؤال امنیتی جواب بده تا همان لحظه رمز جدید بگذاری.'
                             : 'برای ورود رمز برنامه را وارد کن',
@@ -312,6 +317,18 @@ class _AppLockGateState extends State<AppLockGate> {
                             ? 'بازیابی و ورود با رمز جدید'
                             : 'ورود'),
                   ),
+                  if (creating) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              await _lock.skipAppPassword();
+                              if (mounted) setState(() {});
+                            },
+                      child: const Text('رد شدن'),
+                    ),
+                  ],
                   if (!creating && !recovering && _biometricAvailable) ...[
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
