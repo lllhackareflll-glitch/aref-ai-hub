@@ -3,6 +3,8 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -296,7 +298,10 @@ jobs:
           echo "apksigner: $APKSIGNER"
           "$APKSIGNER" verify --print-certs "$APK"
           "$APKSIGNER" verify --print-certs "$APK" | grep -i "e249b5720c5c6a3e2a5f5aff1b729ecb823a32e373aca324d59667d94460f7bf" || { echo "APK is NOT signed with the release keystore (expected SHA-256 e249b5...)" >&2; exit 1; }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: aref-ai-hub-apk
-          path: android/build/app/outputs/flutter-apk/app-release.apk
+      - name: Upload APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/build/app/outputs/flutter-apk/app-release.apk TurkBot-1.1.54.apk
+          gh release view v1.1.54 >/dev/null 2>&1 || gh release create v1.1.54 --title "TurkBot 1.1.54" --notes "TurkBot 1.1.54 Android + Windows" || gh release view v1.1.54 >/dev/null
+          gh release upload v1.1.54 TurkBot-1.1.54.apk --clobber
