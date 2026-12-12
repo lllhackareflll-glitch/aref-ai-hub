@@ -117,10 +117,11 @@ class _AccountScreenState extends State<AccountScreen> {
       textDirection: TextDirection.rtl,
       child: Scaffold(
         appBar: AppBar(
-            title: Text(widget.gateMode
-                ? 'ثبت‌نام / ورود با ایمیل'
-                : 'حساب پشتیبان')),
-        automaticallyImplyLeading: !widget.gateMode,
+          automaticallyImplyLeading: !widget.gateMode,
+          title: Text(widget.gateMode
+              ? 'ثبت‌نام / ورود با ایمیل'
+              : 'حساب پشتیبان'),
+        ),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
