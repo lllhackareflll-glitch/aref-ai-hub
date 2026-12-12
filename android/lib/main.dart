@@ -27,6 +27,7 @@ import 'services/proxy_service.dart';
 import 'services/agent_lock_service.dart';
 import 'services/trial_service.dart';
 import 'widgets/app_lock_gate.dart';
+import 'widgets/terms_gate.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
 /// silent black window: widget errors render a readable error view,
@@ -301,7 +302,9 @@ class ArefAiHubApp extends StatelessWidget {
       // App password first (create on first run, required on
       // every launch, security-question recovery), then the
       // license/trial root gate.
-      home: const AppLockGate(child: _RootGate()),
+      // Terms acceptance first (phone equivalent of the Windows
+      // installer «قبول قوانین» checkbox), then app password.
+      home: const TermsGate(child: AppLockGate(child: _RootGate())),
     );
   }
 }

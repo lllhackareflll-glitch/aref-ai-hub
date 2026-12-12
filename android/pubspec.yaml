@@ -60,6 +60,11 @@ dependencies:
   # version solving in CI (Windows #154, Android #54 on a336957).
   # v3 drops `js` entirely (uses `web` instead), so it resolves.
   cryptography_plus: ^3.0.0
+  # local_auth: fingerprint unlock for the app password on
+  # Android (1.1.54). Guarded in BiometricService — without
+  # FlutterFragmentActivity + USE_BIOMETRIC in the scaffolded
+  # runner it returns false and the PIN stays the way in.
+  local_auth: ^2.3.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

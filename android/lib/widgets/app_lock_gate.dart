@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/agent_lock_service.dart';
+import '../services/biometric_service.dart';
 
 /// Whole-app password gate (TurkBot 1.1.54, Android+Windows):
 /// - First run (no app password yet): the user MUST create the
@@ -25,6 +26,7 @@ class _AppLockGateState extends State<AppLockGate> {
   String? _error;
   bool _busy = false;
   String? _question;
+  bool _biometricAvailable = false;
 
   final _pin = TextEditingController();
   final _pin2 = TextEditingController();
@@ -54,6 +56,30 @@ class _AppLockGateState extends State<AppLockGate> {
     final has = await _lock.hasAppPassword();
     if (!mounted) return;
     setState(() => _mode = has ? _Mode.unlock : _Mode.create);
+    if (has) {
+      final available = await BiometricService.isAvailable();
+      if (mounted) {
+        setState(() => _biometricAvailable = available);
+      }
+    }
+  }
+
+  Future<void> _unlockWithBiometric() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final ok = await BiometricService.authenticate();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (ok) {
+        AgentLockService.markUnlocked(AgentLockService.appLockId);
+      } else {
+        _error = 'اثر انگشت تأیید نشد؛ رمز را وارد کن';
+      }
+    });
   }
 
   bool get _entered =>
@@ -286,6 +312,14 @@ class _AppLockGateState extends State<AppLockGate> {
                             ? 'بازیابی و ورود با رمز جدید'
                             : 'ورود'),
                   ),
+                  if (!creating && !recovering && _biometricAvailable) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _unlockWithBiometric,
+                      icon: const Icon(Icons.fingerprint),
+                      label: const Text('ورود با اثر انگشت'),
+                    ),
+                  ],
                   if (!creating && !recovering)
                     TextButton(
                       onPressed: _busy ? null : _openRecover,
