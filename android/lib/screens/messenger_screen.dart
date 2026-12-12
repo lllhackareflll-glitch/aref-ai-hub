@@ -17,6 +17,7 @@ import '../council/widgets/council_avatar.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/activity_service.dart';
+import '../services/agent_lock_service.dart';
 import '../services/api_client.dart';
 import '../services/brief_service.dart';
 import '../services/department_service.dart';
@@ -35,6 +36,7 @@ import '../widgets/section_image.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
 import '../services/trial_service.dart';
+import '../widgets/agent_lock_gate.dart';
 import '../widgets/animated_menu_card.dart';
 import '../widgets/service_avatar.dart';
 import '../widgets/verified_badge.dart';
@@ -174,6 +176,14 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// default in place — a config error never hides or locks
   /// anything. See [_loadSectionConfig].
   AppSectionsConfig _sections = AppSectionsConfig.defaults();
+
+  /// User-set per-section PINs (Settings → قفل و رمزها):
+  /// section id -> has PIN. Loaded in [_load].
+  Map<String, bool> _sectionHasPin = {};
+  static const _lockableSections = [
+    'home', 'council', 'agents', 'groups', 'automations',
+    'apps', 'cloud', 'guide', 'support', 'notes', 'settings',
+  ];
 
   /// Custom images for the home-menu section cards (Item 4):
   /// section id -> local image path (photo or GIF), from
@@ -415,6 +425,17 @@ class _MessengerScreenState extends State<MessengerScreen>
       }(),
       () async {
         try {
+          final lock = AgentLockService();
+          final map = <String, bool>{};
+          for (final id in _lockableSections) {
+            map[id] =
+                await lock.hasPin(AgentLockService.sectionId(id));
+          }
+          _sectionHasPin = map;
+        } catch (_) {}
+      }(),
+      () async {
+        try {
           councilSessions = await CouncilStore()
               .loadSessions()
               .timeout(const Duration(seconds: 3));
@@ -620,6 +641,27 @@ class _MessengerScreenState extends State<MessengerScreen>
   bool _sectionVisible(String id) => _sections.isVisible(id);
 
   bool _sectionLocked(String id) => _sections.isLocked(id);
+
+  /// User's own per-section PIN lock (separate from the
+  /// remote-config lock above).
+  bool _userSectionLocked(String id) =>
+      (_sectionHasPin[id] ?? false) &&
+      !AgentLockService.isUnlocked(
+          AgentLockService.sectionId(id));
+
+  Future<bool> _unlockSection(String id, String title) =>
+      promptLockUnlock(
+        context,
+        lockId: AgentLockService.sectionId(id),
+        lockName: title,
+      );
+
+  /// Open a section page only after its own PIN (if set).
+  Future<void> _openSection(
+      String id, String title, Widget page) async {
+    if (!await _unlockSection(id, title)) return;
+    if (mounted) _pushAndReload(page);
+  }
 
   /// A locked section never opens: tapping its card only says
   /// so (in Persian) instead of navigating.
@@ -1689,7 +1731,13 @@ class _MessengerScreenState extends State<MessengerScreen>
   bool _sectionExpanded(String key) =>
       _expandedSections.contains(key) || _query.isNotEmpty;
 
-  void _toggleSection(String key) {
+  Future<void> _toggleSection(String key) async {
+    if (!_expandedSections.contains(key) &&
+        _userSectionLocked(key)) {
+      final ok = await _unlockSection(
+          key, _sectionTitle(key, key));
+      if (!ok || !mounted) return;
+    }
     setState(() {
       if (_expandedSections.contains(key)) {
         _expandedSections.remove(key);
@@ -2048,8 +2096,9 @@ class _MessengerScreenState extends State<MessengerScreen>
                 _sectionSubtitle('council', _councilSubtitle),
             gold: true,
             verifiedBadge: true,
-            onTap: () =>
-                _pushAndReload(const CouncilHomeScreen()),
+            onTap: () => _openSection('council',
+                _sectionTitle('council', 'شورا'),
+                const CouncilHomeScreen()),
           ),
       ];
     }
@@ -2075,7 +2124,8 @@ class _MessengerScreenState extends State<MessengerScreen>
             // add-account dialog (same as "گفت‌وگوی جدید").
             onAdd: accounts.isEmpty ? _addAgentFromEmpty : null,
           ),
-          if (_sectionExpanded('agents')) ...[
+          if (_sectionExpanded('agents') &&
+              !_userSectionLocked('agents')) ...[
             ..._agentsSectionBody(hiddenCount),
           ],
         ];
@@ -2103,7 +2153,8 @@ class _MessengerScreenState extends State<MessengerScreen>
             // create-conference dialog.
             onAdd: conferences.isEmpty ? _createConference : null,
           ),
-          if (_sectionExpanded('groups')) ...[
+          if (_sectionExpanded('groups') &&
+              !_userSectionLocked('groups')) ...[
             ..._groupsSectionBody(),
           ],
         ];
@@ -2138,7 +2189,9 @@ class _MessengerScreenState extends State<MessengerScreen>
                   ? 'یادآوری تنظیم نشده است'
                   : '${reminders.length} یادآور',
             ),
-            onTap: () => _pushAndReload(AutomationsScreen()),
+            onTap: () => _openSection('automations',
+                _sectionTitle('automations', 'خودکارسازی‌ها'),
+                AutomationsScreen()),
           ),
       ];
     }
@@ -2161,7 +2214,8 @@ class _MessengerScreenState extends State<MessengerScreen>
             appAccounts.length + 1,
             icon: Icons.apps,
           ),
-          if (_sectionExpanded('apps')) ...[
+          if (_sectionExpanded('apps') &&
+              !_userSectionLocked('apps')) ...[
             _navRow(
               icon: Icons.apps,
               title: 'همه اپ‌ها',
@@ -2191,7 +2245,8 @@ class _MessengerScreenState extends State<MessengerScreen>
             2,
             icon: Icons.cloud,
           ),
-          if (_sectionExpanded('cloud')) ...[
+          if (_sectionExpanded('cloud') &&
+              !_userSectionLocked('cloud')) ...[
             if (driveAccount != null)
               _agentRow(driveAccount)
             else
@@ -2241,7 +2296,8 @@ class _MessengerScreenState extends State<MessengerScreen>
             subtitle:
                 _sectionSubtitle('guide', 'راهنمای کامل برنامه'),
             goldAvatar: true,
-            onTap: () => _pushAndReload(GuideScreen()),
+            onTap: () => _openSection('guide',
+                _sectionTitle('guide', 'راهنما'), GuideScreen()),
           ),
       ];
     }
@@ -2264,7 +2320,9 @@ class _MessengerScreenState extends State<MessengerScreen>
             title: _sectionTitle('support', 'پشتیبانی'),
             subtitle: _sectionSubtitle(
                 'support', 'واتساپ و روبیکا — Aref_5G'),
-            onTap: () => _pushAndReload(const SupportScreen()),
+            onTap: () => _openSection('support',
+                _sectionTitle('support', 'پشتیبانی'),
+                const SupportScreen()),
           ),
       ];
     }
@@ -2287,7 +2345,9 @@ class _MessengerScreenState extends State<MessengerScreen>
             title: _sectionTitle('notes', 'یادداشت‌ها'),
             subtitle: _sectionSubtitle(
                 'notes', '$_notesCount یادداشت'),
-            onTap: () => _pushAndReload(const NotesScreen()),
+            onTap: () => _openSection('notes',
+                _sectionTitle('notes', 'یادداشت‌ها'),
+                const NotesScreen()),
           ),
       ];
     }

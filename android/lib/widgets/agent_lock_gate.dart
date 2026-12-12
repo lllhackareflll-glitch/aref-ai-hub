@@ -115,6 +115,21 @@ class _AgentLockGateState extends State<AgentLockGate> {
                   onPressed: _checking ? null : _submit,
                   child: const Text('باز کردن قفل'),
                 ),
+                TextButton(
+                  onPressed: _checking
+                      ? null
+                      : () async {
+                          final ok = await showLockRecoveryDialog(
+                            context,
+                            lockId: widget.accountId,
+                            lockName: widget.accountName,
+                          );
+                          if (ok && mounted) {
+                            setState(() => _needsPin = false);
+                          }
+                        },
+                  child: const Text('رمز را فراموش کرده‌ام'),
+                ),
               ],
             ),
           ),
@@ -135,6 +150,8 @@ Future<bool> showAgentPinDialog(
   final hasPin = await lock.hasPin(accountId);
   if (!context.mounted) return false;
   final controller = TextEditingController();
+  final questionController = TextEditingController();
+  final answerController = TextEditingController();
   final result = await showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
@@ -156,6 +173,24 @@ Future<bool> showAgentPinDialog(
             decoration: const InputDecoration(
               labelText: 'رمز ۴ رقمی',
               counterText: '',
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+              'سؤال امنیتی برای بازیابی رمز فراموش‌شده:'),
+          const SizedBox(height: 8),
+          TextField(
+            controller: questionController,
+            decoration: const InputDecoration(
+              labelText: 'سؤال امنیتی',
+              hintText: 'مثلاً: شهر تولدم کجاست؟',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: answerController,
+            decoration: const InputDecoration(
+              labelText: 'جواب سؤال امنیتی',
             ),
           ),
         ],
@@ -191,6 +226,176 @@ Future<bool> showAgentPinDialog(
     }
     return false;
   }
-  await lock.setPin(accountId, result);
+  if (questionController.text.trim().isEmpty ||
+      answerController.text.trim().isEmpty) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text(
+                'سؤال امنیتی و جوابش را هم کامل کن')),
+      );
+    }
+    return false;
+  }
+  await lock.setPinWithRecovery(
+    accountId,
+    result,
+    question: questionController.text,
+    answer: answerController.text,
+  );
   return true;
+}
+
+/// Forgotten-PIN recovery for any lock (agent/app/section):
+/// shows the security question; a correct answer immediately
+/// sets the new PIN. Returns true when recovered+unlocked.
+Future<bool> showLockRecoveryDialog(
+  BuildContext context, {
+  required String lockId,
+  required String lockName,
+}) async {
+  final lock = AgentLockService();
+  final question = await lock.recoveryQuestion(lockId);
+  if (!context.mounted) return false;
+  if (question == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+          content: Text(
+              'برای این قفل سؤال امنیتی ثبت نشده است')),
+    );
+    return false;
+  }
+  final answerController = TextEditingController();
+  final pinController = TextEditingController();
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('بازیابی رمز $lockName'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(question),
+          const SizedBox(height: 12),
+          TextField(
+            controller: answerController,
+            decoration: const InputDecoration(
+              labelText: 'جواب سؤال امنیتی',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: pinController,
+            keyboardType: TextInputType.number,
+            obscureText: true,
+            maxLength: 4,
+            textAlign: TextAlign.center,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly
+            ],
+            decoration: const InputDecoration(
+              labelText: 'رمز جدید ۴ رقمی',
+              counterText: '',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('انصراف'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            final ok = await lock.recoverWithAnswer(
+              lockId,
+              answerController.text,
+              pinController.text.trim(),
+            );
+            if (context.mounted) Navigator.pop(context, ok);
+          },
+          child: const Text('بازیابی'),
+        ),
+      ],
+    ),
+  );
+  if (result != true && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+          content: Text('جواب سؤال امنیتی درست نبود')),
+    );
+  }
+  return result == true;
+}
+
+/// Ask for a section/app PIN before opening it. True when
+/// there is no PIN, it was already unlocked this session, the
+/// PIN was entered correctly, or recovery succeeded.
+Future<bool> promptLockUnlock(
+  BuildContext context, {
+  required String lockId,
+  required String lockName,
+}) async {
+  final lock = AgentLockService();
+  if (AgentLockService.isUnlocked(lockId)) return true;
+  if (!await lock.hasPin(lockId)) return true;
+  if (!context.mounted) return false;
+  final controller = TextEditingController();
+  final result = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(lockName),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('برای ورود رمز ۴ رقمی این بخش را وارد کن'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: controller,
+            keyboardType: TextInputType.number,
+            obscureText: true,
+            maxLength: 4,
+            textAlign: TextAlign.center,
+            autofocus: true,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly
+            ],
+            decoration: const InputDecoration(
+              labelText: 'رمز ۴ رقمی',
+              counterText: '',
+            ),
+            onSubmitted: (v) => Navigator.pop(context, v.trim()),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, '__recover__'),
+          child: const Text('رمز را فراموش کرده‌ام'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('انصراف'),
+        ),
+        FilledButton(
+          onPressed: () =>
+              Navigator.pop(context, controller.text.trim()),
+          child: const Text('باز کردن قفل'),
+        ),
+      ],
+    ),
+  );
+  if (result == null) return false;
+  if (result == '__recover__') {
+    if (!context.mounted) return false;
+    return showLockRecoveryDialog(context,
+        lockId: lockId, lockName: lockName);
+  }
+  final ok = await lock.verify(lockId, result);
+  if (!ok && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('رمز اشتباه است')),
+    );
+  }
+  return ok;
 }

@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/account.dart';
 import '../models/conference.dart';
+import '../services/agent_lock_service.dart';
 import '../services/app_icon_service.dart';
 import '../services/api_client.dart';
 import '../services/department_service.dart';
@@ -24,6 +25,7 @@ import '../services/settings_service.dart';
 import '../services/thread_service.dart';
 import '../services/trial_service.dart';
 import '../services/vault_service.dart';
+import '../widgets/agent_lock_gate.dart';
 import '../widgets/editable_avatar.dart';
 import '../widgets/service_avatar.dart';
 import 'account_dialogs.dart';
@@ -59,6 +61,7 @@ class _Section {
 
 const _sections = <_Section>[
   _Section('general', 'تنظیمات عمومی', Icons.settings),
+  _Section('locks', 'قفل و رمزها', Icons.lock),
   _Section('computer', 'این کامپیوتر', Icons.computer),
   _Section('devices', 'دستگاه‌ها', Icons.devices),
   _Section('ai', 'هوش مصنوعی', Icons.smart_toy),
@@ -999,6 +1002,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     switch (id) {
       case 'general':
         return _generalSection(refresh);
+      case 'locks':
+        return _locksSection(refresh);
       case 'computer':
         return _computerSection();
       case 'devices':
@@ -1024,6 +1029,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
       default:
         return _generalSection(refresh);
     }
+  }
+
+
+  /// قفل و رمزها: app password + separate PIN for every
+  /// section and every app/agent, each with its own security
+  /// question for recovery.
+  Widget _locksSection(VoidCallback refresh) {
+    const sections = <(String, String)>[
+      ('home', 'خانه'),
+      ('council', 'شورای مشاوره هوش مصنوعی'),
+      ('agents', 'ایجنت‌ها'),
+      ('groups', 'گروه‌ها'),
+      ('automations', 'خودکارسازی‌ها'),
+      ('apps', 'اپ‌های متصل'),
+      ('cloud', 'فضای ابری من'),
+      ('guide', 'راهنمای TurkBot'),
+      ('support', 'پشتیبانی'),
+      ('notes', 'یادداشت‌ها'),
+      ('settings', 'تنظیمات'),
+    ];
+    Widget lockTile(String lockId, String title) {
+      return FutureBuilder<bool>(
+        future: AgentLockService().hasPin(lockId),
+        builder: (context, snap) {
+          final has = snap.data ?? false;
+          return ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              has ? Icons.lock : Icons.lock_open,
+              color: has ? PurpleStyle.accent : Colors.white54,
+            ),
+            title: Text(title,
+                style: const TextStyle(color: Colors.white)),
+            subtitle: Text(
+              has
+                  ? 'رمز فعال است — برای تغییر یا برداشتن بزن'
+                  : 'رمز ندارد — برای گذاشتن رمز جدا بزن',
+              style: const TextStyle(
+                  color: PurpleStyle.labelText, fontSize: 12),
+            ),
+            trailing: const Icon(Icons.chevron_left,
+                color: Colors.white54),
+            onTap: () async {
+              await showAgentPinDialog(
+                context,
+                accountId: lockId,
+                accountName: title,
+              );
+              refresh();
+            },
+          );
+        },
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _card([
+          _title('رمز برنامه'),
+          _note(
+              'رمز برنامه در اولین ورود ساخته می‌شود و هر بار که برنامه باز شود خواسته می‌شود. اگر فراموشش کردی، با جواب سؤال امنیتی همان لحظه رمز جدید می‌گذاری.'),
+          lockTile(AgentLockService.appLockId, 'رمز برنامه'),
+        ]),
+        _card([
+          _title('رمز جدا برای هر بخش'),
+          _note(
+              'هر بخش می‌تواند رمز ۴ رقمی جدا و سؤال امنیتی جدا داشته باشد؛ بدون رمز آن بخش باز نمی‌شود.'),
+          for (final (id, title) in sections)
+            lockTile(AgentLockService.sectionId(id), title),
+        ]),
+        _card([
+          _title('رمز جدا برای هر اپ / ایجنت'),
+          _note(
+              'هر اپ و ایجنت هم رمز جدا دارد؛ همان رمز از منوی خود ایجنت هم قابل تنظیم است.'),
+          if (_accounts.isEmpty)
+            _note('هنوز اپ یا ایجنتی اضافه نشده است.'),
+          for (final a in _accounts)
+            lockTile(a.id, a.displayName),
+        ]),
+      ],
+    );
   }
 
   Widget _generalSection(VoidCallback refresh) {

@@ -8,14 +8,16 @@
 ; if the file is missing.
 [Setup]
 AppName=TurkBot
-AppVersion=0.1.0
+AppVersion=1.1.54
 AppId={{62C80506-4E5E-4590-A333-F227742F28CE}}
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\TurkBot
 DefaultGroupName=TurkBot
-OutputBaseFilename=TurkBot-Setup-0.1.0
+OutputBaseFilename=TurkBot-Setup-1.1.54
 Compression=lzma
 SolidCompression=yes
+LicenseFile=TERMS_FA.txt
+WizardStyle=modern
 [Files]
 Source: "..\android\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs
 Source: "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
@@ -26,6 +28,67 @@ Name: "{autodesktop}\TurkBot"; Filename: "{app}\aref_ai_hub.exe"
 Filename: "{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime..."; Flags: waituntilterminated; Check: not IsWebView2Installed()
 Filename: "{app}\aref_ai_hub.exe"; Description: "Run TurkBot"; Flags: postinstall nowait
 [Code]
+var
+  TermsPage: TWizardPage;
+  TermsCheck: TCheckBox;
+
+{ Rules page with a mandatory «قبول قوانین» checkbox:
+  the Next button stays disabled until the box is ticked,
+  so installation cannot continue without accepting. }
+procedure TermsCheckClick(Sender: TObject);
+begin
+  WizardForm.NextButton.Enabled := TermsCheck.Checked;
+end;
+
+procedure InitializeWizard();
+var
+  TermsMemo: TNewMemo;
+begin
+  TermsPage := CreateCustomPage(wpLicense,
+    'قوانین TurkBot',
+    'برای ادامه نصب، قوانین را بخوانید و تیک قبول قوانین را بزنید.');
+  TermsMemo := TNewMemo.Create(TermsPage);
+  TermsMemo.Parent := TermsPage.Surface;
+  TermsMemo.Left := 0;
+  TermsMemo.Top := 0;
+  TermsMemo.Width := TermsPage.SurfaceWidth;
+  TermsMemo.Height := TermsPage.SurfaceHeight - ScaleY(40);
+  TermsMemo.ReadOnly := True;
+  TermsMemo.ScrollBars := ssVertical;
+  { Terms text is embedded here (the .txt beside the script is
+    the LicenseFile page; {src} would not exist on the user's PC). }
+  TermsMemo.Text :=
+    'قوانین استفاده از TurkBot' + #13#10 + #13#10 +
+    '۱. مسئولیت حساب‌ها، رمزها و اطلاعات واردشده در برنامه با خود شماست.' + #13#10 +
+    '۲. بازیابی رمز فقط با جواب درست سؤال امنیتی خودتان انجام می‌شود.' + #13#10 +
+    '۳. استفاده غیرقانونی یا دسترسی بدون اجازه به حساب دیگران ممنوع است.' + #13#10 +
+    '۴. سرویس‌های متصل (تلگرام، واتساپ، هوش مصنوعی) قوانین خودشان را دارند.' + #13#10 +
+    '۵. با ادامه نصب، این قوانین را می‌پذیرید.';
+  TermsCheck := TCheckBox.Create(TermsPage);
+  TermsCheck.Parent := TermsPage.Surface;
+  TermsCheck.Left := 0;
+  TermsCheck.Top := TermsPage.SurfaceHeight - ScaleY(32);
+  TermsCheck.Width := TermsPage.SurfaceWidth;
+  TermsCheck.Caption := 'قبول قوانین';
+  TermsCheck.Checked := False;
+  TermsCheck.OnClick := @TermsCheckClick;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (TermsPage <> nil) and (CurPageID = TermsPage.ID) then
+    WizardForm.NextButton.Enabled := TermsCheck.Checked
+  else
+    WizardForm.NextButton.Enabled := True;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (TermsPage <> nil) and (CurPageID = TermsPage.ID) then
+    Result := TermsCheck.Checked;
+end;
+
 function IsWebView2Installed(): Boolean;
 begin
   Result := RegKeyExists(HKEY_LOCAL_MACHINE, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');

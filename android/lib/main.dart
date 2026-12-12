@@ -24,7 +24,9 @@ import 'services/notification_service.dart';
 import 'services/os_notification_service.dart';
 import 'services/os_notification_target.dart';
 import 'services/proxy_service.dart';
+import 'services/agent_lock_service.dart';
 import 'services/trial_service.dart';
+import 'widgets/app_lock_gate.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
 /// silent black window: widget errors render a readable error view,
@@ -186,6 +188,11 @@ Future<void> _openNotificationTarget(
 }) async {
   final navigator = _rootNavigatorKey.currentState;
   if (navigator == null) return;
+  // Never bypass the app-password lock from a notification tap.
+  if (!AgentLockService.isUnlocked(AgentLockService.appLockId)) {
+    _pendingNotificationLaunch = OsNotificationLaunch(target: target);
+    return;
+  }
   try {
     switch (target.kind) {
       case OsNotificationKind.council:
@@ -291,7 +298,10 @@ class ArefAiHubApp extends StatelessWidget {
           surface: Color(0xFF0E1526),
         ),
       ),
-      home: const _RootGate(),
+      // App password first (create on first run, required on
+      // every launch, security-question recovery), then the
+      // license/trial root gate.
+      home: const AppLockGate(child: _RootGate()),
     );
   }
 }

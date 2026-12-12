@@ -18,5 +18,35 @@ void main() {
       expect(AgentLockService.hashPin('1234', 's1'),
           isNot(AgentLockService.hashPin('1234', 's2')));
     });
+    test('recovery answer normalization is forgiving', () {
+      expect(AgentLockService.normalizeAnswer('  Tehran  City '),
+          'tehran city');
+      // Arabic yeh/kaf fold to Persian forms.
+      expect(AgentLockService.normalizeAnswer('\u064a\u0643'),
+          '\u06cc\u06a9');
+      expect(AgentLockService.normalizeAnswer('a\u200cb'), 'ab');
+    });
+    test('answer hash matches only the same normalized answer',
+        () {
+      final h = AgentLockService.hashSecret(
+          AgentLockService.normalizeAnswer('Tehran'), 'salt1');
+      expect(
+          AgentLockService.hashSecret(
+              AgentLockService.normalizeAnswer(' tehran '),
+              'salt1'),
+          h);
+      expect(
+          AgentLockService.hashSecret(
+              AgentLockService.normalizeAnswer('Shiraz'),
+              'salt1'),
+          isNot(h));
+    });
+    test('lock ids: app and sections are distinct', () {
+      expect(AgentLockService.appLockId, '__app__');
+      expect(AgentLockService.sectionId('notes'),
+          'section:notes');
+      expect(AgentLockService.sectionId('notes'),
+          isNot(AgentLockService.sectionId('apps')));
+    });
   });
 }
