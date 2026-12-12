@@ -5,8 +5,8 @@ import 'package:http/http.dart' as http;
 /// Remote control of the home-menu sections, driven by the bot.
 ///
 /// The Telegram bot (@VPN5G_IRBOT) edits `app_sections.json` in
-/// the PUBLIC repo turkbot-config; the app reads it from
-/// raw.githubusercontent.com and shows, hides, locks or renames
+/// the Supabase public bucket vpn5g-config/turkbot/; the app reads it from
+/// Supabase Storage public URL and shows, hides, locks or renames
 /// each home-menu section — no app rebuild. The config repo is
 /// public on purpose (it holds only display settings, no code
 /// and no secrets), so the unauthenticated raw fetch works.
@@ -15,7 +15,7 @@ import 'package:http/http.dart' as http;
 /// - app_sections.json — `{"sections": {"home": {...}, ...}}`
 ///
 /// Same fetch pattern as [RemoteConfigService]: a cache-buster
-/// query (?t=...) so GitHub's raw CDN does not serve a stale
+/// query (?t=...) so the storage CDN does not serve a stale
 /// copy, a 6-second timeout, and never throws.
 ///
 /// Safety contract (the whole point of this file):
@@ -273,14 +273,14 @@ class AppSectionsConfig {
 
 class SectionConfigService {
   static const String _url =
-      'https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/app_sections.json';
+      'https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/turkbot/app_sections.json';
 
   static const Duration _timeout = Duration(seconds: 6);
 
   /// In-memory cache of the last good version: at most one
   /// network fetch per 10 minutes (the home screen reloads
   /// often). A failed fetch negative-caches the default for
-  /// the same window, so a dead network does not hammer GitHub
+  /// the same window, so a dead network does not hammer the storage host
   /// on every navigation.
   static const Duration _ttl = Duration(minutes: 10);
   static AppSectionsConfig _cached = AppSectionsConfig.defaults();

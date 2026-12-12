@@ -8,12 +8,12 @@ import 'license_service.dart';
 import 'notification_service.dart';
 import 'settings_service.dart';
 
-/// Online prices + promo announcements, fetched from the PUBLIC
-/// GitHub repo turkbot-config so the Telegram bot (VPN5G_IRBOT)
+/// Online prices + promo announcements, fetched from the Supabase public bucket
+/// vpn5g-config/turkbot/ so the Telegram bot (VPN5G_IRBOT)
 /// can change them and the app picks the new values up
 /// automatically — no app rebuild. The config repo is public on
 /// purpose (it holds only prices + announcements, no code and no
-/// secrets), so the unauthenticated raw.githubusercontent.com
+/// secrets), so the unauthenticated Supabase Storage public URL
 /// fetch works. The main app repo (aref-ai-hub) stays private.
 ///
 /// Source files (turkbot-config repo root, branch main):
@@ -57,11 +57,11 @@ class Announcement {
 
 class RemoteConfigService {
   static const String _pricesUrl =
-      'https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/prices.json';
+      'https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/turkbot/prices.json';
   static const String _announcementsUrl =
-      'https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/announcements.json';
+      'https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/turkbot/announcements.json';
   static const String _councilPlansUrl =
-      'https://raw.githubusercontent.com/lllhackareflll-glitch/turkbot-config/main/council_plans.json';
+      'https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/turkbot/council_plans.json';
 
   static const Duration _timeout = Duration(seconds: 6);
 
@@ -116,7 +116,7 @@ class RemoteConfigService {
   static bool lastCouncilPlansOnline = false;
 
   /// Fetch the current council plans from council_plans.json in
-  /// the public turkbot-config repo. On ANY failure returns the
+  /// the Supabase public bucket. On ANY failure returns the
   /// hardcoded fallback plans ([CouncilPlans.fallback], approved
   /// 2026-12-02). A partial file (any of the four plans missing
   /// or unusable) is treated as broken and the full fallback is

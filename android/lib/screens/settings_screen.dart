@@ -1145,7 +1145,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ]),
         _card([
-          _infoRow('درباره', 'TurkBot نسخه 0.1.0 — مرکز چندحسابه هوش مصنوعی'),
+          _infoRow('درباره', 'TurkBot نسخه 0.1.1 — مرکز چندحسابه هوش مصنوعی'),
         ]),
         PurpleStyle.developerCredit(),
         const SizedBox(height: 8),
@@ -2268,7 +2268,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _card([
-          _infoRow('نسخه', 'TurkBot نسخه 0.1.0'),
+          _infoRow('نسخه', 'TurkBot نسخه 0.1.1'),
           _navRow(
             title: 'بررسی به‌روزرسانی',
             subtitle: 'پوشه TurkBot در گوگل درایو باز می‌شود',
