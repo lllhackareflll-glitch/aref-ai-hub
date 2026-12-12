@@ -55,8 +55,8 @@ begin
   TermsMemo.Height := TermsPage.SurfaceHeight - ScaleY(40);
   TermsMemo.ReadOnly := True;
   TermsMemo.ScrollBars := ssVertical;
-  { Terms text is embedded here (the .txt beside the script is
-    the LicenseFile page; {src} would not exist on the user's PC). }
+  // Terms text is embedded here (the .txt beside the script is
+  // the LicenseFile page; the source dir would not exist on the user PC).
   TermsMemo.Text :=
     'قوانین استفاده از TurkBot' + #13#10 + #13#10 +
     '۱. مسئولیت حساب‌ها، رمزها و اطلاعات واردشده در برنامه با خود شماست.' + #13#10 +
