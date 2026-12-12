@@ -13,6 +13,11 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+      - name: Install unzip (flutter-action setup.sh needs it)
+        shell: pwsh
+        run: |
+          choco install unzip -y
+          unzip -v | Select-Object -First 1
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.35.1"
