@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Build
 import android.app.Activity
 import android.app.PictureInPictureParams
-import android.os.Build
 import android.util.Rational
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware

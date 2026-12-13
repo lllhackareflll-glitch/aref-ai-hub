@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Library manifest: merged into the app manifest at build
          time, so no CI workflow manifest edit is needed. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -12,7 +13,8 @@
             android:name="com.example.aref_ai_hub.MainActivity"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            tools:replace="android:configChanges" />
         <service
             android:name=".TurkBotForegroundService"
             android:exported="false"
