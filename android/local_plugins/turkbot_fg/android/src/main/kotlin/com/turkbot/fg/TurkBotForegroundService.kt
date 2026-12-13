@@ -63,7 +63,6 @@ class TurkBotForegroundService : Service() {
             .setContentText("پیام‌های جدید همه اپ‌ها و ایجنت‌ها در پس‌زمینه بررسی می‌شود.")
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setOngoing(true)
-            .setSilent(true)
             .setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setCategory(Notification.CATEGORY_SERVICE)
