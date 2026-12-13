@@ -99,6 +99,11 @@ class AgentAccount {
       {required bool desktopMode,
       bool desktopModeSet = false,
       required String url}) {
+    // WhatsApp Web always desktop UA (1.1.67, Aref 19:53):
+    // turning desktop mode off redirected to create-account
+    // page and locked login both web and app paths.
+    final host0 = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    if (host0 == 'web.whatsapp.com') return true;
     // Explicit user toggle wins (1.1.64), on or off.
     if (desktopModeSet) return desktopMode;
     if (desktopMode) return true;
@@ -114,8 +119,62 @@ class AgentAccount {
       'mail.google.com',
       'accounts.google.com',
       'www.instagram.com',
+      // Region-locked AI tools (1.1.67): a mobile WebView UA
+      // makes Google sign-in refuse (disallowed_useragent) and
+      // Flow serve its unsupported-country page; desktop UA
+      // behaves like a computer browser.
+      'labs.google',
+      'flow.google.com',
+      'gemini.google.com',
+      'grok.com',
     };
     return desktopHosts.contains(host);
+  }
+
+  /// Providers that region-lock by IP/account region (1.1.67):
+  /// Google Flow/Gemini and Grok serve an unsupported-country
+  /// page from Iran. These sections must default to geo spoof
+  /// synced with the VPN exit + VPN kill switch, otherwise one
+  /// load with an Iran IP plants region cookies that keep the
+  /// block even after the VPN connects.
+  static const regionLockedSlugs = {'flow', 'gemini', 'grok'};
+
+  bool get isRegionLocked => regionLockedSlugs.contains(providerSlug);
+
+  /// Effective geo preset: explicit user choice wins; a
+  /// region-locked section with no choice defaults to auto-vpn
+  /// instead of silently following the (usually off) global.
+  String? get effectiveGeoPreset =>
+      geoPreset ?? (isRegionLocked ? 'auto-vpn' : null);
+
+  /// Effective VPN gate: region-locked sections never load
+  /// without VPN (unless tunnel tick off / user override).
+  bool get effectiveRequireVpn => requireVpn || isRegionLocked;
+
+  /// Country heading for grouping webs/agents by selected
+  /// country (Aref 2026-12-13 19:34): آمریکا → وب‌ها/ایجنت‌ها.
+  String get countryLabelFa {
+    const byPreset = {
+      'us-ny': 'آمریکا', 'us-tx': 'آمریکا', 'us-ca': 'آمریکا',
+      'ir': 'ایران', 'gb': 'انگلستان', 'ae': 'امارات',
+      'sa': 'عربستان', 'qa': 'قطر', 'tr': 'ترکیه', 'iq': 'عراق',
+      'af': 'افغانستان', 'pk': 'پاکستان', 'de': 'آلمان',
+      'fr': 'فرانسه', 'nl': 'هلند', 'ch': 'سوئیس', 'it': 'ایتالیا',
+      'es': 'اسپانیا', 'se': 'سوئد', 'pl': 'لهستان', 'ua': 'اوکراین',
+      'ru': 'روسیه', 'ca': 'کانادا', 'br': 'برزیل', 'cn': 'چین',
+      'jp': 'ژاپن', 'kr': 'کره جنوبی', 'in': 'هند', 'au': 'استرالیا',
+      'eg': 'مصر', 'auto-vpn': 'هماهنگ با کشور VPN',
+      'off': 'بدون جعل موقعیت',
+    };
+    final preset = effectiveGeoPreset;
+    if (preset != null && byPreset.containsKey(preset)) {
+      return byPreset[preset]!;
+    }
+    final cc = region.split('-').first.toUpperCase();
+    const byCc = {'US': 'آمریکا', 'IR': 'ایران', 'GB': 'انگلستان',
+      'DE': 'آلمان', 'FR': 'فرانسه', 'NL': 'هلند', 'TR': 'ترکیه',
+      'AE': 'امارات', 'CA': 'کانادا'};
+    return byCc[cc] ?? (region.isEmpty ? 'بدون کشور' : region);
   }
 
   /// Stable, isolated browser-profile name for this account.

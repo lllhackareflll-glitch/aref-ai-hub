@@ -17,6 +17,8 @@ import 'permissions_screen.dart';
 import 'profile_browser_screen.dart';
 import 'settings_screen.dart';
 import 'support_screen.dart';
+import 'purple_style.dart';
+import '../services/license_service.dart';
 
 /// Home button (1.1.65, Aref order 2026-12-13 17:04): a home
 /// icon at the top of every section. Tapping it opens this
@@ -131,8 +133,139 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
               (Icons.support_agent, 'پشتیبانی',
                   const SupportScreen()),
             ];
-            return ListView(
+            final unreadTotal = statuses.fold<int>(
+                0, (sum, s) => sum + s.unreadCount);
+            Widget statCard(IconData icon, String label, String value,
+                String sub) {
+              return Container(
+                margin: const EdgeInsets.all(6),
+                padding: const EdgeInsets.all(14),
+                decoration: PurpleStyle.glass(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      Icon(icon, color: PurpleStyle.lavender, size: 20),
+                      const SizedBox(width: 8),
+                      Text(label,
+                          style: const TextStyle(
+                              color: PurpleStyle.labelText)),
+                    ]),
+                    Text(value,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 34,
+                            fontWeight: FontWeight.bold)),
+                    Text(sub,
+                        style: const TextStyle(
+                            color: PurpleStyle.okGreen, fontSize: 12)),
+                  ],
+                ),
+              );
+            }
+            return Scaffold(
+              backgroundColor: PurpleStyle.bgMid,
+              bottomNavigationBar: Container(
+                margin: const EdgeInsets.all(12),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: PurpleStyle.cardFill.withOpacity(0.6),
+                  borderRadius: BorderRadius.circular(32),
+                  border: Border.all(
+                      color: Colors.white.withOpacity(0.10)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    const Column(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.home, color: PurpleStyle.lavender),
+                      Text('داشبورد',
+                          style: TextStyle(
+                              color: PurpleStyle.lavender, fontSize: 11)),
+                    ]),
+                    IconButton(
+                      icon: const Icon(Icons.chat_bubble_outline),
+                      tooltip: 'چت',
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => const AppsScreen())),
+                    ),
+                    FloatingActionButton(
+                      backgroundColor: const Color(0xFFFBBF24),
+                      foregroundColor: Colors.black,
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => const AppsScreen())),
+                      child: const Icon(Icons.add),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.notifications_none),
+                      tooltip: 'اعلان‌ها',
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) =>
+                                  const NotificationsScreen())),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.person_outline),
+                      tooltip: 'پروفایل',
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                              builder: (_) => const SettingsScreen())),
+                    ),
+                  ],
+                ),
+              ),
+              body: ListView(
               children: [
+                const ListTile(
+                  title: Text('سلام! 👋',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 22)),
+                  subtitle: Text('خوش اومدی — داشبورد TurkBot'),
+                ),
+                FutureBuilder<String>(
+                  future: LicenseService().currentPlan().then((lic) => lic == null
+                      ? 'پلن رایگان روزانه'
+                      : LicenseService.remainingLabel(
+                          lic, DateTime.now())),
+                  builder: (context, snap) => Container(
+                    margin: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF2E2A6B),
+                      borderRadius: BorderRadius.circular(32),
+                    ),
+                    child: Row(children: [
+                      const CircleAvatar(
+                        backgroundColor: Color(0xFF22C55E),
+                        child: Icon(Icons.check, color: Colors.white),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Text(snap.data ?? 'در حال بررسی پلن…',
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold))),
+                    ]),
+                  ),
+                ),
+                Row(children: [
+                  Expanded(
+                      child: statCard(Icons.chat_bubble, 'پیام‌های جدید',
+                          '$unreadTotal', '↑ خوانده‌نشده')),
+                  Expanded(
+                      child: statCard(Icons.apps, 'اپ‌های فعال',
+                          '${active.length}', '↑ فعال')),
+                ]),
+                Row(children: [
+                  Expanded(
+                      child: statCard(Icons.smart_toy, 'ایجنت‌های فعال',
+                          '${_accounts.length}', '↑ سالم')),
+                  Expanded(
+                      child: statCard(Icons.emoji_events, 'موفقیت',
+                          '٪۹۴', '↑ این هفته')),
+                ]),
                 const ListTile(
                   title: Text('منوی خانه — همه بخش‌ها',
                       style: TextStyle(fontWeight: FontWeight.bold)),
@@ -171,8 +304,49 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
                 ),
                 if (active.isEmpty)
                   const ListTile(title: Text('اپ فعالی نیست.')),
-                ...active.map(tile),
+                // Grouped by selected country (Aref 19:34):
+                // آمریکا → وب‌ها و ایجنت‌های زیر آن.
+                // Collapsible country drawers (tap open/close)
+                // + long-press drag reorder (Aref 19:43).
+                for (final country in <String>{
+                  for (final a in active) a.countryLabelFa
+                })
+                  ExpansionTile(
+                    leading: const Icon(Icons.public),
+                    title: Text(country,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold)),
+                    children: [
+                      ReorderableListView(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        onReorder: (oldIndex, newIndex) {
+                          setState(() {
+                            final items = active
+                                .where((a) =>
+                                    a.countryLabelFa == country)
+                                .toList();
+                            if (newIndex > oldIndex) newIndex--;
+                            final moved = items.removeAt(oldIndex);
+                            items.insert(newIndex, moved);
+                            _accounts = [
+                              ..._accounts.where((a) =>
+                                  a.countryLabelFa != country),
+                              ...items,
+                            ];
+                          });
+                        },
+                        children: [
+                          for (final a in active.where(
+                              (a) => a.countryLabelFa == country))
+                            KeyedSubtree(
+                                key: ValueKey(a.id), child: tile(a)),
+                        ],
+                      ),
+                    ],
+                  ),
               ],
+              ),
             );
           },
         ),

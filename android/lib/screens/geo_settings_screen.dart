@@ -102,7 +102,7 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('موقعیت روی نیویورک، آمریکا تنظیم و جعل موقعیت روشن شد.')),
+            content: Text('موقعیت روی نیویورک، آمریکا تنظیم و Fake GPS روشن شد.')),
       );
       setState(() {});
     }
@@ -343,7 +343,7 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
                                 TextStyle(fontWeight: FontWeight.bold)),
                         const SizedBox(height: 4),
                         const Text(
-                          'با یک ضربه، موقعیت روی نیویورک، آمریکا تنظیم و جعل موقعیت روشن می‌شود — تا سایت‌ها شما را در آمریکا ببینند.',
+                          'با یک ضربه، موقعیت روی نیویورک، آمریکا تنظیم و Fake GPS روشن می‌شود — تا سایت‌ها شما را در آمریکا ببینند.',
                           style:
                               TextStyle(color: Colors.grey, fontSize: 12),
                         ),
@@ -358,7 +358,7 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
                   ),
                   const SizedBox(height: 12),
                   SwitchListTile(
-                    title: const Text('جعل موقعیت (Geo Spoof)'),
+                    title: const Text('Fake GPS (جعل موقعیت)'),
                     subtitle: const Text(
                         'وقتی روشن است، مرورگر داخلی به‌جای موقعیت واقعی، مختصات زیر را نشان می‌دهد.'),
                     value: settings.enabled,

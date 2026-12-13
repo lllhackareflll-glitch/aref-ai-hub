@@ -318,7 +318,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     // the "open in another window" screen (1.1.57).
     BackgroundSyncHost.foregroundOpened(widget.account.id);
     // VPN server change -> re-sync geo automatically (1.1.59).
-    if (widget.account.geoPreset == 'auto-vpn') {
+    if (widget.account.effectiveGeoPreset == 'auto-vpn') {
       _geoRecheckTimer =
           Timer.periodic(const Duration(seconds: 60), (_) async {
         final before = _autoGeoCountry;
@@ -386,8 +386,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       // defaults to the user's own country, not America); a null
       // preset falls back to the global setting.
       var geo =
-          GeoSpoofSettings.effectiveFor(widget.account.geoPreset, global);
-      if (widget.account.geoPreset == 'auto-vpn') {
+          GeoSpoofSettings.effectiveFor(widget.account.effectiveGeoPreset, global);
+      if (widget.account.effectiveGeoPreset == 'auto-vpn') {
         // Auto-sync with the VPN exit (1.1.59): detect the exit
         // country/city/timezone and spoof exactly that. When
         // detection fails, fall back to the global setting and
@@ -544,7 +544,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     // controller is created and before any URL loads. If the VPN is
     // off, the blocked screen shows and Retry re-runs this whole
     // init (which re-checks the VPN).
-    if (widget.account.requireVpn &&
+    if (widget.account.effectiveRequireVpn &&
         widget.account.useVpnTunnel &&
         !_vpnOverride) {
       bool vpnOk = false;
@@ -646,7 +646,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// failure still blocks.
   void _startVpnRecheck() {
     _vpnRecheckTimer?.cancel();
-    if (!widget.account.requireVpn || !widget.account.useVpnTunnel) return;
+    if (!widget.account.effectiveRequireVpn || !widget.account.useVpnTunnel) return;
     _scheduleVpnRecheck(const Duration(seconds: 60));
   }
 
@@ -761,7 +761,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
               const SnackBar(
                 duration: Duration(seconds: 8),
                 content: Text(
-                    'اگر خروجی مرورگر خارجی است ولی سایت هنوز کشور را قبول نمی‌کند، علت معمولاً منطقهٔ حساب گوگلِ واردشده یا کوکی قدیمی منطقه است؛ با یک حساب گوگل دیگر (ساخته‌شده با همان VPN) امتحان کن.'),
+                    'خروجی خارجی است ولی سایت کشور را قبول نمی‌کند: کوکی قدیمی منطقه یا منطقهٔ حساب گوگل علت است. از منوی ⋯ «پروفایل تازه» را بزن و با فیلترشکن روشن دوباره وارد شو؛ اگر باز هم نشد، حساب گوگل دیگری که با همان VPN ساخته شده لازم است.'),
               ),
             );
           }
@@ -1304,7 +1304,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                   : 'خروجی واقعی این مرورگر: ${j['country']} (${j['ip']})';
         });
         if (mismatch && cc != 'IR' && cc.isNotEmpty &&
-            widget.account.geoPreset == 'auto-vpn' &&
+            widget.account.effectiveGeoPreset == 'auto-vpn' &&
             !_geoResynced) {
           _geoResynced = true;
           _dartExitCc = cc;
@@ -2080,7 +2080,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                   ),
                   const PopupMenuItem(
                     value: 'clear',
-                    child: Text('پاک کردن داده‌های این حساب'),
+                    child: Text('پروفایل تازه — پاک کردن کوکی منطقه و ورود دوباره'),
                   ),
                   const PopupMenuItem(
                     value: 'info',

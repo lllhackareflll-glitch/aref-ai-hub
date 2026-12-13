@@ -30,6 +30,7 @@ class UnreadProbe {
 
   /// Login/QR screen (session is not logged in).
   final bool loggedOut;
+  final bool loggedIn;
 
   /// Page URL + visibility at probe time (1.1.63 diagnostics:
   /// a frozen/hidden page or a redirect to a login URL must be
@@ -69,6 +70,7 @@ class UnreadProbe {
     this.unreadSignature = '',
     this.conflictScreen = false,
     this.loggedOut = false,
+    this.loggedIn = false,
     this.href = '',
     this.visibility = '',
     this.errorPage = false,
@@ -97,6 +99,7 @@ class UnreadProbe {
       unreadSignature: '${j['sig'] ?? ''}',
       conflictScreen: j['conflict'] == true,
       loggedOut: j['loggedOut'] == true,
+      loggedIn: j['loggedIn'] == true,
       href: '${j['href'] ?? ''}',
       visibility: '${j['vis'] ?? ''}',
       errorPage: j['errorPage'] == true ||
@@ -246,6 +249,13 @@ const unreadProbeJs = r'''
     var loggedOut = !!document.querySelector(
       '[data-testid="qrcode"], [data-ref], canvas[aria-label*="Scan" i], canvas[aria-label*="QR" i]') ||
       /log in to whatsapp web|link with phone number|scan the qr code|ورود به واتساپ وب|کد QR را اسکن|با شماره تلفن وارد/i.test(bodyText);
+    // Logged-IN detection (1.1.67): Gmail inbox URL/title,
+    // WhatsApp chat list, Telegram chat list. Login state
+    // was never recorded, so permissions page kept showing
+    // «ورود به جیمیل» after a successful login.
+    var loggedIn = /mail\.google\.com\/mail\/u\//.test(location.href) ||
+      /^(inbox|صندوق ورودی)/i.test(title) ||
+      !!document.querySelector('#pane-side, [data-testid="chat-list"], .chat-list, .dialogs');
     var errorPage = /^(chrome-error|about:neterror)/.test(location.href) ||
       /ERR_[A-Z_]+|checking the (connection|proxy)|proxy and the firewall|site can.t be reached|can.t reach this page|no internet|you.re offline|dns_probe|timed out|connection (was )?(reset|refused|closed)|err_internet_disconnected|err_name_not_resolved|err_connection/i.test(title + ' ' + bodyText.slice(0, 2000));
     var badges = 0; var sigParts = [];
@@ -311,8 +321,8 @@ const unreadProbeJs = r'''
         for (var q = 0; q < pres.length; q++) {
           var anc = pres[q];
           var out = false;
-          for (var u = 0; u < 8 && anc; u++) {
-            if (anc.classList && anc.classList.contains('message-out')) { out = true; break; }
+          for (var u = 0; u < 20 && anc; u++) {
+            if (anc.classList && (anc.classList.contains('message-out') || anc.classList.contains('is-out'))) { out = true; break; }
             anc = anc.parentElement;
           }
           if (!out) keep.push(pres[q]);
@@ -331,7 +341,7 @@ const unreadProbeJs = r'''
     } catch (e2) {}
     return JSON.stringify({title: title, badges: badges,
       sig: sigParts.slice(0, 5).join(' | '),
-      conflict: conflict, loggedOut: loggedOut, errorPage: errorPage,
+      conflict: conflict, loggedOut: loggedOut, loggedIn: loggedIn, errorPage: errorPage,
       lastIn: lastIn, header: header,
       href: location.href, vis: document.visibilityState || ''});
   } catch (e) {

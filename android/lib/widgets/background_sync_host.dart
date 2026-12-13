@@ -257,7 +257,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         final url = providerUrlFor(account);
         if (url.isEmpty) continue;
         final view = _BgView(account);
-        if (account.requireVpn &&
+        if (account.effectiveRequireVpn &&
             !await VpnGuardService().isVpnActive()) {
           // 1.1.66: requireVpn accounts were skipped in
           // background FOREVER, so their messages could never
@@ -468,7 +468,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
           continue;
         }
         if (view.controller == null) {
-          if (view.account.requireVpn &&
+          if (view.account.effectiveRequireVpn &&
               !await VpnGuardService().isVpnActive()) {
             view.state = 'skipped-vpn';
             continue;
@@ -553,6 +553,10 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
             view.probeFailures = 0;
             view.lastOkProbeAt = DateTime.now();
             view.state = 'watching';
+            if (probe.loggedIn && view.account.status != 'connected') {
+              unawaited(ApiClient()
+                  .saveAccount(view.account.copyWith(status: 'connected')));
+            }
             final prev = view.lastProbe;
             var decision = evaluateUnread(prev, probe);
             if (!decision.notify && prev == null && !view.catchUpDone) {

@@ -624,15 +624,22 @@ class _AppsScreenState extends State<AppsScreen> {
                               ),
                             )
                           else
-                            for (final info in connected) ...[
-                              PurpleStyle.sectionHeader(
-                                info.label,
-                                actionLabel: 'افزودن حساب',
-                                onAction: () => _addAccount(info.slug),
-                              ),
+                            // Country grouping like home menu
+                            // (Aref 19:34-19:35): آمریکا →
+                            // وب‌ها/ایجنت‌های زیر آن.
+                            for (final country in <String>{
+                              for (final info in connected)
+                                for (final a in _accountsOf(info.slug, info))
+                                  a.countryLabelFa
+                            }) ...[
+                              PurpleStyle.sectionHeader('🌍 $country'),
                               const SizedBox(height: 8),
-                              for (final a in _accountsOf(info.slug, info))
-                                _accountRow(a, info),
+                              for (final info in connected) ...[
+                                for (final a in _accountsOf(info.slug, info)
+                                    .where((a) =>
+                                        a.countryLabelFa == country))
+                                  _accountRow(a, info),
+                              ],
                               const SizedBox(height: 8),
                             ],
                           const SizedBox(height: 8),

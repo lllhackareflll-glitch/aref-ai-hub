@@ -331,10 +331,12 @@ class WorkspaceCaptureService {
       var meta = pre ? clean(pre.getAttribute('data-pre-plain-text') || '') : '';
       return meta ? (meta + ' ' + txt) : txt;
     };
+    // Incoming ONLY (1.1.67, Aref 19:27): his own sent
+    // messages were recorded/notified as new. Outgoing
+    // bubbles are never captured for messengers.
     var assistant = pick('#main .message-in, .message.is-in, .bubble.is-in');
-    var user = pick('#main .message-out, .message.is-out, .bubble.is-out');
-    if (!assistant && !user) return null;
-    return JSON.stringify({user: user, assistant: assistant});
+    if (!assistant) return null;
+    return JSON.stringify({user: null, assistant: assistant});
   } catch (e) { return null; }
 })()
 ''';

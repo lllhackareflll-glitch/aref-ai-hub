@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/browser_launcher.dart';
+import '../services/api_client.dart';
 
 /// Device permissions, turned on by the user by hand.
 ///
@@ -43,6 +44,7 @@ class PermissionsScreen extends StatefulWidget {
 class _PermissionsScreenState extends State<PermissionsScreen> {
   final _statuses = <Permission, PermissionStatus>{};
   bool _loaded = false;
+  bool _gmailConnected = false;
 
   bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
 
@@ -53,6 +55,11 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
   }
 
   Future<void> _refresh() async {
+    try {
+      final accounts = await ApiClient().listAccounts();
+      _gmailConnected = accounts.any((a) =>
+          a.providerSlug == 'gmail' && a.status == 'connected');
+    } catch (_) {}
     if (!_isAndroid) {
       if (mounted) setState(() => _loaded = true);
       return;
@@ -167,11 +174,14 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                   ListTile(
                     leading: const Icon(Icons.mail),
                     title: const Text('دسترسی به جیمیل'),
-                    subtitle: const Text(
-                        'جیمیل مجوز دستگاه نیست؛ ورود به حساب است. در کروم باز می‌شود تا وارد شوید.'),
+                    subtitle: Text(_gmailConnected
+                        ? 'جیمیل وارد شده و ثبت شده است ✓'
+                        : 'جیمیل مجوز دستگاه نیست؛ ورود به حساب است. در بخش جیمیل برنامه وارد شوید تا ثبت شود.'),
                     trailing: ElevatedButton(
-                      onPressed: () => openInChrome('https://gmail.com/'),
-                      child: const Text('ورود به جیمیل'),
+                      onPressed: _gmailConnected
+                          ? null
+                          : () => openInChrome('https://gmail.com/'),
+                      child: Text(_gmailConnected ? 'وارد شده ✓' : 'ورود به جیمیل'),
                     ),
                   ),
                 ],

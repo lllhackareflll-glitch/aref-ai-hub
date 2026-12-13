@@ -5,7 +5,7 @@
   "packages": [
     {
       "name": "aref_ai_hub",
-      "version": "1.1.66+66",
+      "version": "1.1.67+67",
       "dependencies": [
         "android_intent_plus",
         "connectivity_plus",
