@@ -89,4 +89,19 @@ void main() {
           isTrue);
     });
   });
+
+  test('clock rollback cannot extend plan (server anchored)', () {
+    final server = DateTime.utc(2026, 12, 13, 15);
+    final rolledBack = DateTime.utc(2026, 1, 1);
+    expect(
+        LicenseService.anchoredTime(
+            localNow: rolledBack,
+            serverNow: null,
+            lastSeenServer: server),
+        server);
+    expect(
+        LicenseService.anchoredTime(
+            localNow: rolledBack, serverNow: server),
+        server);
+  });
 }

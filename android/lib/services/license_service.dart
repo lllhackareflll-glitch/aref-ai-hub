@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -355,14 +356,69 @@ class LicenseService {
   /// auto-activated entitlement, whichever is valid. The home
   /// banner read only the stored key, so after auto-activation
   /// pickup (toast arrived) it still showed «پلن رایگان روزانه».
+  static const _lastServerTimeKey = 'turkbot_last_server_time';
+
+  /// Pure anchor: subscription time never goes backwards.
+  /// Server time wins; last seen server time is the floor, so
+  /// rolling the device clock back cannot extend a plan.
+  static DateTime anchoredTime({
+    required DateTime localNow,
+    DateTime? serverNow,
+    DateTime? lastSeenServer,
+  }) {
+    var best = serverNow ?? localNow;
+    if (lastSeenServer != null && lastSeenServer.isAfter(best)) {
+      best = lastSeenServer;
+    }
+    return best;
+  }
+
+  /// Server-anchored now (bot/Supabase time, not device clock).
+  Future<DateTime> anchoredNow() async {
+    DateTime? lastSeen;
+    try {
+      final raw = await _storage.read(key: _lastServerTimeKey);
+      final ms = int.tryParse(raw ?? '');
+      if (ms != null) {
+        lastSeen = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+      }
+    } catch (_) {}
+    DateTime? serverNow;
+    try {
+      final r = await http
+          .head(Uri.parse(
+              'https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/turkbot/prices.json'))
+          .timeout(const Duration(seconds: 6));
+      final date = r.headers['date'];
+      if (date != null) serverNow = HttpDate.parse(date);
+    } catch (_) {}
+    final anchored = anchoredTime(
+      localNow: DateTime.now().toUtc(),
+      serverNow: serverNow,
+      lastSeenServer: lastSeen,
+    );
+    try {
+      await _storage.write(
+          key: _lastServerTimeKey,
+          value: anchored.millisecondsSinceEpoch.toString());
+    } catch (_) {}
+    return anchored;
+  }
+
   Future<LicenseResult?> currentPlan() async {
+    final now = await anchoredNow();
     final stored = await storedLicense();
-    if (stored != null && stored.valid && !stored.expired) return stored;
+    if (stored != null &&
+        stored.valid &&
+        !stored.expired &&
+        (stored.expiry == null || !stored.expiry!.isBefore(now))) {
+      return stored;
+    }
     try {
       final raw = await _storage.read(key: _autoKey);
       if (raw == null || raw.isEmpty) return stored;
       final data = jsonDecode(raw);
-      if (!entitlementValid(data, DateTime.now())) return stored;
+      if (!entitlementValid(data, now)) return stored;
       final plan = '${(data as Map)['plan'] ?? ''}';
       final expiry = DateTime.tryParse('${data['expires_at'] ?? ''}') ??
           _lifetimeExpiry;

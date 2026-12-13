@@ -27,6 +27,13 @@ CloseApplications=no
 [Files]
 Source: "..\android\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs
 Source: "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
+[UninstallDelete]
+; Clean uninstall (Aref 2026-12-13): remove whole root + data.
+Type: filesandordirs; Name: "{app}"
+Type: filesandordirs; Name: "{userappdata}\TurkBot"
+Type: filesandordirs; Name: "{userappdata}\aref_ai_hub"
+Type: filesandordirs; Name: "{localappdata}\TurkBot"
+Type: filesandordirs; Name: "{localappdata}\aref_ai_hub"
 [Icons]
 ; AppUserModelID on the Start Menu shortcut is what registers
 ; TurkBot as a toast sender in Windows Notifications settings

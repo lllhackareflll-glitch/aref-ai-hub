@@ -5,6 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/account.dart';
@@ -787,16 +789,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       decoration: const BoxDecoration(
         border: Border(top: BorderSide(color: Colors.white10)),
       ),
-      child: SwitchListTile(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+      SwitchListTile(
         title: const Text(
-          'حالت پیشرفته',
+          'حالت پیشرفته / آسان',
           style: TextStyle(
             color: Colors.white,
             fontWeight: FontWeight.bold,
           ),
         ),
         subtitle: const Text(
-          'حالت پیشرفته بخش‌های صندوق و وارد/صادر کردن را نشان می‌دهد و در چت ایجنت انتخاب‌کننده مدل را باز می‌کند؛ در حالت ساده فقط بخش‌های روزمره دیده می‌شود.',
+          'پیشرفته: همه بخش‌ها (وب‌ها، ایجنت‌ها، صندوق، وارد/صادر کردن، انتخاب مدل). آسان: فقط بخش‌های روزمره وب‌ها و ایجنت‌ها.',
           style: TextStyle(color: PurpleStyle.labelText, fontSize: 11),
         ),
         value: settings.advancedMode,
@@ -816,6 +821,77 @@ class _SettingsScreenState extends State<SettingsScreen> {
           refresh();
         },
       ),
+      ListTile(
+        leading: const Icon(Icons.restart_alt, color: Colors.redAccent),
+        title: const Text('بازنشانی به صفر',
+            style: TextStyle(color: Colors.white)),
+        subtitle: const Text(
+            'پاک کردن همه حساب‌ها و ورودها و شروع از اول',
+            style: TextStyle(color: PurpleStyle.labelText, fontSize: 11)),
+        onTap: _resetToZero,
+      ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _resetToZero() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('بازنشانی به صفر'),
+          content: const Text(
+              'همه حساب‌ها، ورودها و داده‌های داخل برنامه پاک می‌شود و از اول وارد می‌شوید. لایسنس خریداری‌شده از سرور برمی‌گردد. ادامه می‌دهید؟'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('لغو')),
+            ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('بازنشانی')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    const storage = FlutterSecureStorage();
+    // Preserve device identity + license so paid plan restores.
+    final keep = <String, String?>{};
+    for (final k in [
+      'turkbot_device_id',
+      'turkbot_license_key',
+      'turkbot_license_device_id',
+      'turkbot_license_email',
+      'turkbot_auto_license',
+      'turkbot_last_server_time',
+    ]) {
+      keep[k] = await storage.read(key: k);
+    }
+    try {
+      final accounts = await _api.listAccounts();
+      for (final a in accounts) {
+        await ProfileBrowserService.deleteProfile(a.profileName);
+      }
+    } catch (_) {}
+    await storage.deleteAll();
+    for (final e in keep.entries) {
+      if (e.value != null) await storage.write(key: e.key, value: e.value);
+    }
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      await for (final e in Directory(dir.path).list()) {
+        try {
+          await e.delete(recursive: true);
+        } catch (_) {}
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+          content: Text('بازنشانی شد — از اول وارد شوید.')),
     );
   }
 
