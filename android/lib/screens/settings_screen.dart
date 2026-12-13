@@ -18,6 +18,7 @@ import '../services/geo_spoof_service.dart';
 import '../services/import_export_service.dart';
 import '../services/license_service.dart';
 import '../services/os_notification_service.dart';
+import '../services/bg_sync_diagnostics.dart';
 import '../widgets/background_sync_host.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
@@ -2207,6 +2208,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   await BackgroundSyncHost.setEnabled(v);
                   refresh();
                 },
+              );
+            },
+          ),
+          // 1.1.63 self-reporting: live background-sync state
+          // per account + persisted log, so a capture failure
+          // explains itself here instead of failing silently.
+          ValueListenableBuilder<List<BgAccountStatus>>(
+            valueListenable: BgSyncDiagnostics.statuses,
+            builder: (context, statuses, _) {
+              if (statuses.isEmpty) {
+                return _note(
+                    'وضعیت همگام‌سازی پس‌زمینه: هنوز حسابی در پس‌زمینه باز نشده است.');
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _note('وضعیت همگام‌سازی پس‌زمینه:'),
+                  for (final s in statuses) _note('• ${s.summaryFa}'),
+                ],
+              );
+            },
+          ),
+          FutureBuilder<List<String>>(
+            future: BgSyncDiagnostics.readLog(),
+            builder: (context, snap) {
+              final lines = snap.data ?? const <String>[];
+              if (lines.isEmpty) return const SizedBox.shrink();
+              final tail =
+                  lines.length > 8 ? lines.sublist(lines.length - 8) : lines;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _note('گزارش همگام‌سازی (آخرین رویدادها):'),
+                  for (final l in tail) _note(l),
+                ],
               );
             },
           ),

@@ -88,4 +88,52 @@ void main() {
     expect(p, isNotNull);
     expect(p!.count, 2);
   });
+
+  // 1.1.63 catch-up: message arrived while TurkBot was closed
+  // / before first baseline probe must notify exactly once.
+  test('catch-up notifies for unread never notified before', () {
+    final d = evaluateCatchUp(
+        null, probe(title: '(1) WhatsApp', badges: 1, sig: 'Aref تست 13:40'));
+    expect(d.notify, isTrue);
+    expect(d.reason, 'catch-up-unread');
+  });
+
+  test('catch-up silent when signature already notified', () {
+    final d = evaluateCatchUp('Aref تست 13:40',
+        probe(title: '(1) WhatsApp', badges: 1, sig: 'Aref تست 13:40'));
+    expect(d.notify, isFalse);
+  });
+
+  test('catch-up notifies again for a newer unread signature', () {
+    final d = evaluateCatchUp('Aref تست 13:40',
+        probe(title: '(1) WhatsApp', badges: 1, sig: 'Aref تست دوم 13:45'));
+    expect(d.notify, isTrue);
+  });
+
+  test('catch-up never notifies logged-out / conflict / zero', () {
+    expect(evaluateCatchUp(null, probe(loggedOut: true)).notify, isFalse);
+    expect(evaluateCatchUp(null, probe(conflict: true)).notify, isFalse);
+    expect(evaluateCatchUp(null, probe()).notify, isFalse);
+  });
+
+  test('probe carries href/visibility diagnostics', () {
+    final p = UnreadProbe.fromJson({
+      'title': 'WhatsApp',
+      'badges': 0,
+      'sig': '',
+      'conflict': false,
+      'loggedOut': true,
+      'href': 'https://web.whatsapp.com/',
+      'vis': 'hidden',
+    });
+    expect(p.loggedOut, isTrue);
+    expect(p.href, contains('web.whatsapp.com'));
+    expect(p.visibility, 'hidden');
+  });
+
+  test('probe JS has broad logged-out detection', () {
+    expect(unreadProbeJs, contains('log in to whatsapp web'));
+    expect(unreadProbeJs, contains('link with phone number'));
+    expect(unreadProbeJs, contains('visibilityState'));
+  });
 }

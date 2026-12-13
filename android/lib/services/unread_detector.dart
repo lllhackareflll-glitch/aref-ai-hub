@@ -31,6 +31,12 @@ class UnreadProbe {
   /// Login/QR screen (session is not logged in).
   final bool loggedOut;
 
+  /// Page URL + visibility at probe time (1.1.63 diagnostics:
+  /// a frozen/hidden page or a redirect to a login URL must be
+  /// visible in the in-app status instead of failing silently).
+  final String href;
+  final String visibility;
+
   const UnreadProbe({
     this.title = '',
     this.titleCount = 0,
@@ -38,6 +44,8 @@ class UnreadProbe {
     this.unreadSignature = '',
     this.conflictScreen = false,
     this.loggedOut = false,
+    this.href = '',
+    this.visibility = '',
   });
 
   int get count => titleCount > badgeCount ? titleCount : badgeCount;
@@ -52,6 +60,8 @@ class UnreadProbe {
       unreadSignature: '${j['sig'] ?? ''}',
       conflictScreen: j['conflict'] == true,
       loggedOut: j['loggedOut'] == true,
+      href: '${j['href'] ?? ''}',
+      visibility: '${j['vis'] ?? ''}',
     );
   }
 
@@ -100,6 +110,26 @@ UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
   return UnreadDecision.none;
 }
 
+/// Catch-up decision for the FIRST probe after (re)open
+/// (1.1.63). The old baseline rule swallowed any message that
+/// arrived while TurkBot was closed, while the account was
+/// logging in, or before the first successful probe — exactly
+/// the "installed, opened, test message never captured"
+/// failure. Now: notify once when the unread signature differs
+/// from the last signature we already notified (persisted
+/// across restarts). Same signature as last time = already
+/// told the user, stay silent.
+UnreadDecision evaluateCatchUp(String? persistedSig, UnreadProbe cur) {
+  if (cur.conflictScreen || cur.loggedOut) return UnreadDecision.none;
+  if (cur.count <= 0 || cur.unreadSignature.isEmpty) {
+    return UnreadDecision.none;
+  }
+  if (persistedSig != null && persistedSig == cur.unreadSignature) {
+    return UnreadDecision.none;
+  }
+  return UnreadDecision(true, cur.count, 'catch-up-unread');
+}
+
 /// JS probe run inside the account page. Returns a JSON string.
 /// WhatsApp Web: unread badges are spans whose aria-label says
 /// "N unread message(s)" (localized variants included); the
@@ -111,8 +141,17 @@ const unreadProbeJs = r'''
   try {
     var title = document.title || '';
     var bodyText = (document.body && document.body.innerText) || '';
-    var conflict = /open in another window|در پنجره‌ای دیگر|در پنجره دیگری/i.test(bodyText);
-    var loggedOut = !!document.querySelector('[data-testid="qrcode"], canvas[aria-label*="Scan" i]');
+    var conflict = /open in another window|در پنجره‌ای دیگر|در پنجره دیگری|use here/i.test(bodyText) &&
+      /another window|پنجره/i.test(bodyText);
+    // Logged-out detection must be broad (1.1.63): the old
+    // selector ([data-testid="qrcode"]) silently missed the
+    // current WhatsApp Web login page, so a never-logged-in /
+    // expired session looked like "0 unread" forever. Match
+    // the QR canvas, the landing/login copy (EN + FA), and
+    // the phone-number link alternative.
+    var loggedOut = !!document.querySelector(
+      '[data-testid="qrcode"], [data-ref], canvas[aria-label*="Scan" i], canvas[aria-label*="QR" i]') ||
+      /log in to whatsapp web|link with phone number|scan the qr code|ورود به واتساپ وب|کد QR را اسکن|با شماره تلفن وارد/i.test(bodyText);
     var badges = 0; var sigParts = [];
     var els = document.querySelectorAll('span[aria-label]');
     for (var i = 0; i < els.length; i++) {
@@ -132,9 +171,10 @@ const unreadProbeJs = r'''
     }
     return JSON.stringify({title: title, badges: badges,
       sig: sigParts.slice(0, 5).join(' | '),
-      conflict: conflict, loggedOut: loggedOut});
+      conflict: conflict, loggedOut: loggedOut,
+      href: location.href, vis: document.visibilityState || ''});
   } catch (e) {
-    return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false});
+    return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false, href: location.href, vis: ''});
   }
 })()
 ''';

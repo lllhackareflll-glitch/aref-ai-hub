@@ -9,6 +9,7 @@ import 'package:webview_all/webview_all.dart';
 
 import '../models/account.dart';
 import '../services/api_client.dart';
+import '../services/bg_sync_diagnostics.dart';
 import '../services/confirmation_service.dart';
 import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
@@ -130,7 +131,26 @@ class _BgView {
   bool opening = false;
   int ticks = 0;
   final Set<String> seenMedia = {};
+
+  // 1.1.63 self-reporting state (Settings + persisted log).
+  String state = 'opening';
+  String detail = '';
+  bool sharedMode = false;
+  DateTime? lastProbeAt;
+  DateTime? lastOkProbeAt;
+  int probeFailures = 0;
+  bool catchUpDone = false;
   _BgView(this.account);
+
+  BgAccountStatus get status => BgAccountStatus(
+        accountId: account.id,
+        accountName: account.displayName,
+        providerSlug: account.providerSlug,
+        state: state,
+        detail: detail,
+        unreadCount: lastProbe?.count ?? 0,
+        lastProbeAt: lastProbeAt,
+      );
 }
 
 class _BackgroundSyncHostState extends State<BackgroundSyncHost>
@@ -153,6 +173,12 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    // Back in foreground: probe + rescan immediately instead
+    // of waiting for the next timer tick (1.1.63) — a message
+    // that arrived while Android froze the hidden page is
+    // caught the moment the user returns.
+    unawaited(_poll());
+    unawaited(_rescan());
     () async {
       final n = await ConfirmationService().markRefreshed();
       if (n == 0) return;
@@ -202,10 +228,21 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
     Timer.periodic(const Duration(seconds: 60), (_) => _rescan());
   }
 
+  void _publishStatus() {
+    BgSyncDiagnostics.publish([for (final v in _views) v.status]);
+  }
+
   Future<void> _rescan() async {
     try {
-      if (!await BackgroundSyncHost.isEnabled()) return;
-      if (!await ProfileBrowserService.webViewAvailable) return;
+      if (!await BackgroundSyncHost.isEnabled()) {
+        unawaited(BgSyncDiagnostics.log('background sync disabled in settings'));
+        return;
+      }
+      if (!await ProfileBrowserService.webViewAvailable) {
+        unawaited(BgSyncDiagnostics.log('webview unavailable on this device'));
+        return;
+      }
+      final named = await ProfileBrowserService.namedProfilesSupported;
       final accounts = await ApiClient().listAccounts();
       // Messaging first so the cap can never push WhatsApp /
       // Telegram / Instagram / Gmail out (1.1.57).
@@ -214,46 +251,94 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
           .compareTo(priority[b.providerSlug] ?? 9));
       for (final account in sorted.take(12)) {
         if (!mounted) return;
-        if (account.requireVpn) continue;
         if (_views.any((v) => v.account.id == account.id)) continue;
         final url = providerUrlFor(account);
         if (url.isEmpty) continue;
         final view = _BgView(account);
+        if (account.requireVpn) {
+          view.state = 'skipped-vpn';
+          _views.add(view);
+          continue;
+        }
+        // Shared-store mode (no named profiles on this device):
+        // one cookie jar for the whole app, so two accounts of
+        // the SAME provider would fight over one login. Watch
+        // the first (highest priority) account per provider;
+        // different providers in one jar are fine (1.1.63).
+        if (!named &&
+            _views.any((v) =>
+                v.account.providerSlug == account.providerSlug &&
+                v.state != 'skipped-vpn')) {
+          view.state = 'error';
+          view.detail = 'حساب دوم همین سرویس در حالت مشترک پایش نمی‌شود';
+          _views.add(view);
+          continue;
+        }
         _views.add(view);
         await _openView(view, url);
         await Future<void>.delayed(const Duration(seconds: 3));
       }
-    } catch (_) {}
+      _publishStatus();
+    } catch (e) {
+      unawaited(BgSyncDiagnostics.log('rescan error: $e'));
+    }
   }
 
   /// Open (or reopen after foreground suspend) one hidden view.
-  /// NEVER falls back to the shared/default profile (1.1.57):
-  /// that profile is logged out, so the old fallback silently
-  /// watched a QR/login page forever and no message could ever
-  /// be detected. If the named profile cannot open, retry on
-  /// the next rescan/poll instead.
+  ///
+  /// 1.1.63 root-cause fix: this used to RETURN SILENTLY when
+  /// named profiles were unsupported, while the foreground
+  /// workspace fell back to the shared WebView — so on such a
+  /// device the user could log in in the foreground, yet the
+  /// background watcher never opened any view at all and no
+  /// message could ever be captured, with no error anywhere.
+  /// Now the background uses the same shared store the
+  /// foreground login lives in (one account per provider,
+  /// enforced in _rescan), and every failure is logged +
+  /// shown in Settings instead of swallowed.
   Future<void> _openView(_BgView view, String url) async {
     if (view.opening || view.controller != null) return;
+    if (view.state == 'skipped-vpn') return;
     view.opening = true;
+    view.state = 'opening';
+    _publishStatus();
     try {
-      if (!await ProfileBrowserService.namedProfilesSupported) return;
-      final profile =
-          await ProfileBrowserService.openProfile(view.account.profileName);
-      if (profile == null) return;
+      WebViewProfile? profile;
       WebViewSession? session;
-      try {
-        session = await profile
-            .createSession()
-            .timeout(const Duration(seconds: 15));
-      } catch (_) {
-        await profile.close();
-        return;
+      WebViewController? controller;
+      if (await ProfileBrowserService.namedProfilesSupported) {
+        profile =
+            await ProfileBrowserService.openProfile(view.account.profileName);
+        if (profile != null) {
+          try {
+            session = await profile
+                .createSession()
+                .timeout(const Duration(seconds: 15));
+          } catch (e) {
+            unawaited(BgSyncDiagnostics.log(
+                '${view.account.providerSlug}: profile session failed: $e'));
+            session = null;
+          }
+          controller = session?.controller;
+          if (controller == null) {
+            await session?.close();
+            await profile.close();
+            profile = null;
+            session = null;
+          }
+        }
       }
-      final controller = session?.controller;
       if (controller == null) {
-        await session?.close();
-        await profile.close();
-        return;
+        // Shared-store fallback: same store as the foreground
+        // workspace login on devices without named profiles.
+        controller = WebViewController();
+        view.sharedMode = true;
+        view.detail = 'حالت مشترک (پروفایل جدا در این دستگاه نیست)';
+        unawaited(BgSyncDiagnostics.log(
+            '${view.account.providerSlug}: shared-store background view'));
+      } else {
+        view.sharedMode = false;
+        view.detail = '';
       }
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       try {
@@ -285,14 +370,32 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
       view.session = session;
       view.controller = controller;
       view.lastProbe = null; // fresh baseline after (re)open
+      view.catchUpDone = false;
+      view.probeFailures = 0;
+      view.lastOkProbeAt = DateTime.now();
       if (!mounted) return;
       setState(() {});
+      _publishStatus();
+      final loadController = controller;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         try {
-          await controller.loadRequest(Uri.parse(url));
-        } catch (_) {}
+          await loadController.loadRequest(Uri.parse(url));
+          unawaited(BgSyncDiagnostics.log(
+              '${view.account.providerSlug}: background page loading $url'));
+        } catch (e) {
+          view.state = 'error';
+          view.detail = '$e';
+          unawaited(BgSyncDiagnostics.log(
+              '${view.account.providerSlug}: load failed: $e'));
+          _publishStatus();
+        }
       });
-    } catch (_) {
+    } catch (e) {
+      view.state = 'error';
+      view.detail = '$e';
+      unawaited(
+          BgSyncDiagnostics.log('${view.account.providerSlug}: open failed: $e'));
+      _publishStatus();
     } finally {
       view.opening = false;
     }
@@ -324,6 +427,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         if (inForeground) {
           // Foreground owns the session; background must not
           // fight it (WhatsApp single-active-window rule).
+          view.state = 'suspended-foreground';
           if (view.controller != null) await _suspendView(view);
           continue;
         }
@@ -334,60 +438,130 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         }
         final controller = view.controller!;
         view.ticks++;
+        view.lastProbeAt = DateTime.now();
         try {
           final result = await controller
               .runJavaScriptReturningResult(unreadProbeJs)
               .timeout(const Duration(seconds: 4));
           final probe = UnreadProbe.tryParseRaw(result);
-          if (probe != null) {
-            if (probe.conflictScreen) {
-              // Another window took the session; reclaim it for
-              // the background view (foreground is closed here).
+          if (probe == null) {
+            throw StateError('probe parse failed: $result');
+          }
+          view.probeFailures = 0;
+          view.lastOkProbeAt = DateTime.now();
+          if (probe.conflictScreen) {
+            view.state = 'conflict';
+            // Another window took the session; reclaim it for
+            // the background view (foreground is closed here).
+            try {
+              await controller.runJavaScript(reclaimSessionJs);
+            } catch (_) {}
+            view.lastProbe = null;
+            view.catchUpDone = false;
+            unawaited(BgSyncDiagnostics.log(
+                '${view.account.providerSlug}: conflict screen, reclaim clicked'));
+          } else if (probe.loggedOut) {
+            // 1.1.63: a logged-out account can NEVER capture a
+            // message. Say so (throttled) instead of failing
+            // silently forever — the user just has to open the
+            // workspace once and log in / scan the QR.
+            view.state = 'logged-out';
+            view.lastProbe = null;
+            view.catchUpDone = false;
+            if (await BgSyncDiagnostics.claimAlert(
+                'logged-out-${view.account.id}')) {
+              unawaited(BgSyncDiagnostics.log(
+                  '${view.account.providerSlug}: LOGGED OUT at ${probe.href} — user alerted'));
+              await NotificationService().add(AppNotification(
+                id: newId('notif-bg-login'),
+                accountId: view.account.id,
+                accountName: view.account.displayName.trim().isEmpty
+                    ? 'TurkBot'
+                    : view.account.displayName.trim(),
+                body:
+                    '⚠️ ${view.account.displayName} داخل TurkBot لاگین نیست، برای همین پیام جدیدش گرفته نمی‌شود. فضای کاری‌اش را یک بار باز کن و وارد شو (اسکن QR) تا اعلان‌ها فعال شود.',
+                createdAt: DateTime.now(),
+              ));
+            }
+          } else {
+            if (view.state == 'logged-out' || view.state == 'conflict') {
+              unawaited(BgSyncDiagnostics.clearAlert(
+                  'logged-out-${view.account.id}'));
+              unawaited(BgSyncDiagnostics.log(
+                  '${view.account.providerSlug}: watching again (${probe.href})'));
+            }
+            view.state = 'watching';
+            final prev = view.lastProbe;
+            var decision = evaluateUnread(prev, probe);
+            if (!decision.notify && prev == null && !view.catchUpDone) {
+              // First probe after (re)open: catch up on unread
+              // that arrived while closed / logging in (1.1.63),
+              // exactly once per signature across restarts.
+              final persisted =
+                  await BgSyncDiagnostics.persistedSignature(view.account.id);
+              decision = evaluateCatchUp(persisted, probe);
+            }
+            view.catchUpDone = true;
+            view.lastProbe = probe;
+            if (probe.count == 0) {
+              unawaited(
+                  BgSyncDiagnostics.saveSignature(view.account.id, ''));
+            }
+            if (decision.notify) {
+              unawaited(BgSyncDiagnostics.saveSignature(
+                  view.account.id, probe.unreadSignature));
+              unawaited(BgSyncDiagnostics.log(
+                  '${view.account.providerSlug}: NEW MESSAGE (${decision.reason}, count=${probe.count})'));
+              final preview = probe.unreadSignature.isEmpty
+                  ? ''
+                  : '\n${probe.unreadSignature.split(' | ').first}';
               try {
-                await controller.runJavaScript(reclaimSessionJs);
+                await ThreadStore().addMessage(
+                  agentId: view.account.id,
+                  role: 'assistant',
+                  text:
+                      '📩 پیام جدید در ${view.account.displayName}$preview',
+                );
               } catch (_) {}
-              view.lastProbe = null;
-            } else if (probe.loggedOut) {
-              view.lastProbe = null;
-            } else {
-              final decision = evaluateUnread(view.lastProbe, probe);
-              final prev = view.lastProbe;
-              view.lastProbe = probe;
-              if (decision.notify && prev != null) {
-                final preview = probe.unreadSignature.isEmpty
-                    ? ''
-                    : '\n${probe.unreadSignature.split(' | ').first}';
-                // Record in the in-app messages/inbox too
-                // (1.1.58): before, background detection only
-                // made a notification entry and messaging
-                // providers were excluded from capture, so the
-                // agent page still said «هنوز پیامی نیست» even
-                // though a WhatsApp message had arrived.
-                try {
-                  await ThreadStore().addMessage(
-                    agentId: view.account.id,
-                    role: 'assistant',
-                    text:
-                        '📩 پیام جدید در ${view.account.displayName}$preview',
-                  );
-                } catch (_) {}
-                await NotificationService().add(AppNotification(
-                  id: newId('notif-bg'),
-                  accountId: view.account.id,
-                  accountName: view.account.displayName.trim().isEmpty
-                      ? 'TurkBot'
-                      : view.account.displayName.trim(),
-                  // Unique body per event (count + preview) so
-                  // the 1-minute dedup can never swallow a
-                  // second real message (1.1.57).
-                  body:
-                      'پیام جدید (${probe.count} خوانده‌نشده) — بدون باز کردن بخش رسید.$preview',
-                  createdAt: DateTime.now(),
-                ));
-              }
+              await NotificationService().add(AppNotification(
+                id: newId('notif-bg'),
+                accountId: view.account.id,
+                accountName: view.account.displayName.trim().isEmpty
+                    ? 'TurkBot'
+                    : view.account.displayName.trim(),
+                body:
+                    'پیام جدید (${probe.count} خوانده‌نشده) — بدون باز کردن بخش رسید.$preview',
+                createdAt: DateTime.now(),
+              ));
             }
           }
-        } catch (_) {}
+        } catch (e) {
+          // Probe failed (frozen hidden page, JS timeout...).
+          // Record it, and reload the page after repeated
+          // failures instead of polling a dead page forever.
+          view.probeFailures++;
+          view.state = 'probe-error';
+          view.detail = 'تلاش ناموفق ${view.probeFailures}';
+          if (view.probeFailures == 1 || view.probeFailures % 6 == 0) {
+            unawaited(BgSyncDiagnostics.log(
+                '${view.account.providerSlug}: probe failed x${view.probeFailures}: $e'));
+          }
+          final lastOk = view.lastOkProbeAt;
+          if (view.probeFailures >= 6 &&
+              (lastOk == null ||
+                  DateTime.now().difference(lastOk) >
+                      const Duration(minutes: 1))) {
+            view.probeFailures = 0;
+            view.lastProbe = null;
+            view.catchUpDone = false;
+            unawaited(BgSyncDiagnostics.log(
+                '${view.account.providerSlug}: reloading page after probe failures'));
+            try {
+              await controller.reload();
+            } catch (_) {}
+          }
+        }
+        _publishStatus();
         const messaging = {'whatsapp', 'telegram', 'instagram'};
         if (view.ticks % 3 == 0 &&
             !messaging.contains(view.account.providerSlug)) {
@@ -455,13 +629,17 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        widget.child,
-        // Hidden but mounted (WebView2/Android WebView need a
-        // real surface to load): parked far off-screen.
+        // Hidden but mounted AND on-screen (1.1.63): the old
+        // left:-3000 parking let Android/Flutter cull or freeze
+        // the platform view — the page then never loaded or its
+        // JS/socket froze, so no message was ever captured on
+        // the phone. Views now sit inside the viewport, behind
+        // an opaque cover + the real UI, so the WebView stays
+        // attached and alive while remaining invisible.
         for (final v in _views)
           if (v.controller != null)
             Positioned(
-              left: -3000,
+              left: 0,
               top: 0,
               width: 900,
               height: 700,
@@ -469,6 +647,12 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                 child: WebViewWidget(controller: v.controller!),
               ),
             ),
+        const Positioned.fill(
+          child: IgnorePointer(
+            child: ColoredBox(color: Color(0xFF05070F)),
+          ),
+        ),
+        widget.child,
       ],
     );
   }
