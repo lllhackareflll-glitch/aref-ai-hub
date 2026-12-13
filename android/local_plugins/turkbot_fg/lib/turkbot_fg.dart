@@ -61,6 +61,23 @@ class TurkbotFg {
     }
   }
 
+  /// Per-uid traffic counters (rx, tx bytes since boot) via
+  /// Android TrafficStats; null when unavailable.
+  static Future<(int, int)?> trafficCounters() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final m = await _channel
+          .invokeMapMethod<String, dynamic>('trafficCounters');
+      if (m == null) return null;
+      final rx = (m['rx'] as num?)?.toInt();
+      final tx = (m['tx'] as num?)?.toInt();
+      if (rx == null || tx == null || rx < 0 || tx < 0) return null;
+      return (rx, tx);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<bool> stop() async {
     if (!Platform.isAndroid) return false;
     try {

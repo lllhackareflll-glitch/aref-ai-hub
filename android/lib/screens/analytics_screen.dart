@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/api_client.dart';
+import '../services/data_usage_service.dart';
 import '../services/provider_urls.dart';
 import 'purple_style.dart';
 
@@ -19,6 +20,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   final _api = ApiClient();
   List<AgentAccount> _accounts = [];
   List<ConferenceRoom> _conferences = [];
+  Map<String, (int, int)> _usage = {};
 
   // ALL services (1.1.65, Aref order: «تمام سرویس ها توش
   // باشند»): the full provider catalog — WhatsApp, Telegram,
@@ -55,6 +57,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 
   Future<void> _load() async {
+    await DataUsageService.sample();
+    _usage = await DataUsageService.monthly();
     List<AgentAccount> accounts = [];
     List<ConferenceRoom> conferences = [];
     try {
@@ -197,6 +201,40 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 const SizedBox(width: 12),
                 _bigCard('نرخ موفقیت', '$successRate٪', Icons.analytics),
               ],
+            ),
+            const SizedBox(height: 24),
+            PurpleStyle.sectionHeader('مصرف اینترنت ماهانه'),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: PurpleStyle.glass(),
+              child: _usage.isEmpty
+                  ? const Text(
+                      'هنوز مصرفی ثبت نشده است؛ از همین حالا شمارش شروع می‌شود. (در ویندوز شمارنده جداگانه اپ در دسترس نیست.)',
+                      style: TextStyle(color: PurpleStyle.labelText),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final e in _usage.entries)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Text(
+                              e.key == DataUsageService.monthKey(DateTime.now())
+                                  ? 'این ماه (${e.key}): ${DataUsageService.formatBytes(e.value.$1 + e.value.$2)} — دریافت ${DataUsageService.formatBytes(e.value.$1)}، ارسال ${DataUsageService.formatBytes(e.value.$2)}'
+                                  : '${e.key}: ${DataUsageService.formatBytes(e.value.$1 + e.value.$2)} — دریافت ${DataUsageService.formatBytes(e.value.$1)}، ارسال ${DataUsageService.formatBytes(e.value.$2)}',
+                              style: TextStyle(
+                                color: PurpleStyle.labelText,
+                                fontWeight: e.key ==
+                                        DataUsageService.monthKey(
+                                            DateTime.now())
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
             ),
             const SizedBox(height: 24),
             PurpleStyle.sectionHeader('حساب‌ها بر اساس سرویس'),

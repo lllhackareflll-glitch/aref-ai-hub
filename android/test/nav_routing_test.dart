@@ -4,6 +4,9 @@ import 'package:aref_ai_hub/services/activity_service.dart';
 import 'package:aref_ai_hub/services/nav_routing.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:aref_ai_hub/services/file_selector_type.dart';
+import 'package:aref_ai_hub/services/data_usage_service.dart';
+import 'package:aref_ai_hub/models/account.dart';
+import 'package:aref_ai_hub/services/usage_priority_service.dart';
 import 'package:aref_ai_hub/services/unread_detector.dart';
 import 'package:aref_ai_hub/widgets/loading_page.dart';
 
@@ -100,5 +103,33 @@ void main() {
     expect(fileTypeForAccept(['image/*']), FileType.image);
     expect(fileTypeForAccept(['video/mp4']), FileType.video);
     expect(fileTypeForAccept([]), FileType.any);
+  });
+
+  test('monthly data usage delta + format (1.1.70)', () {
+    expect(DataUsageService.delta(100, 40), 60);
+    expect(DataUsageService.delta(10, 40), 0); // reboot reset
+    expect(DataUsageService.delta(10, null), 0);
+    expect(DataUsageService.monthKey(DateTime(2026, 12, 14)), '2026-12');
+    expect(DataUsageService.formatBytes(1536 * 1024), contains('مگابایت'));
+  });
+
+  test('most-used first, manual order wins (1.1.70)', () {
+    AgentAccount a(String id, {bool pinned = false}) => AgentAccount(
+        id: id, providerSlug: 'whatsapp', displayName: id, pinned: pinned);
+    final now = DateTime(2026, 12, 14).millisecondsSinceEpoch;
+    final sorted = UsagePriorityService.sortAccounts(
+      [a('rare'), a('daily'), a('pin', pinned: true)],
+      usage: {'rare': (1, now), 'daily': (50, now)},
+      manualOrder: [],
+      nowMs: now,
+    );
+    expect(sorted.map((e) => e.id).toList(), ['pin', 'daily', 'rare']);
+    final manual = UsagePriorityService.sortAccounts(
+      [a('rare'), a('daily')],
+      usage: {'daily': (50, now)},
+      manualOrder: ['rare', 'daily'],
+      nowMs: now,
+    );
+    expect(manual.first.id, 'rare');
   });
 }

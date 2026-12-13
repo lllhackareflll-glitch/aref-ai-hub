@@ -1955,6 +1955,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                         );
                       }
                     });
+                  }
                 },
                 itemBuilder: (context) => [
                   PopupMenuItem(

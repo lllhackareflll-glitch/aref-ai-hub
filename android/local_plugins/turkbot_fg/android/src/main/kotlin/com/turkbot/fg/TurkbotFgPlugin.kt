@@ -3,6 +3,8 @@ package com.turkbot.fg
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.net.TrafficStats
+import android.os.Process
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.util.Rational
@@ -108,6 +110,17 @@ class TurkbotFgPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activity
                     result.success(true)
                 } catch (e: Exception) {
                     result.success(false)
+                }
+            }
+            "trafficCounters" -> {
+                val uid = Process.myUid()
+                val rx = TrafficStats.getUidRxBytes(uid)
+                val tx = TrafficStats.getUidTxBytes(uid)
+                if (rx == TrafficStats.UNSUPPORTED.toLong() ||
+                    tx == TrafficStats.UNSUPPORTED.toLong()) {
+                    result.success(null)
+                } else {
+                    result.success(mapOf("rx" to rx, "tx" to tx))
                 }
             }
             else -> result.notImplemented()

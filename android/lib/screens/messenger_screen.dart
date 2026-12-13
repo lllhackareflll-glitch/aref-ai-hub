@@ -35,6 +35,7 @@ import '../services/section_image_service.dart';
 import '../widgets/section_image.dart';
 import '../services/settings_service.dart';
 import '../services/thread_service.dart';
+import '../services/usage_priority_service.dart';
 import '../services/trial_service.dart';
 import '../services/update_service.dart';
 import '../widgets/agent_lock_gate.dart';
@@ -474,6 +475,9 @@ class _MessengerScreenState extends State<MessengerScreen>
     try {
       lasts = await _threads.lastMessagesForAll();
     } catch (_) {}
+    // Most-used first (1.1.70): pinned, then usage frequency/
+    // recency; a saved manual drag order wins.
+    acc = await UsagePriorityService.sorted(acc);
     if (!mounted || generation != _loadGeneration) return;
     setState(() {
       accounts = acc;
@@ -1262,6 +1266,7 @@ class _MessengerScreenState extends State<MessengerScreen>
 
   Future<void> _selectAgent(AgentAccount a) async {
     if (_expiredBlocked()) return;
+    UsagePriorityService.recordOpen(a.id);
     if (a.unread) {
       final updated = a.copyWith(unread: false);
       // SHARED A: check the save; on failure say so and do NOT
@@ -3460,6 +3465,10 @@ class _MessengerScreenState extends State<MessengerScreen>
                         ...items,
                       ];
                     });
+                    // Manual drag order persists and wins over
+                    // usage sorting (1.1.70).
+                    UsagePriorityService.saveManualOrder(
+                        accounts.map((a) => a.id).toList());
                   },
                   children: [
                     for (final a in accounts

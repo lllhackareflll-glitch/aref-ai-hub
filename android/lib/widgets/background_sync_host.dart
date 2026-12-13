@@ -10,6 +10,7 @@ import 'package:webview_all/webview_all.dart';
 import '../models/account.dart';
 import '../services/api_client.dart';
 import '../services/bg_sync_diagnostics.dart';
+import '../services/data_usage_service.dart';
 import '../services/confirmation_service.dart';
 import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
@@ -234,7 +235,11 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
     // Accounts added AFTER app start must preload too (1.1.57):
     // before, _start ran once, so a WhatsApp account added in
     // the app never synced in background until a full restart.
-    Timer.periodic(const Duration(seconds: 300), (_) => _rescan());
+    Timer.periodic(const Duration(seconds: 300), (_) {
+      _rescan();
+      // Monthly data-usage accounting sample (cheap counter read).
+      DataUsageService.sample();
+    });
   }
 
   void _publishStatus() {
