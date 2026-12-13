@@ -28,7 +28,10 @@ void main() {
   test('messenger capture never records outgoing bubbles', () {
     final src = File('lib/services/workspace_capture_service.dart').readAsStringSync();
     final js = src.substring(src.indexOf('_messengerCaptureJs'));
-    expect(js.contains("pick('#main .message-out"), isFalse);
-    expect(js.contains("pick('#main .message-in"), isTrue);
+    // 1.1.69 proven-incoming classification.
+    expect(js.contains("indexOf('true_')"), isTrue);
+    expect(js.contains("indexOf('false_')"), isTrue);
+    expect(js.contains('tail-out'), isTrue);
+    expect(js.contains('tail-in'), isTrue);
   });
 }
