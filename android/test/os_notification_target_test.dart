@@ -71,12 +71,13 @@ void main() {
       expect(t.kind, OsNotificationKind.council);
       expect(t.targetId, 'sess-1');
 
-      // Trial-ended uses accountId 'system' and routes to license.
+      // 1.1.71: generic system no longer routes to license
+      // (tapping any notification opened activation).
       t = OsNotificationTarget.forNotification(
         notificationId: 't1',
         accountId: 'system',
       );
-      expect(t.kind, OsNotificationKind.license);
+      expect(t.kind, OsNotificationKind.system);
 
       // License-expiring.
       t = OsNotificationTarget.forNotification(
