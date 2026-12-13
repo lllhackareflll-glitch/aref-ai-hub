@@ -84,8 +84,6 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
                       (s.state == 'watching' ||
                           s.state == 'suspended-foreground'));
             }).toList();
-            final rest =
-                _accounts.where((a) => !active.contains(a)).toList();
             Widget tile(AgentAccount a) {
               final s = byId[a.id];
               final open =
@@ -174,12 +172,6 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
                 if (active.isEmpty)
                   const ListTile(title: Text('اپ فعالی نیست.')),
                 ...active.map(tile),
-                const Divider(),
-                const ListTile(
-                  title: Text('همه اپ‌ها و ایجنت‌ها',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
-                ...rest.map(tile),
               ],
             );
           },
