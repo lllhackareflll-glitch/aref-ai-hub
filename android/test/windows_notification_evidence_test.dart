@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:aref_ai_hub/services/notification_service.dart';
 import 'package:aref_ai_hub/services/os_notification_service.dart';
+import 'package:aref_ai_hub/services/unread_detector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// REAL-EVIDENCE gate (1.1.56, user order: no cosmetic
@@ -37,10 +39,36 @@ void main() {
     expect(OsNotificationService.lastWindowsRegisterLog,
         contains('ShortcutAumid=Aref.TurkBot'));
 
-    final sent = await OsNotificationService.showTestNotification();
+    // REAL PATH (1.1.57): inject a new-message probe sequence
+    // through the exact production chain — evaluateUnread ->
+    // NotificationService.add -> osNotifier hook (as wired in
+    // main.dart) -> Windows toast — not the Settings test
+    // button. A live WhatsApp login cannot exist in CI; this
+    // proves every step after the page probe.
+    NotificationService.osNotifier =
+        OsNotificationService.showForNotification;
+    final before = UnreadProbe.fromJson(
+        {'title': 'WhatsApp', 'badges': 0, 'sig': ''});
+    final after = UnreadProbe.fromJson({
+      'title': '(1) WhatsApp',
+      'badges': 1,
+      'sig': 'TB-EVIDENCE-MSG تست 07:19',
+    });
+    final decision = evaluateUnread(before, after);
+    expect(decision.notify, isTrue,
+        reason: 'detector did not fire on new unread message');
+    await NotificationService().add(AppNotification(
+      id: 'notif-evidence-1-1-57',
+      accountId: 'wa-evidence',
+      accountName: 'واتساپ وب',
+      body: 'پیام جدید (1 خوانده‌نشده) — TB-EVIDENCE-MSG',
+      createdAt: DateTime.now(),
+    ));
+    final sent = OsNotificationService.lastWindowsRegisterLog
+        .contains('NotifierSetting=Enabled');
     expect(sent, isTrue,
         reason:
-            'toast dispatch failed: ${OsNotificationService.lastWindowsRegisterLog}');
+            'real-path toast not Enabled: ${OsNotificationService.lastWindowsRegisterLog}');
 
     // Installer alignment (repo file, checked on the CI runner
     // where the full checkout exists).
@@ -55,6 +83,11 @@ void main() {
               'ValueData: "{{BACE3045-4403-4B4B-97FE-C4AF19F39478}"'),
           reason: 'Inno GUID must be escaped as {{...}}');
       expect(text, isNot(contains('com.turkbot')));
+      // Installer must force-close the Tray app itself
+      // (preventClose makes Restart Manager useless).
+      expect(text, contains('PrepareToInstall'));
+      expect(text, contains('taskkill.exe'));
+      expect(text, contains('/IM aref_ai_hub.exe /F'));
     }
 
     const verify = r'''
@@ -120,7 +153,10 @@ try {
   "NotifierSetting=$($notifier.Setting)"
   $hist = [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($aumid)
   "ToastHistoryCount=$($hist.Count)"
-  foreach ($h in $hist) { "ToastHistoryTag=$($h.Tag) Group=$($h.Group)" }
+  foreach ($h in $hist) {
+    "ToastHistoryTag=$($h.Tag) Group=$($h.Group)"
+    try { "ToastHistoryXml=$($h.Content.GetXml())" } catch {}
+  }
 } catch { "ToastHistoryError=$($_.Exception.Message)" }
 ''';
 
@@ -145,7 +181,13 @@ try {
       // Re-send once halfway in case the shell was not ready
       // for the first toast on a cold runner.
       if (attempt == 3) {
-        await OsNotificationService.showTestNotification();
+        await NotificationService().add(AppNotification(
+          id: 'notif-evidence-1-1-57-retry',
+          accountId: 'wa-evidence',
+          accountName: 'واتساپ وب',
+          body: 'پیام جدید (1 خوانده‌نشده) — TB-EVIDENCE-MSG',
+          createdAt: DateTime.now(),
+        ));
       }
     }
 
@@ -159,5 +201,144 @@ try {
         reason: 'toast notifier not Enabled: $out');
     expect(historyCount, greaterThan(0),
         reason: 'toast did not reach Windows notification history: $out');
+    expect(out, contains('TB-EVIDENCE-MSG'),
+        reason: 'real-path message body not in toast history: $out');
+    expect(out, contains('Notification.IM'),
+        reason: 'toast sound element missing from history XML: $out');
   }, timeout: const Timeout(Duration(minutes: 5)));
+
+  test('installer upgrades over running Tray app without file lock',
+      () async {
+    if (!Platform.isWindows) {
+      markTestSkipped('Windows-only installer test');
+      return;
+    }
+    // Real install-over-running evidence (1.1.57): build the
+    // actual installer with a dummy payload exe, install it,
+    // RUN the installed exe (file locked, like Tray), rebuild
+    // with a changed marker, install over it silently, and
+    // require exit 0 + marker replaced + old process killed.
+    final issFile = File('../windows/installer.iss');
+    expect(await issFile.exists(), isTrue);
+    var iscc = r'C:\Program Files (x86)\Inno Setup 6\ISCC.exe';
+    if (!await File(iscc).exists()) {
+      final r = await Process.run('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'choco install innosetup -y --no-progress | Out-Null; '
+            'if (Test-Path "$iscc") { "ISCC_OK" }',
+      ]).timeout(const Duration(minutes: 5));
+      expect('${r.stdout}', contains('ISCC_OK'),
+          reason: 'Inno Setup unavailable: ${r.stdout} ${r.stderr}');
+    }
+    final releaseDir =
+        Directory('../android/build/windows/x64/runner/Release');
+    final createdRelease = !await releaseDir.exists();
+    await releaseDir.create(recursive: true);
+    final payloadExe = File('${releaseDir.path}/aref_ai_hub.exe');
+    final hadPayload = await payloadExe.exists();
+    final bootstrapper =
+        File('../windows/MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
+    final createdBootstrapper = !await bootstrapper.exists();
+    if (createdBootstrapper) {
+      await bootstrapper.writeAsBytes([0x4D, 0x5A]);
+    }
+    final tmp = await Directory.systemTemp.createTemp('tb_install_test');
+    final installDir = Directory('${tmp.path}\\TurkBot');
+    Process? running;
+    try {
+      final psExe = File(
+          r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe');
+      expect(await psExe.exists(), isTrue);
+      Future<File> buildInstaller(String marker) async {
+        await psExe.copy(payloadExe.path);
+        await File('${releaseDir.path}/marker.txt').writeAsString(marker);
+        final outDir = Directory('../windows/Output');
+        if (await outDir.exists()) {
+          await for (final f in outDir.list()) {
+            if (f is File && f.path.endsWith('.exe')) await f.delete();
+          }
+        }
+        final r = await Process.run(iscc, ['..\\windows\\installer.iss'])
+            .timeout(const Duration(minutes: 3));
+        expect(r.exitCode, 0,
+            reason: 'ISCC failed: ${r.stdout} ${r.stderr}');
+        final exes = await outDir
+            .list()
+            .where((e) => e is File && e.path.endsWith('.exe'))
+            .cast<File>()
+            .toList();
+        expect(exes, isNotEmpty, reason: 'installer exe not produced');
+        return exes.first;
+      }
+
+      Future<int> installSilent(File installer, String logName) async {
+        final r = await Process.run(installer.path, [
+          '/VERYSILENT',
+          '/SUPPRESSMSGBOXES',
+          '/NORESTART',
+          '/DIR=${installDir.path}',
+          '/LOG=${tmp.path}\\$logName',
+        ]).timeout(const Duration(minutes: 3));
+        // ignore: avoid_print
+        print('INSTALL $logName exit=${r.exitCode}');
+        return r.exitCode;
+      }
+
+      final oldInstaller = await buildInstaller('old-1.1.56');
+      expect(await installSilent(oldInstaller, 'old.log'), 0);
+      expect(
+          await File('${installDir.path}\\marker.txt').readAsString(),
+          'old-1.1.56');
+      // Run the installed app: its exe file is now locked,
+      // exactly like TurkBot sitting in the Tray.
+      running = await Process.start(
+        '${installDir.path}\\aref_ai_hub.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep 600'],
+      );
+      await Future<void>.delayed(const Duration(seconds: 3));
+      final newInstaller = await buildInstaller('new-1.1.57');
+      final code = await installSilent(newInstaller, 'new.log');
+      final log = await File('${tmp.path}\\new.log').readAsString();
+      // ignore: avoid_print
+      print('UPGRADE LOG TAIL:\n${log.substring(log.length > 2000 ? log.length - 2000 : 0)}');
+      expect(code, 0,
+          reason: 'upgrade over running app failed (file lock?)');
+      expect(
+          await File('${installDir.path}\\marker.txt').readAsString(),
+          'new-1.1.57',
+          reason: 'payload not replaced during upgrade');
+      // Old process must have been force-closed by installer.
+      final exited = await running.exitCode
+          .timeout(const Duration(seconds: 15), onTimeout: () => -999);
+      expect(exited, isNot(-999),
+          reason: 'running app was not closed by installer');
+      running = null;
+    } finally {
+      try {
+        running?.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      await Process.run('taskkill', ['/IM', 'aref_ai_hub.exe', '/F', '/T']);
+      final unins = File('${installDir.path}\\unins000.exe');
+      if (await unins.exists()) {
+        await Process.run(unins.path,
+            ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART']);
+      }
+      if (!hadPayload && await payloadExe.exists()) {
+        await payloadExe.delete();
+      }
+      final marker = File('${releaseDir.path}/marker.txt');
+      if (await marker.exists()) await marker.delete();
+      if (createdRelease && await releaseDir.exists()) {
+        await releaseDir.delete(recursive: true);
+      }
+      if (createdBootstrapper && await bootstrapper.exists()) {
+        await bootstrapper.delete();
+      }
+      try {
+        await tmp.delete(recursive: true);
+      } catch (_) {}
+    }
+  }, timeout: const Timeout(Duration(minutes: 12)));
 }

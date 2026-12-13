@@ -1,0 +1,91 @@
+import 'dart:convert';
+
+import 'package:aref_ai_hub/services/unread_detector.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Real-path detection decisions (1.1.57): the same
+/// evaluateUnread() the background host and the WhatsApp
+/// foreground watcher call on every poll, driven with probe
+/// sequences shaped like real WhatsApp Web states.
+void main() {
+  UnreadProbe probe({
+    String title = 'WhatsApp',
+    int badges = 0,
+    String sig = '',
+    bool conflict = false,
+    bool loggedOut = false,
+  }) =>
+      UnreadProbe.fromJson({
+        'title': title,
+        'badges': badges,
+        'sig': sig,
+        'conflict': conflict,
+        'loggedOut': loggedOut,
+      });
+
+  test('first probe is baseline only, never notifies', () {
+    final d = evaluateUnread(null, probe(title: '(3) WhatsApp', badges: 3));
+    expect(d.notify, isFalse);
+  });
+
+  test('new message: title count 0 -> 1 notifies', () {
+    final d = evaluateUnread(
+      probe(),
+      probe(title: '(1) WhatsApp', badges: 1, sig: 'Aref تست 07:19'),
+    );
+    expect(d.notify, isTrue);
+    expect(d.delta, 1);
+  });
+
+  test('new message: DOM badge only (title unchanged) notifies', () {
+    final d = evaluateUnread(
+      probe(),
+      probe(badges: 1, sig: 'Aref تست 07:19'),
+    );
+    expect(d.notify, isTrue);
+  });
+
+  test('second message while first still unread notifies again', () {
+    final d = evaluateUnread(
+      probe(title: '(1) WhatsApp', badges: 1, sig: 'Aref یک 07:19'),
+      probe(title: '(2) WhatsApp', badges: 2, sig: 'Aref دو 07:20'),
+    );
+    expect(d.notify, isTrue);
+    expect(d.delta, 1);
+  });
+
+  test('same count, different unread row (read one, got another)', () {
+    final d = evaluateUnread(
+      probe(title: '(1) WhatsApp', badges: 1, sig: 'Ali سلام 07:10'),
+      probe(title: '(1) WhatsApp', badges: 1, sig: 'Aref تست 07:19'),
+    );
+    expect(d.notify, isTrue);
+    expect(d.reason, 'unread-signature-change');
+  });
+
+  test('no change does not notify', () {
+    final p = probe(title: '(1) WhatsApp', badges: 1, sig: 'Aref تست 07:19');
+    expect(evaluateUnread(p, p).notify, isFalse);
+    expect(evaluateUnread(probe(), probe()).notify, isFalse);
+  });
+
+  test('conflict / logged-out screens never notify as message', () {
+    expect(
+        evaluateUnread(probe(), probe(conflict: true)).notify, isFalse);
+    expect(
+        evaluateUnread(probe(), probe(loggedOut: true)).notify, isFalse);
+  });
+
+  test('probe JS parses platform-quoted JSON', () {
+    final raw = jsonEncode(jsonEncode({
+      'title': '(2) WhatsApp',
+      'badges': 2,
+      'sig': 'x',
+      'conflict': false,
+      'loggedOut': false,
+    }));
+    final p = UnreadProbe.tryParseRaw(raw);
+    expect(p, isNotNull);
+    expect(p!.count, 2);
+  });
+}

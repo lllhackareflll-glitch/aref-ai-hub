@@ -1,7 +1,7 @@
 name: aref_ai_hub
 description: AREF AI HUB — multi-account AI workspace (Android)
 publish_to: "none"
-version: 1.1.56+56
+version: 1.1.57+57
 environment:
   sdk: ">=3.4.0 <4.0.0"
   flutter: ">=3.22.0"
@@ -70,6 +70,11 @@ dependencies:
   # background sync keeps running when the window is closed (1.1.55).
   window_manager: ^0.5.1
   tray_manager: ^0.5.2
+  # turkbot_fg: local Android foreground-service keep-alive so
+  # background message sync survives OEM process killing and
+  # shade notifications fire without opening the app (1.1.57).
+  turkbot_fg:
+    path: local_plugins/turkbot_fg
 dev_dependencies:
   flutter_test:
     sdk: flutter

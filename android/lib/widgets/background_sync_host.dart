@@ -15,6 +15,8 @@ import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../services/safe_decode.dart';
 import '../services/thread_service.dart';
+import '../services/unread_detector.dart';
+import 'package:turkbot_fg/turkbot_fg.dart';
 import '../services/workspace_capture_service.dart';
 
 /// Background sync (1.1.55, user order): on app start, preload
@@ -37,6 +39,23 @@ class BackgroundSyncHost extends StatefulWidget {
   const BackgroundSyncHost({super.key, required this.child});
 
   static const enabledKey = 'turkbot_background_sync_enabled';
+
+  /// Accounts whose foreground section is currently open
+  /// (1.1.57). WhatsApp Web allows ONE active window per
+  /// companion session: when the hidden background view and
+  /// the foreground section both held the same profile, one
+  /// was parked on the "open in another window" screen and
+  /// silently stopped receiving messages — a root cause of
+  /// "no notification" on both platforms. The foreground
+  /// screen registers here; the background view for that
+  /// account suspends (session closed) while it is open and
+  /// resumes + reclaims the session after it closes.
+  static final Set<String> foregroundAccounts = {};
+
+  static void foregroundOpened(String accountId) =>
+      foregroundAccounts.add(accountId);
+  static void foregroundClosed(String accountId) =>
+      foregroundAccounts.remove(accountId);
 
   static Future<bool> isEnabled() async {
     try {
@@ -107,7 +126,9 @@ class _BgView {
   WebViewController? controller;
   WebViewProfile? profile;
   WebViewSession? session;
-  int? unread;
+  UnreadProbe? lastProbe;
+  bool suspended = false;
+  bool opening = false;
   int ticks = 0;
   final Set<String> seenMedia = {};
   _BgView(this.account);
@@ -154,121 +175,223 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
   Future<void> _start() async {
     if (_started) return;
     _started = true;
+    // Android: foreground service keeps the process alive in
+    // background so polling + shade notifications continue
+    // without opening the app (1.1.57).
+    unawaited(TurkbotFg.start());
+    // Windows: enable autostart once by default (1.1.57) so
+    // TurkBot returns to the Tray after a reboot and message
+    // notifications work without the user opening the app.
+    // The Settings toggle can turn it off afterwards; the
+    // one-time flag means we never re-enable against a choice.
+    unawaited(() async {
+      if (!Platform.isWindows) return;
+      try {
+        const storage = FlutterSecureStorage();
+        const flag = 'turkbot_autostart_default_1_1_57';
+        if (await storage.read(key: flag) != 'done') {
+          await BackgroundSyncHost.setAutostart(true);
+          await storage.write(key: flag, value: 'done');
+        }
+      } catch (_) {}
+    }());
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _poll());
+    await _rescan();
+    // Accounts added AFTER app start must preload too (1.1.57):
+    // before, _start ran once, so a WhatsApp account added in
+    // the app never synced in background until a full restart.
+    Timer.periodic(const Duration(seconds: 60), (_) => _rescan());
+  }
+
+  Future<void> _rescan() async {
     try {
       if (!await BackgroundSyncHost.isEnabled()) return;
       if (!await ProfileBrowserService.webViewAvailable) return;
       final accounts = await ApiClient().listAccounts();
-      // All accounts/agents, staggered so startup is not crushed.
-      for (final account in accounts.take(12)) {
+      // Messaging first so the cap can never push WhatsApp /
+      // Telegram / Instagram / Gmail out (1.1.57).
+      const priority = {'whatsapp': 0, 'telegram': 1, 'instagram': 2, 'gmail': 3};
+      final sorted = [...accounts]..sort((a, b) => (priority[a.providerSlug] ?? 9)
+          .compareTo(priority[b.providerSlug] ?? 9));
+      for (final account in sorted.take(12)) {
         if (!mounted) return;
         if (account.requireVpn) continue;
+        if (_views.any((v) => v.account.id == account.id)) continue;
         final url = providerUrlFor(account);
         if (url.isEmpty) continue;
         final view = _BgView(account);
-        try {
-          WebViewController? controller;
-          if (await ProfileBrowserService.namedProfilesSupported) {
-            final profile = await ProfileBrowserService.openProfile(
-                account.profileName);
-            if (profile != null) {
-              try {
-                final session = await profile
-                    .createSession()
-                    .timeout(const Duration(seconds: 15));
-                view.profile = profile;
-                view.session = session;
-                controller = session?.controller;
-              } catch (_) {
-                await profile.close();
-              }
-            }
-          }
-          controller ??= WebViewController();
-          await controller
-              .setJavaScriptMode(JavaScriptMode.unrestricted);
-          try {
-            await controller.setFileSelector((params) async {
-              if (params.mode == WebViewFileSelectorMode.save) {
-                return <String>[];
-              }
-              final result = await FilePicker.platform.pickFiles(
-                allowMultiple:
-                    params.mode == WebViewFileSelectorMode.openMultiple,
-              );
-              if (result == null) return <String>[];
-              return result.files
-                  .where((f) => f.path != null)
-                  .map((f) => f.path!)
-                  .toList();
-            });
-          } catch (_) {}
-          if (AgentAccount.needsDesktopUserAgent(
-              desktopMode: account.desktopMode, url: url)) {
-            try {
-              await controller.setUserAgent(
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-                  'AppleWebKit/537.36 (KHTML, like Gecko) '
-                  'Chrome/131.0.0.0 Safari/537.36');
-            } catch (_) {}
-          }
-          view.controller = controller;
-          if (!mounted) return;
-          setState(() => _views.add(view));
-          WidgetsBinding.instance.addPostFrameCallback((_) async {
-            try {
-              await controller!.loadRequest(Uri.parse(url));
-            } catch (_) {}
-          });
-        } catch (_) {}
+        _views.add(view);
+        await _openView(view, url);
         await Future<void>.delayed(const Duration(seconds: 3));
       }
-      _timer = Timer.periodic(
-          const Duration(seconds: 10), (_) => _poll());
     } catch (_) {}
   }
 
-  Future<void> _poll() async {
-    for (final view in List.of(_views)) {
-      final controller = view.controller;
-      if (controller == null) continue;
-      view.ticks++;
+  /// Open (or reopen after foreground suspend) one hidden view.
+  /// NEVER falls back to the shared/default profile (1.1.57):
+  /// that profile is logged out, so the old fallback silently
+  /// watched a QR/login page forever and no message could ever
+  /// be detected. If the named profile cannot open, retry on
+  /// the next rescan/poll instead.
+  Future<void> _openView(_BgView view, String url) async {
+    if (view.opening || view.controller != null) return;
+    view.opening = true;
+    try {
+      if (!await ProfileBrowserService.namedProfilesSupported) return;
+      final profile =
+          await ProfileBrowserService.openProfile(view.account.profileName);
+      if (profile == null) return;
+      WebViewSession? session;
       try {
-        final result = await controller
-            .runJavaScriptReturningResult(
-                "(function(){return document.title||'';})()")
-            .timeout(const Duration(seconds: 4));
-        final title = result.toString().replaceAll('"', '').trim();
-        final m = RegExp(r'^\((\d+)\)').firstMatch(title);
-        final count = m == null ? 0 : int.parse(m.group(1)!);
-        final prev = view.unread;
-        view.unread = count;
-        if (prev != null && count > prev) {
-          await NotificationService().add(AppNotification(
-            id: newId('notif-bg'),
-            accountId: view.account.id,
-            accountName: view.account.displayName.trim().isEmpty
-                ? 'TurkBot'
-                : view.account.displayName.trim(),
-            body:
-                'پیام جدید (${count - prev} خوانده‌نشدهٔ تازه) — بدون باز کردن بخش رسید.',
-            createdAt: DateTime.now(),
-          ));
-        }
+        session = await profile
+            .createSession()
+            .timeout(const Duration(seconds: 15));
+      } catch (_) {
+        await profile.close();
+        return;
+      }
+      final controller = session?.controller;
+      if (controller == null) {
+        await session?.close();
+        await profile.close();
+        return;
+      }
+      await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      try {
+        await controller.setFileSelector((params) async {
+          if (params.mode == WebViewFileSelectorMode.save) {
+            return <String>[];
+          }
+          final result = await FilePicker.platform.pickFiles(
+            allowMultiple:
+                params.mode == WebViewFileSelectorMode.openMultiple,
+          );
+          if (result == null) return <String>[];
+          return result.files
+              .where((f) => f.path != null)
+              .map((f) => f.path!)
+              .toList();
+        });
       } catch (_) {}
-      // AI-agent / chat pages: capture a new reply every ~30s;
-      // captureOnce dedupes and notifies on a genuinely new reply.
-      const messaging = {'whatsapp', 'telegram', 'instagram'};
-      if (view.ticks % 3 == 0 &&
-          !messaging.contains(view.account.providerSlug)) {
+      if (AgentAccount.needsDesktopUserAgent(
+          desktopMode: view.account.desktopMode, url: url)) {
         try {
-          await WorkspaceCaptureService.captureOnce(
-            controller,
-            agentId: view.account.id,
-            accountName: view.account.displayName,
-          ).timeout(const Duration(seconds: 8));
+          await controller.setUserAgent(
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+              'AppleWebKit/537.36 (KHTML, like Gecko) '
+              'Chrome/131.0.0.0 Safari/537.36');
         } catch (_) {}
       }
-      await _scanMedia(view, controller);
+      view.profile = profile;
+      view.session = session;
+      view.controller = controller;
+      view.lastProbe = null; // fresh baseline after (re)open
+      view.suspended = false;
+      if (!mounted) return;
+      setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          await controller.loadRequest(Uri.parse(url));
+        } catch (_) {}
+      });
+    } catch (_) {
+    } finally {
+      view.opening = false;
+    }
+  }
+
+  Future<void> _suspendView(_BgView view) async {
+    final session = view.session;
+    final profile = view.profile;
+    view.controller = null;
+    view.session = null;
+    view.profile = null;
+    view.lastProbe = null;
+    view.suspended = true;
+    if (mounted) setState(() {});
+    try {
+      await session?.close();
+      await profile?.close();
+    } catch (_) {}
+  }
+
+  bool _polling = false;
+
+  Future<void> _poll() async {
+    if (_polling) return;
+    _polling = true;
+    try {
+      for (final view in List.of(_views)) {
+        final inForeground =
+            BackgroundSyncHost.foregroundAccounts.contains(view.account.id);
+        if (inForeground) {
+          // Foreground owns the session; background must not
+          // fight it (WhatsApp single-active-window rule).
+          if (view.controller != null) await _suspendView(view);
+          continue;
+        }
+        if (view.controller == null) {
+          final url = providerUrlFor(view.account);
+          if (url.isNotEmpty) await _openView(view, url);
+          continue;
+        }
+        final controller = view.controller!;
+        view.ticks++;
+        try {
+          final result = await controller
+              .runJavaScriptReturningResult(unreadProbeJs)
+              .timeout(const Duration(seconds: 4));
+          final probe = UnreadProbe.tryParseRaw(result);
+          if (probe != null) {
+            if (probe.conflictScreen) {
+              // Another window took the session; reclaim it for
+              // the background view (foreground is closed here).
+              try {
+                await controller.runJavaScript(reclaimSessionJs);
+              } catch (_) {}
+              view.lastProbe = null;
+            } else if (probe.loggedOut) {
+              view.lastProbe = null;
+            } else {
+              final decision = evaluateUnread(view.lastProbe, probe);
+              final prev = view.lastProbe;
+              view.lastProbe = probe;
+              if (decision.notify && prev != null) {
+                final preview = probe.unreadSignature.isEmpty
+                    ? ''
+                    : '\n${probe.unreadSignature.split(' | ').first}';
+                await NotificationService().add(AppNotification(
+                  id: newId('notif-bg'),
+                  accountId: view.account.id,
+                  accountName: view.account.displayName.trim().isEmpty
+                      ? 'TurkBot'
+                      : view.account.displayName.trim(),
+                  // Unique body per event (count + preview) so
+                  // the 1-minute dedup can never swallow a
+                  // second real message (1.1.57).
+                  body:
+                      'پیام جدید (${probe.count} خوانده‌نشده) — بدون باز کردن بخش رسید.$preview',
+                  createdAt: DateTime.now(),
+                ));
+              }
+            }
+          }
+        } catch (_) {}
+        const messaging = {'whatsapp', 'telegram', 'instagram'};
+        if (view.ticks % 3 == 0 &&
+            !messaging.contains(view.account.providerSlug)) {
+          try {
+            await WorkspaceCaptureService.captureOnce(
+              controller,
+              agentId: view.account.id,
+              accountName: view.account.displayName,
+            ).timeout(const Duration(seconds: 8));
+          } catch (_) {}
+        }
+        await _scanMedia(view, controller);
+      }
+    } finally {
+      _polling = false;
     }
   }
 

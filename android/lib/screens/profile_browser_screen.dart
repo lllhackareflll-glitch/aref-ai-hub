@@ -21,6 +21,8 @@ import '../services/provider_urls.dart';
 import '../services/vpn_guard_service.dart';
 import '../services/workspace_capture_service.dart';
 import '../widgets/agent_lock_gate.dart';
+import '../widgets/background_sync_host.dart';
+import '../services/unread_detector.dart';
 
 /// No user-agent override (D20): the app used to send a hard-coded
 /// `Chrome/131.0.0.0` + `Pixel 8` UA while "pretending to be a
@@ -281,6 +283,11 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     WidgetsBinding.instance.addObserver(this);
     _urlFieldController.text = _url;
     _pendingPrefill = widget.initialMessage;
+    // Foreground owns this account's web session while open;
+    // the hidden background view suspends so WhatsApp's
+    // single-active-window rule cannot park either view on
+    // the "open in another window" screen (1.1.57).
+    BackgroundSyncHost.foregroundOpened(widget.account.id);
     _init();
     _startWhatsappUnreadWatcher();
   }
@@ -297,6 +304,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
 
   @override
   void dispose() {
+    BackgroundSyncHost.foregroundClosed(widget.account.id);
     WidgetsBinding.instance.removeObserver(this);
     _clearLoadTimer();
     _vpnRecheckTimer?.cancel();
@@ -1096,6 +1104,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   }
 
 
+  UnreadProbe? _lastProbe;
+
   void _startWhatsappUnreadWatcher() {
     final slug = widget.account.providerSlug;
     if (slug != 'whatsapp' && !_url.contains('web.whatsapp.com')) return;
@@ -1105,25 +1115,38 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       if (controller == null || _vpnBlocked) return;
       try {
         final result = await controller
-            .runJavaScriptReturningResult(
-                "(function(){return document.title||'';})()")
+            .runJavaScriptReturningResult(unreadProbeJs)
             .timeout(const Duration(seconds: 4));
-        final title = result.toString().replaceAll('"', '');
-        final m = RegExp(r'^\((\d+)\)').firstMatch(title.trim());
-        final count = m == null ? 0 : int.parse(m.group(1)!);
-        final prev = _whatsappUnreadCount;
-        _whatsappUnreadCount = count;
-        // First read only sets the baseline; an increase is a
-        // new incoming message -> in-app entry + OS toast/sound
-        // via the NotificationService hook wired in main.dart.
-        if (prev != null && count > prev) {
+        final probe = UnreadProbe.tryParseRaw(result);
+        if (probe == null) return;
+        if (probe.conflictScreen) {
+          // Reclaim the session for the open foreground section.
+          try {
+            await controller.runJavaScript(reclaimSessionJs);
+          } catch (_) {}
+          _lastProbe = null;
+          return;
+        }
+        if (probe.loggedOut) {
+          _lastProbe = null;
+          return;
+        }
+        final decision = evaluateUnread(_lastProbe, probe);
+        final prev = _lastProbe;
+        _lastProbe = probe;
+        _whatsappUnreadCount = probe.count;
+        if (decision.notify && prev != null) {
+          final preview = probe.unreadSignature.isEmpty
+              ? ''
+              : '\n${probe.unreadSignature.split(' | ').first}';
           await NotificationService().add(AppNotification(
             id: newId('notif-wa'),
             accountId: widget.account.id,
             accountName: widget.account.displayName.trim().isEmpty
                 ? 'واتساپ'
                 : widget.account.displayName.trim(),
-            body: 'پیام جدید در واتساپ (${count - prev} پیام خوانده‌نشدهٔ تازه)',
+            body:
+                'پیام جدید در واتساپ (${probe.count} خوانده‌نشده)$preview',
             createdAt: DateTime.now(),
           ));
         }

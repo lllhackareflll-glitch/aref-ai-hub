@@ -135,13 +135,17 @@ class OsNotificationService {
       // Settings > Notifications after its first toast is shown,
       // so fire one welcome toast on first run of this version.
       try {
-        const flag = 'turkbot_win_welcome_toast_1_1_56';
+        const flag = 'turkbot_win_welcome_toast_1_1_57';
         if (await _storage.read(key: flag) != 'done') {
-          await _showWindowsToastText(
+          final ok = await _showWindowsToastText(
             'TurkBot',
             'اعلان‌های TurkBot فعال شد. پیام‌های جدید اینجا نمایش داده می‌شود.',
           );
-          await _storage.write(key: flag, value: 'done');
+          // Only mark done when Windows actually accepted the
+          // toast with notifier Enabled (1.1.57); before, the
+          // flag was written even when the toast was dropped,
+          // so registration was never retried.
+          if (ok) await _storage.write(key: flag, value: 'done');
         }
       } catch (_) {}
       return;
@@ -257,10 +261,30 @@ class OsNotificationService {
       // reported («از هیچ اپی نوتیف نمیاد»).
       await _storage.write(key: _askedPermissionKey, value: 'true');
       status = await Permission.notification.request();
+      if (status.isGranted) await requestBatteryExemptionOnce();
       return status.isGranted;
     } catch (_) {
       return false;
     }
+  }
+
+  /// Ask Android to exempt TurkBot from battery optimization
+  /// once (1.1.57). Without it, OEM battery managers kill the
+  /// process in background and hidden-account sync + shade
+  /// notifications stop until the app is reopened. The
+  /// foreground service (turkbot_fg plugin) is the main
+  /// keep-alive; this exemption is the second layer.
+  static Future<void> requestBatteryExemptionOnce() async {
+    if (!Platform.isAndroid) return;
+    try {
+      const flag = 'turkbot_battery_exemption_asked_1_1_57';
+      if (await _storage.read(key: flag) == 'done') return;
+      await _storage.write(key: flag, value: 'done');
+      final status = await Permission.ignoreBatteryOptimizations.status;
+      if (!status.isGranted) {
+        await Permission.ignoreBatteryOptimizations.request();
+      }
+    } catch (_) {}
   }
 
   /// True when the OS permission is currently denied (so the
@@ -569,12 +593,12 @@ $n2 = Get-ItemProperty $nkey
       if (!await isEnabled) return;
       final title =
           n.accountName.trim().isEmpty ? 'TurkBot' : n.accountName.trim();
-      await _showWindowsToastText(title, n.body);
+      await _showWindowsToastText(title, n.body, tag: n.id);
     } catch (_) {}
   }
 
-  static Future<bool> _showWindowsToastText(
-      String title, String body) async {
+  static Future<bool> _showWindowsToastText(String title, String body,
+      {String? tag}) async {
     await registerWindows();
     const script = r'''
 $ErrorActionPreference = 'Stop'
@@ -586,7 +610,7 @@ $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $esc = { param($s) [System.Security.SecurityElement]::Escape($s) }
 $xml.LoadXml("<toast duration='long'><visual><binding template='ToastGeneric'><text>$(& $esc $env:TURKBOT_NOTIF_TITLE)</text><text>$(& $esc $env:TURKBOT_NOTIF_BODY)</text></binding></visual><audio src='ms-winsoundevent:Notification.IM'/></toast>")
 $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
-$toast.Tag = 'turkbot-toast'
+$toast.Tag = if ($env:TURKBOT_NOTIF_TAG) { $env:TURKBOT_NOTIF_TAG } else { 'turkbot-toast' }
 $toast.Group = 'turkbot'
 $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Aref.TurkBot')
 "NotifierSetting=$($notifier.Setting)"
@@ -600,11 +624,17 @@ $notifier.Show($toast)
         environment: {
           'TURKBOT_NOTIF_TITLE': title,
           'TURKBOT_NOTIF_BODY': body,
+          'TURKBOT_NOTIF_TAG': tag ?? '',
         },
       ).timeout(const Duration(seconds: 15));
       lastWindowsRegisterLog =
           '$lastWindowsRegisterLog\n${r.stdout}\n${r.stderr}';
-      return '${r.stdout}'.contains('TB_TOAST_OK');
+      final out = '${r.stdout}';
+      // TB_TOAST_OK alone is NOT proof: Show() succeeds even
+      // when the notifier is disabled for this app and Windows
+      // drops the banner. Require Setting=Enabled (1.1.57).
+      return out.contains('TB_TOAST_OK') &&
+          out.contains('NotifierSetting=Enabled');
     } catch (_) {
       return false;
     }

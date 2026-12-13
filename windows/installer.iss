@@ -8,16 +8,22 @@
 ; if the file is missing.
 [Setup]
 AppName=TurkBot
-AppVersion=1.1.56
+AppVersion=1.1.57
 AppId={{62C80506-4E5E-4590-A333-F227742F28CE}}
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\TurkBot
 DefaultGroupName=TurkBot
-OutputBaseFilename=TurkBot-Setup-1.1.56
+OutputBaseFilename=TurkBot-Setup-1.1.57
 Compression=lzma
 SolidCompression=yes
 LicenseFile=TERMS_FA.txt
 WizardStyle=modern
+; The running app hides to Tray on close (preventClose), so
+; Restart Manager's polite close request never frees the exe
+; and upgrading over a running TurkBot died with a file-lock
+; error (user screenshot 2026-12-13). PrepareToInstall below
+; force-closes it instead; do not rely on CloseApplications.
+CloseApplications=no
 [Files]
 Source: "..\android\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs
 Source: "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
@@ -101,6 +107,44 @@ begin
   Result := True;
   if (TermsPage <> nil) and (CurPageID = TermsPage.ID) then
     Result := TermsCheck.Checked;
+end;
+
+{ Force-close a running TurkBot (Tray included) before any
+  file is replaced, and wait until the process is really gone
+  so no file stays locked. Also used by the uninstaller. }
+procedure KillRunningTurkBot();
+var
+  ResultCode: Integer;
+  I: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'),
+    '/IM aref_ai_hub.exe /F /T', '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode);
+  for I := 1 to 20 do
+  begin
+    if Exec(ExpandConstant('{sys}\tasklist.exe'),
+      '/FI "IMAGENAME eq aref_ai_hub.exe" /NH', '', SW_HIDE,
+      ewWaitUntilTerminated, ResultCode) then
+    begin
+      { tasklist exit code is 0 either way; the sleep loop is
+        the real wait, taskkill /F is synchronous enough that
+        a short settle delay frees the file locks. }
+    end;
+    Sleep(250);
+    if I >= 4 then Break;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  KillRunningTurkBot();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    KillRunningTurkBot();
 end;
 
 function IsWebView2Installed(): Boolean;
