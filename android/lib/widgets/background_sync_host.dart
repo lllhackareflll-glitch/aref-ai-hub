@@ -11,6 +11,7 @@ import '../models/account.dart';
 import '../services/api_client.dart';
 import '../services/bg_sync_diagnostics.dart';
 import '../services/data_usage_service.dart';
+import '../services/secretary_service.dart';
 import '../services/confirmation_service.dart';
 import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
@@ -657,6 +658,36 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                     text: '${clean.title}: ${clean.body}',
                   );
                 } catch (_) {}
+                // Secretary (منشی, 1.1.70): auto-answer this
+                // PROVEN incoming message when enabled for
+                // this web. Never own-sent (this path only
+                // fires on proven incoming), held topics skip.
+                unawaited(() async {
+                  try {
+                    final sec = await SecretaryService.forAccount(
+                        view.account.id);
+                    if (!sec.enabled) return;
+                    final reply =
+                        await SecretaryService.generateReply(
+                      settings: sec,
+                      sender: clean.title,
+                      incoming: clean.body,
+                    );
+                    if (reply == null) return;
+                    await controller.runJavaScript(
+                        SecretaryService.sendJs(clean.title, reply));
+                    await Future<void>.delayed(
+                        const Duration(milliseconds: 1200));
+                    final res = await controller
+                        .runJavaScriptReturningResult(
+                            SecretaryService.typeAndSendJs(reply));
+                    await BgSyncDiagnostics.log(
+                        '${view.account.providerSlug}: secretary reply $res');
+                  } catch (e) {
+                    await BgSyncDiagnostics.log(
+                        '${view.account.providerSlug}: secretary failed $e');
+                  }
+                }());
                 await NotificationService().add(AppNotification(
                   id: newId('notif-bg'),
                   accountId: view.account.id,

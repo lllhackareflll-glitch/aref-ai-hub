@@ -28,6 +28,7 @@ import '../services/proxy_service.dart';
 import '../services/web_context_menu.dart';
 import '../services/workspace_capture_service.dart';
 import '../widgets/agent_lock_gate.dart';
+import '../widgets/official_login_notice.dart';
 import '../widgets/background_sync_host.dart';
 import '../widgets/loading_page.dart';
 import '../services/unread_detector.dart';
@@ -1991,6 +1992,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           ),
           body: Column(
             children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12),
+                child: OfficialLoginNotice(),
+              ),
               // Address bar hidden (Aref 2026-12-13): the site
               // name/domain must not be visible - only the
               // website itself shows. The URL controller stays

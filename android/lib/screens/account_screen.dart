@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../services/account_service.dart';
 import '../services/backup_service.dart';
+import '../widgets/official_login_notice.dart';
 import 'backup_screen.dart';
 
 /// Sign-up / sign-in for the app-level backup account (Item 2, C1).
@@ -116,6 +117,7 @@ class _AccountScreenState extends State<AccountScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const OfficialLoginNotice(),
               const Text(
                 'با این حساب، داده‌هایتان (حساب‌ها، یادداشت‌ها، تنظیمات، لایسنس و…) به‌صورت رمزنگاری‌شده در بک‌اند ذخیره می‌شود تا بعد از نصب دوباره برگردد.',
                 style: TextStyle(color: Colors.grey),

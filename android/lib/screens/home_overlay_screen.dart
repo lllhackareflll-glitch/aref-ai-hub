@@ -15,6 +15,7 @@ import 'notes_screen.dart';
 import 'notifications_screen.dart';
 import 'permissions_screen.dart';
 import 'profile_browser_screen.dart';
+import 'secretary_screen.dart';
 import 'settings_screen.dart';
 import 'support_screen.dart';
 import 'purple_style.dart';
@@ -125,6 +126,7 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
                   const GeoSettingsScreen()),
               (Icons.bar_chart, 'آمار', const AnalyticsScreen()),
               (Icons.note_alt, 'یادداشت‌ها', const NotesScreen()),
+              (Icons.support_agent, 'منشی', const SecretaryScreen()),
               (Icons.smart_toy, 'اتوماسیون',
                   const AutomationsScreen()),
               (Icons.backup, 'پشتیبان‌گیری', const BackupScreen()),
