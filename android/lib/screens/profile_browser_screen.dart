@@ -28,6 +28,7 @@ import '../services/web_context_menu.dart';
 import '../services/workspace_capture_service.dart';
 import '../widgets/agent_lock_gate.dart';
 import '../widgets/background_sync_host.dart';
+import '../widgets/loading_page.dart';
 import '../services/unread_detector.dart';
 import '../services/bg_sync_diagnostics.dart';
 
@@ -1374,14 +1375,18 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         }
         _lastProbe = probe;
         if (decision.notify) {
-          unawaited(BgSyncDiagnostics.saveSignature(
-              widget.account.id, probe.combinedSignature));
           // Clean ONLY (1.1.69): sender title, text body;
           // no proven incoming text = no notification.
           // (23:45 live: own «منتظرم» notified with junk
           // «پیام جدید در واتساپ (0 خوانده‌نشده)» body.)
           final clean = cleanMessageNotification(probe);
-          if (clean != null) {
+          if (clean == null) {
+            // 1.1.70: retry next probe; never save signature
+            // for a notification that was not sent.
+            _lastProbe = prev;
+          } else {
+            unawaited(BgSyncDiagnostics.saveSignature(
+                widget.account.id, probe.combinedSignature));
             try {
               await ThreadStore().addMessage(
                 agentId: widget.account.id,
@@ -2174,7 +2179,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                     if (_initializing && !_blocked)
                       const IgnorePointer(
                         child:
-                            Center(child: CircularProgressIndicator()),
+                            LoadingPage(message: 'در حال باز شدن فضای کاری…'),
                       ),
                     if (_blocked)
                       _BlockedView(

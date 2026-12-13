@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import '../services/browser_launcher.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../services/confirmation_service.dart';
 import '../services/api_client.dart';
 
 /// Device permissions, turned on by the user by hand.
@@ -29,8 +30,8 @@ const _rows = [
   _PermissionRow('میکروفون', 'برای صحبت با دستیار صوتی', Permission.microphone,
       Icons.mic),
   _PermissionRow('دوربین', 'برای عکس و ویدیو', Permission.camera, Icons.camera_alt),
-  _PermissionRow('حافظه', 'برای ذخیره و خواندن فایل‌ها', Permission.storage,
-      Icons.folder),
+  _PermissionRow('حافظه', 'برای ذخیره و خواندن فایل‌ها و عکس‌ها',
+      Permission.photos, Icons.folder),
   _PermissionRow('اعلان‌ها', 'برای خبر دادن رویدادها', Permission.notification,
       Icons.notifications),
 ];
@@ -41,7 +42,8 @@ class PermissionsScreen extends StatefulWidget {
   State<PermissionsScreen> createState() => _PermissionsScreenState();
 }
 
-class _PermissionsScreenState extends State<PermissionsScreen> {
+class _PermissionsScreenState extends State<PermissionsScreen>
+    with WidgetsBindingObserver {
   final _statuses = <Permission, PermissionStatus>{};
   bool _loaded = false;
   bool _gmailConnected = false;
@@ -51,7 +53,21 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from system settings / Gmail login: re-read states
+  /// so «فعال است» / «وارد شده ✓» appear without reopening.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
   }
 
   Future<void> _refresh() async {
@@ -80,13 +96,21 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
 
   Future<void> _request(_PermissionRow row) async {
     try {
-      final status = await row.permission.request();
+      var status = await row.permission.request();
+      // حافظه fallback: older Android grants via storage;
+      // Android 13+ via photos (declared READ_MEDIA_IMAGES).
+      if (!status.isGranted && row.permission == Permission.photos) {
+        final legacy = await Permission.storage.request();
+        if (legacy.isGranted) status = legacy;
+      }
       _statuses[row.permission] = status;
       if (status.isPermanentlyDenied && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
               content: Text('این مجوز دائمی رد شده است؛ از تنظیمات اپ فعالش کنید.')),
         );
+        await openAppSettings();
+        _refresh();
       }
     } catch (_) {
       if (mounted) {
@@ -180,7 +204,29 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                     trailing: ElevatedButton(
                       onPressed: _gmailConnected
                           ? null
-                          : () => openInChrome('https://gmail.com/'),
+                          : () async {
+                              // 1.1.70: was openInChrome() whose
+                              // failure was swallowed — button
+                              // looked dead (Aref 2026-12-14).
+                              // Launch externally, check the
+                              // result, and say so on failure.
+                              await ConfirmationService().addPending(
+                                  'تأیید در مرورگر خارجی',
+                                  'https://gmail.com/');
+                              var ok = false;
+                              try {
+                                ok = await launchUrl(
+                                  Uri.parse('https://mail.google.com/'),
+                                  mode: LaunchMode.externalApplication,
+                                );
+                              } catch (_) {}
+                              if (!ok && mounted) {
+                                ScaffoldMessenger.of(context)
+                                    .showSnackBar(const SnackBar(
+                                        content: Text(
+                                            'مرورگر باز نشد. جیمیل را از بخش جیمیل داخل برنامه باز کنید.')));
+                              }
+                            },
                       child: Text(_gmailConnected ? 'وارد شده ✓' : 'ورود به جیمیل'),
                     ),
                   ),

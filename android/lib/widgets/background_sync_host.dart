@@ -160,6 +160,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
   final List<_BgView> _views = [];
   Timer? _timer;
   bool _started = false;
+  bool _appResumed = true;
 
   @override
   void initState() {
@@ -174,6 +175,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
   /// confirmations refreshed in the centre.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
     if (state != AppLifecycleState.resumed) return;
     // Back in foreground: probe + rescan immediately instead
     // of waiting for the next timer tick (1.1.63) — a message
@@ -222,14 +224,17 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         }
       } catch (_) {}
     }());
-    // 1.1.69 heat fix: 15s poll (was 10s), views staggered
-    // below so not every hidden WebView probes at once.
-    _timer = Timer.periodic(const Duration(seconds: 15), (_) => _poll());
+    // 1.1.70 heat + fast start: poll 20s; first rescan
+    // delayed 4s so cold start/login UI is never competing
+    // with 5 hidden WebViews loading at once. Messaging
+    // views open first (priority sort in _rescan).
+    _timer = Timer.periodic(const Duration(seconds: 20), (_) => _poll());
+    await Future<void>.delayed(const Duration(seconds: 4));
     await _rescan();
     // Accounts added AFTER app start must preload too (1.1.57):
     // before, _start ran once, so a WhatsApp account added in
     // the app never synced in background until a full restart.
-    Timer.periodic(const Duration(seconds: 180), (_) => _rescan());
+    Timer.periodic(const Duration(seconds: 300), (_) => _rescan());
   }
 
   void _publishStatus() {
@@ -250,12 +255,15 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
       final accounts = await ApiClient().listAccounts();
       // Messaging first so the cap can never push WhatsApp /
       // Telegram / Instagram / Gmail out (1.1.57).
-      const priority = {'whatsapp': 0, 'telegram': 1, 'instagram': 2, 'gmail': 3};
+      const priority = {'whatsapp': 0, 'telegram': 1, 'rubika': 2, 'instagram': 3, 'gmail': 4};
       final sorted = [...accounts]..sort((a, b) => (priority[a.providerSlug] ?? 9)
           .compareTo(priority[b.providerSlug] ?? 9));
-      // 1.1.69 heat fix: max 8 hidden WebViews alive (was 12),
-      // messaging priority first; rest lazy-open on entry.
-      for (final account in sorted.take(8)) {
+      // 1.1.70 heat fix: max 5 hidden WebViews alive (was 8;
+      // Aref phone overheated + VPN killed). Messaging
+      // priority first; AI/tool sections lazy-open on entry
+      // and notify via bridge while open. Tradeoff stated
+      // honestly in release notes.
+      for (final account in sorted.take(5)) {
         if (!mounted) return;
         if (_views.any((v) => v.account.id == account.id)) continue;
         final url = providerUrlFor(account);
@@ -287,7 +295,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         }
         _views.add(view);
         await _openView(view, url);
-        await Future<void>.delayed(const Duration(seconds: 5));
+        await Future<void>.delayed(const Duration(seconds: 3));
       }
       _publishStatus();
     } catch (e) {
@@ -492,6 +500,12 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
             (view.ticks + _views.indexOf(view)) % 3 != 0) {
           continue;
         }
+        // Screen off / app paused (1.1.70 heat): only
+        // WhatsApp/Telegram probe; bridge notifications from
+        // other sections still fire instantly when delivered.
+        if (!_appResumed && !fast.contains(view.account.providerSlug)) {
+          continue;
+        }
         view.lastProbeAt = DateTime.now();
         try {
           final result = await controller
@@ -582,6 +596,12 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
             }
             view.catchUpDone = true;
             view.lastProbe = probe;
+            // Visible diagnostics (1.1.70): last decision +
+            // probe summary in Settings/notifications page,
+            // so a silent failure explains itself on device.
+            view.detail =
+                'خوانده‌نشده ${probe.count} • ${decision.reason}'
+                '${probe.incomingProven ? ' • ورودی ثابت‌شده' : ''}';
             // NOTE (1.1.65): do NOT clear the persisted
             // signature when unread hits 0 — that erased the
             // catch-up baseline and, combined with instant-read
@@ -603,17 +623,26 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
               unawaited(BgSyncDiagnostics.log(
                   '${view.account.providerSlug}: junk banner suppressed'));
             } else if (decision.notify) {
-              unawaited(BgSyncDiagnostics.saveSignature(
-                  view.account.id, probe.combinedSignature));
               // Clean notification ONLY (1.1.69): title =
               // sender/chat, body = message text. No proven
               // incoming text = send nothing (no generic /
               // sent-echo notification).
               final clean = cleanMessageNotification(probe);
               if (clean == null) {
+                // 1.1.70 ROOT FIX: do NOT save signature and
+                // do NOT advance baseline — retry next poll
+                // until preview/bubble text is extractable.
+                // Before, signature was saved first and the
+                // message was lost forever (00:39 failure).
+                view.lastProbe = prev;
+                view.catchUpDone = false;
+                view.detail =
+                    'پیام جدید دیده شد ولی متن خوانده نشد — تلاش دوباره';
                 unawaited(BgSyncDiagnostics.log(
-                    '${view.account.providerSlug}: notify suppressed, no proven incoming text (${decision.reason}, count=${probe.count})'));
+                    '${view.account.providerSlug}: notify retry, no proven incoming text yet (${decision.reason}, count=${probe.count}, sig=${probe.unreadSignature})'));
               } else {
+                unawaited(BgSyncDiagnostics.saveSignature(
+                    view.account.id, probe.combinedSignature));
                 unawaited(BgSyncDiagnostics.log(
                     '${view.account.providerSlug}: NEW MESSAGE (${decision.reason}, count=${probe.count})'));
                 try {
@@ -665,7 +694,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         // providers (rubika/gmail/outlook/slack here; whatsapp/
         // telegram/instagram via the unread probe above). AI/
         // tool sections never notify page text.
-        if (view.ticks % 4 == 0 &&
+        if (view.ticks % 15 == 0 &&
             view.state != 'error-page' &&
             !messaging.contains(view.account.providerSlug)) {
           try {
@@ -760,8 +789,8 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
               top: 0,
               // 1.1.69: smaller raster (was 900x700) — hidden
               // views still render on-screen; less GPU/CPU heat.
-              width: 360,
-              height: 640,
+              width: 320,
+              height: 560,
               child: IgnorePointer(
                 child: WebViewWidget(controller: v.controller!),
               ),

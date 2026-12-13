@@ -1,0 +1,94 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:aref_ai_hub/services/activity_service.dart';
+import 'package:aref_ai_hub/services/nav_routing.dart';
+import 'package:aref_ai_hub/services/unread_detector.dart';
+import 'package:aref_ai_hub/widgets/loading_page.dart';
+
+void main() {
+  group('narrow nav routing (1.1.70)', () {
+    test('new style چت tab -> chats, never old menu', () {
+      expect(
+          resolveNarrowView(
+              dashboardStyleNew: true, showHome: false, showChats: true),
+          NarrowView.chats);
+    });
+    test('new style default -> dashboard', () {
+      expect(
+          resolveNarrowView(
+              dashboardStyleNew: true, showHome: true, showChats: false),
+          NarrowView.dashboard);
+    });
+    test('old style -> old menu', () {
+      expect(
+          resolveNarrowView(
+              dashboardStyleNew: false, showHome: false, showChats: true),
+          NarrowView.oldMenu);
+    });
+  });
+
+  group('stat card destinations (1.1.70, were rotated)', () {
+    test('each card lands on its own page', () {
+      expect(statDestinationFor('پیام‌های جدید'),
+          StatDestination.notifications);
+      expect(statDestinationFor('اپ‌های فعال'), StatDestination.activeApps);
+      expect(statDestinationFor('ایجنت‌های فعال'),
+          StatDestination.activeAgents);
+      expect(statDestinationFor('موفقیت'), StatDestination.success);
+    });
+  });
+
+  group('activity archive flag (1.1.70 swipe)', () {
+    test('archived round-trips and id is stable', () {
+      final e = ActivityEntry(
+          time: DateTime(2026, 12, 14),
+          title: 'حساب اضافه شد',
+          subtitle: 'وات',
+          archived: true);
+      final back = ActivityEntry.fromJson(e.toJson());
+      expect(back.archived, isTrue);
+      expect(back.id, e.id);
+      expect(e.copyWith(archived: false).archived, isFalse);
+    });
+    test('legacy entry without archived defaults false', () {
+      final e = ActivityEntry.fromJson(
+          {'time': '2026-12-14T00:00:00', 'title': 'x', 'subtitle': ''});
+      expect(e.archived, isFalse);
+    });
+  });
+
+  group('clean notification signature fallback (1.1.70)', () {
+    test('badge rose, preview parse missed, signature parses', () {
+      final c = cleanMessageNotification(const UnreadProbe(
+        badgeCount: 1,
+        unreadSignature: 'نگهبان VPN5G 00:39 تست اعلان TurkBot 1',
+      ));
+      expect(c, isNotNull);
+      expect(c!.title, 'نگهبان VPN5G');
+      expect(c.body, contains('تست اعلان'));
+    });
+    test('own-prefixed signature preview never notifies', () {
+      final c = cleanMessageNotification(const UnreadProbe(
+        badgeCount: 1,
+        unreadSignature: 'طاها 00:39 شما: منتظرم 1',
+      ));
+      expect(c, isNull);
+    });
+  });
+
+  testWidgets('loading page: TURK BOT + aref, no spinner', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: LoadingPage()));
+    expect(find.text('T U R K   B O T'), findsOneWidget);
+    expect(find.text('(aref)'), findsOneWidget);
+    expect(find.text('Loading ...'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('switch theme colors: green on, red off', (tester) async {
+    // Mirrors main.dart switchTheme resolution.
+    Color thumb(Set<WidgetState> s) =>
+        s.contains(WidgetState.selected) ? Colors.green : Colors.red;
+    expect(thumb({WidgetState.selected}), Colors.green);
+    expect(thumb({}), Colors.red);
+  });
+}

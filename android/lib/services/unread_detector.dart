@@ -200,7 +200,15 @@ UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
     final prevSender = _incomingSender(prev.lastIncoming);
     final sameSender =
         curSender.isNotEmpty && curSender == prevSender;
-    if (sameHeader || sameSender) {
+    // 1.1.70: prev bubble empty (chat had no incoming yet /
+    // probe warmed late) with same or unknown header is a
+    // real new bubble, not a chat switch (switch changes
+    // header to a different non-empty name).
+    final prevEmptySameChat = prev.lastIncoming.isEmpty &&
+        (cur.chatHeader.isEmpty ||
+            prev.chatHeader.isEmpty ||
+            cur.chatHeader == prev.chatHeader);
+    if (sameHeader || sameSender || prevEmptySameChat) {
       return const UnreadDecision(true, 1, 'incoming-bubble-change');
     }
   }
@@ -279,6 +287,24 @@ CleanNotification? cleanMessageNotification(UnreadProbe probe) {
     final name = clean(probe.unreadName);
     return CleanNotification(name.isEmpty ? 'پیام جدید' : name, unreadText);
   }
+  // Signature fallback (1.1.70): badge count rose but the
+  // row preview parse missed — the unread signature still
+  // carries "name time preview badge". Parse it instead of
+  // suppressing the notification entirely (00:39 failure:
+  // count rose, clean==null, signature saved, lost forever).
+  if (probe.count > 0 && probe.unreadSignature.isNotEmpty) {
+    final sig = clean(probe.unreadSignature.split('|').first);
+    final m = RegExp(r'^(.+?)\s+\d{1,2}:\d{2}\s+(.+?)(?:\s+\d{1,3})?$')
+        .firstMatch(sig);
+    if (m != null) {
+      final name = clean(m.group(1)!);
+      var text = clean(m.group(2)!);
+      if (RegExp(r'^(you|شما)\s*:', caseSensitive: false).hasMatch(text)) text = '';
+      if (text.isNotEmpty) {
+        return CleanNotification(name.isEmpty ? 'پیام جدید' : name, text);
+      }
+    }
+  }
   // Open-chat bubble path: only with hard incoming proof.
   final inText = clean(probe.incomingText);
   if (probe.incomingProven && inText.isNotEmpty) {
@@ -321,19 +347,27 @@ const unreadProbeJs = r'''
       /^(inbox|صندوق ورودی)/i.test(title) ||
       !!document.querySelector('#pane-side, [data-testid="chat-list"], .chat-list, .dialogs');
     var errorPage = /^(chrome-error|about:neterror)/.test(location.href) ||
-      /ERR_[A-Z_]+|checking the (connection|proxy)|proxy and the firewall|site can.t be reached|can.t reach this page|no internet|you.re offline|dns_probe|timed out|connection (was )?(reset|refused|closed)|err_internet_disconnected|err_name_not_resolved|err_connection/i.test(title + ' ' + bodyText.slice(0, 2000));
+      /ERR_[A-Z_]+|checking the (connection|proxy)|proxy and the firewall|site can.t be reached|can.t reach this page|no internet|you.re offline|dns_probe|err_internet_disconnected|err_name_not_resolved|err_connection/i.test(title + ' ' + bodyText.slice(0, 400));
     var badges = 0; var sigParts = []; var unreadName = ''; var unreadText = '';
     var els = document.querySelectorAll('span[aria-label]');
     for (var i = 0; i < els.length; i++) {
-      var label = els[i].getAttribute('aria-label') || '';
+      var label = (els[i].getAttribute('aria-label') || '')
+        .replace(/[۰-۹]/g, function(d){ return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d); })
+        .replace(/[٠-٩]/g, function(d){ return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
       var m = label.match(/(\d+)\s*(unread|خوانده‌نشده|خوانده نشده)/i) ||
               label.match(/(unread|خوانده‌نشده)[^\d]*(\d+)/i);
       if (m) {
         var n = parseInt(m[1].match(/\d+/) ? m[1] : m[2], 10);
         if (!isNaN(n)) {
           badges += n;
-          var row = els[i];
-          for (var up = 0; up < 6 && row.parentElement; up++) row = row.parentElement;
+          var row = els[i].closest('[role="listitem"], [role="row"], [data-testid="cell-frame-container"]') || els[i];
+          if (row === els[i]) {
+            for (var up = 0; up < 8 && row.parentElement; up++) {
+              row = row.parentElement;
+              var rl = (row.innerText || '').split('\n').filter(function(x){ return x.trim(); });
+              if (rl.length >= 2 && rl.length <= 6) break;
+            }
+          }
           var t = (row.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
           if (t && sigParts.indexOf(t) < 0) sigParts.push(t);
           if (!unreadText) {
@@ -341,8 +375,17 @@ const unreadProbeJs = r'''
               .map(function(x){ return x.replace(/\s+/g,' ').trim(); })
               .filter(function(x){ return x.length > 0; });
             if (lines.length >= 2) {
-              var candName = lines[0].slice(0, 80);
-              var candText = lines.slice(1).join(' ')
+              // Real name/preview from titled spans when present
+              // (WhatsApp chat row: name span[title], preview
+              // span[title] in second line) — line order alone
+              // mis-parsed on RTL/Persian UI (1.1.70).
+              var titled = row.querySelectorAll('span[title]');
+              var candName = (titled.length > 0
+                  ? (titled[0].getAttribute('title') || lines[0])
+                  : lines[0]).slice(0, 80);
+              var candText = (titled.length > 1
+                  ? (titled[1].getAttribute('title') || '')
+                  : lines.slice(1).join(' '))
                 .replace(/\b\d{1,2}:\d{2}\b/g, '')
                 .replace(/\s+\d{1,3}$/, '').trim().slice(0, 200);
               // Own-prefixed preview = own sent text: never
@@ -364,7 +407,28 @@ const unreadProbeJs = r'''
         '[data-testid="icon-unread-count"], [data-icon="unread-count"]');
       for (var k = 0; k < icons.length; k++) {
         var num = parseInt((icons[k].innerText || '').trim(), 10);
-        if (!isNaN(num) && num > 0) badges += num;
+        if (!isNaN(num) && num > 0) {
+          badges += num;
+          // 1.1.70: icon-only badge must still yield name +
+          // preview, else clean notification is null and the
+          // message is suppressed (00:39 failure).
+          if (!unreadText) {
+            var irow = icons[k].closest('[role="listitem"], [role="row"], [data-testid="cell-frame-container"]');
+            if (irow) {
+              var it = (irow.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+              if (it && sigParts.indexOf(it) < 0) sigParts.push(it);
+              var ititled = irow.querySelectorAll('span[title]');
+              if (ititled.length > 0) {
+                unreadName = (ititled[0].getAttribute('title') || '').slice(0, 80);
+              }
+              if (ititled.length > 1) {
+                var ip = (ititled[1].getAttribute('title') || '')
+                  .replace(/\s+/g, ' ').trim().slice(0, 200);
+                if (!/^(you|شما)\s*:/i.test(ip)) unreadText = ip;
+              }
+            }
+          }
+        }
       }
     }
     // Generic badge fallback (Rubika/Slack/etc.): numeric

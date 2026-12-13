@@ -10,22 +10,41 @@ class ActivityEntry {
   final String title;
   final String subtitle;
 
+  /// 1.1.70 swipe archive: archived entries leave the main
+  /// list (persisted) but are not deleted.
+  final bool archived;
+
   const ActivityEntry({
     required this.time,
     required this.title,
     required this.subtitle,
+    this.archived = false,
   });
+
+  /// Stable identity for swipe delete/archive (old entries
+  /// have no id field; time+title+subtitle is unique enough
+  /// at this log's scale).
+  String get id => '${time.toIso8601String()}|$title|$subtitle';
+
+  ActivityEntry copyWith({bool? archived}) => ActivityEntry(
+        time: time,
+        title: title,
+        subtitle: subtitle,
+        archived: archived ?? this.archived,
+      );
 
   factory ActivityEntry.fromJson(Map<String, dynamic> j) => ActivityEntry(
         time: DateTime.tryParse(j['time'] as String? ?? '') ?? DateTime.now(),
         title: j['title'] as String? ?? '',
         subtitle: j['subtitle'] as String? ?? '',
+        archived: j['archived'] == true,
       );
 
   Map<String, dynamic> toJson() => {
         'time': time.toIso8601String(),
         'title': title,
         'subtitle': subtitle,
+        'archived': archived,
       };
 }
 
@@ -52,6 +71,28 @@ class ActivityService {
     } catch (_) {
       // Activity log is best-effort only.
     }
+  }
+
+  Future<void> _saveAll(List<ActivityEntry> items) async {
+    await _storage.write(
+      key: _key,
+      value: jsonEncode(items.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  /// Swipe-delete (1.1.70): remove one entry, persisted.
+  Future<void> delete(String id) async {
+    final items = await list();
+    await _saveAll(items.where((e) => e.id != id).toList());
+  }
+
+  /// Swipe-archive (1.1.70): flag one entry archived, persisted.
+  Future<void> archive(String id, {bool archived = true}) async {
+    final items = await list();
+    await _saveAll([
+      for (final e in items)
+        if (e.id == id) e.copyWith(archived: archived) else e,
+    ]);
   }
 
   /// All entries, newest first. Empty when nothing was recorded.

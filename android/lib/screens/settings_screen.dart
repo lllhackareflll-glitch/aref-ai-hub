@@ -753,7 +753,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
       value: value,
-      activeColor: PurpleStyle.accent,
       contentPadding: EdgeInsets.zero,
       onChanged: onChanged,
     );
@@ -805,7 +804,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           style: TextStyle(color: PurpleStyle.labelText, fontSize: 11),
         ),
         value: settings.advancedMode,
-        activeColor: PurpleStyle.accent,
         onChanged: (v) async {
           await _updateSettings(settings.copyWith(advancedMode: v));
           // Turning advanced off while an advanced section is
@@ -828,7 +826,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'روشن: صفحه اول داشبورد جدید. خاموش: سبک قدیمی (لیست ایجنت‌ها و وب‌ها).',
             style: TextStyle(color: PurpleStyle.labelText, fontSize: 11)),
         value: settings.dashboardStyleNew,
-        activeColor: PurpleStyle.accent,
         onChanged: (v) async {
           await _updateSettings(settings.copyWith(dashboardStyleNew: v));
           refresh();
@@ -841,7 +838,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'روشن: اول صفحه خلاصه و «باز کردن فضای کاری» می‌آید. خاموش: با زدن روی هر اپ/وب/ایجنت مستقیم داخل خودش می‌روی.',
             style: TextStyle(color: PurpleStyle.labelText, fontSize: 11)),
         value: settings.showIntermediatePage,
-        activeColor: PurpleStyle.accent,
         onChanged: (v) async {
           await _updateSettings(settings.copyWith(showIntermediatePage: v));
           refresh();
@@ -1365,7 +1361,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       value: value,
       groupValue: settings.browserChoice,
-      activeColor: PurpleStyle.accent,
       contentPadding: EdgeInsets.zero,
       onChanged: (v) async {
         if (v == null) return;
@@ -2697,7 +2692,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const Text('معمولی', style: TextStyle(color: Colors.white)),
             value: 'comfortable',
             groupValue: settings.density,
-            activeColor: PurpleStyle.accent,
             contentPadding: EdgeInsets.zero,
             onChanged: (v) async {
               if (v == null) return;
@@ -2709,7 +2703,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: const Text('فشرده', style: TextStyle(color: Colors.white)),
             value: 'compact',
             groupValue: settings.density,
-            activeColor: PurpleStyle.accent,
             contentPadding: EdgeInsets.zero,
             onChanged: (v) async {
               if (v == null) return;
@@ -2726,7 +2719,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             max: 1.3,
             divisions: 9,
             label: settings.textScale.toStringAsFixed(2),
-            activeColor: PurpleStyle.accent,
             onChanged: (v) async {
               await _updateSettings(settings.copyWith(textScale: v));
               refresh();

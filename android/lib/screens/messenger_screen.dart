@@ -38,6 +38,8 @@ import '../services/thread_service.dart';
 import '../services/trial_service.dart';
 import '../services/update_service.dart';
 import '../widgets/agent_lock_gate.dart';
+import '../services/nav_routing.dart';
+import '../widgets/loading_page.dart';
 import '../widgets/animated_menu_card.dart';
 import '../widgets/service_avatar.dart';
 import '../widgets/verified_badge.dart';
@@ -54,6 +56,7 @@ import 'devices_screen.dart';
 import 'extensions_screen.dart';
 import 'geo_settings_screen.dart';
 import 'guide_screen.dart';
+import 'home_overlay_screen.dart';
 import 'license_screen.dart';
 import 'notes_screen.dart';
 import 'notifications_screen.dart';
@@ -146,6 +149,12 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// _mainPane; on a phone the narrow build used to always show
   /// _sidebar(), so tapping "خانه" did nothing visible.
   bool _showHome = true; // 1.1.68: dashboard is FIRST page
+  // 1.1.70: bottom-nav «چت» has its OWN new-style chats view.
+  // Before, it only flipped _showHome=false and the narrow
+  // build rendered _sidebar() — the OLD dashboard (Aref
+  // 2026-12-14 00:18). See nav_routing.dart.
+  bool _showChats = false;
+  bool _initialLoading = true;
   bool _showHiddenAgents = false;
   final Set<String> _expandedSections = {
     'agents',
@@ -498,6 +507,9 @@ class _MessengerScreenState extends State<MessengerScreen>
       _menuAnimController?.forward(from: 0.0);
     }
     _lastAdvancedMode = s.advancedMode;
+    if (mounted && _initialLoading) {
+      setState(() => _initialLoading = false);
+    }
     if (generation == _loadGeneration) await _refreshBrief();
     // Home reload: re-check the remote section config. The
     // service TTL-gates the network (10 min), so this is
@@ -993,68 +1005,160 @@ class _MessengerScreenState extends State<MessengerScreen>
         _selectedAgentId = null;
         _selectedConferenceId = null;
         _showHome = true;
+        _showChats = false;
       });
     }
   }
 
-  /// Narrow home view: the stats/brief page with a back button to
-  /// return to the agent list. (Wide shows it in the main pane.)
-  Widget _narrowHomeView() {
-    Widget navItem(IconData icon, String label, VoidCallback onTap,
-        {bool active = false}) {
+  /// Shared bottom nav (new style, 1.1.70): داشبورد / چت / + /
+  /// منو / اعلان‌ها / پروفایل. «منو» is the separate bottom
+  /// entry for «منوی خانه — همه بخش‌ها» (Aref 2026-12-14).
+  Widget _bottomNav({required String active}) {
+    Widget navItem(IconData icon, String label, VoidCallback onTap) {
+      final isActive = active == label;
       return InkWell(
         onTap: onTap,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon,
-              color: active ? PurpleStyle.lavender : PurpleStyle.labelText),
-          Text(label,
-              style: TextStyle(
-                  color:
-                      active ? PurpleStyle.lavender : PurpleStyle.labelText,
-                  fontSize: 11)),
-        ]),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon,
+                size: 22,
+                color: isActive
+                    ? PurpleStyle.lavender
+                    : PurpleStyle.labelText),
+            Text(label,
+                style: TextStyle(
+                    color: isActive
+                        ? PurpleStyle.lavender
+                        : PurpleStyle.labelText,
+                    fontSize: 10)),
+          ]),
+        ),
       );
     }
 
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+      decoration: BoxDecoration(
+        color: PurpleStyle.cardFill.withOpacity(0.65),
+        borderRadius: BorderRadius.circular(32),
+        border: Border.all(color: Colors.white.withOpacity(0.10)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          navItem(Icons.home, 'داشبورد', _goHome),
+          navItem(Icons.chat_bubble_outline, 'چت',
+              () => setState(() {
+                    _showChats = true;
+                    _showHome = false;
+                  })),
+          PopupMenuButton<String>(
+            tooltip: 'افزودن',
+            onSelected: _onPlusSelected,
+            itemBuilder: (context) => const [
+              PopupMenuItem(value: 'new_chat', child: Text('گفت‌وگوی جدید')),
+              PopupMenuItem(value: 'new_agent', child: Text('ایجنت جدید')),
+              PopupMenuItem(value: 'new_group', child: Text('گروه جدید')),
+            ],
+            child: Container(
+              decoration: const BoxDecoration(
+                  color: Color(0xFFFBBF24), shape: BoxShape.circle),
+              padding: const EdgeInsets.all(10),
+              child: const Icon(Icons.add, color: Colors.black),
+            ),
+          ),
+          navItem(Icons.grid_view, 'منو',
+              () => _pushAndReload(const HomeOverlayScreen())),
+          navItem(Icons.notifications_none, 'اعلان‌ها',
+              () => _pushAndReload(const NotificationsScreen())),
+          navItem(Icons.person_outline, 'پروفایل',
+              () => _pushAndReload(SettingsScreen())),
+        ],
+      ),
+    );
+  }
+
+  /// Narrow home view: the new dashboard + bottom nav.
+  Widget _narrowHomeView() {
     return Column(
       children: [
         Expanded(child: _homeView()),
-        Container(
-          margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-          decoration: BoxDecoration(
-            color: PurpleStyle.cardFill.withOpacity(0.65),
-            borderRadius: BorderRadius.circular(32),
-            border: Border.all(color: Colors.white.withOpacity(0.10)),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
+        _bottomNav(active: 'داشبورد'),
+      ],
+    );
+  }
+
+  /// New-style chats list (1.1.70): every account/chat, unread
+  /// first, last message preview. Back from a chat returns
+  /// HERE (state kept), never to the old menu.
+  Widget _chatsView() {
+    final list = accounts.where((a) => !a.hidden).toList()
+      ..sort((a, b) {
+        if (a.unread != b.unread) return a.unread ? -1 : 1;
+        return a.displayName.compareTo(b.displayName);
+      });
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             children: [
-              navItem(Icons.home, 'داشبورد', () {}, active: true),
-              navItem(Icons.chat_bubble_outline, 'چت',
-                  () => setState(() => _showHome = false)),
-              PopupMenuButton<String>(
-                tooltip: 'افزودن',
-                onSelected: _onPlusSelected,
-                itemBuilder: (context) => const [
-                  PopupMenuItem(value: 'new_chat', child: Text('گفت‌وگوی جدید')),
-                  PopupMenuItem(value: 'new_agent', child: Text('ایجنت جدید')),
-                  PopupMenuItem(value: 'new_group', child: Text('گروه جدید')),
-                ],
-                child: Container(
-                  decoration: const BoxDecoration(
-                      color: Color(0xFFFBBF24), shape: BoxShape.circle),
-                  padding: const EdgeInsets.all(10),
-                  child: const Icon(Icons.add, color: Colors.black),
-                ),
-              ),
-              navItem(Icons.notifications_none, 'اعلان‌ها',
-                  () => _pushAndReload(const NotificationsScreen())),
-              navItem(Icons.person_outline, 'پروفایل',
-                  () => _pushAndReload(SettingsScreen())),
+              const Text('چت‌ها',
+                  style: TextStyle(
+                      color: PurpleStyle.titleText,
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold)),
+              const SizedBox(height: 12),
+              if (list.isEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(vertical: 40),
+                  decoration: PurpleStyle.glass(),
+                  child: const Center(
+                    child: Text('هنوز چتی نیست.',
+                        style: TextStyle(color: PurpleStyle.labelText)),
+                  ),
+                )
+              else
+                for (final a in list)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: PurpleStyle.glass(radius: 16),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: ListTile(
+                        leading: const Icon(Icons.smart_toy,
+                            color: PurpleStyle.lavender),
+                        title: Text(
+                            a.displayName.trim().isEmpty
+                                ? a.providerSlug
+                                : a.displayName,
+                            style: const TextStyle(
+                                color: PurpleStyle.titleText,
+                                fontWeight: FontWeight.bold)),
+                        subtitle: Text(
+                          lastMessages[a.id]?.text.trim().isNotEmpty ==
+                                  true
+                              ? lastMessages[a.id]!.text
+                              : a.providerSlug,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: PurpleStyle.labelText),
+                        ),
+                        trailing: a.unread
+                            ? const Badge(label: Text('جدید'))
+                            : const Icon(Icons.chevron_left,
+                                color: PurpleStyle.labelText),
+                        onTap: () => _selectAgent(a),
+                      ),
+                    ),
+                  ),
             ],
           ),
         ),
+        _bottomNav(active: 'چت'),
       ],
     );
   }
@@ -1096,6 +1200,7 @@ class _MessengerScreenState extends State<MessengerScreen>
           ),
       ];
 
+  // ignore: unused_element
   List<Widget> _confTiles(List<ConferenceRoom> list) => [
         for (final r in list)
           ListTile(
@@ -1182,9 +1287,9 @@ class _MessengerScreenState extends State<MessengerScreen>
         _selectedConferenceId = null;
       });
     } else {
-      // Narrow: opening a chat leaves the home view (if it was
-      // showing) so that coming back shows the agent list.
-      setState(() => _showHome = false);
+      // Narrow (1.1.70): keep _showChats/_showHome as-is so
+      // back returns to the chats list / dashboard the user
+      // came from — never the old menu.
       await Navigator.push(
         context,
         MaterialPageRoute(
@@ -1214,7 +1319,6 @@ class _MessengerScreenState extends State<MessengerScreen>
         _selectedAgentId = null;
       });
     } else {
-      setState(() => _showHome = false);
       await Navigator.push(
         context,
         MaterialPageRoute(
@@ -2699,6 +2803,13 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// override replaces the displayed name line and the subtitle
   /// override replaces 'حساب شما'.
   Widget _sidebarFooter() {
+    // 1.1.70: separate bottom «منو» entry -> منوی خانه grid
+    // (wide/PC + old style; new style has it in bottom nav).
+    final menuButton = IconButton(
+      icon: const Icon(Icons.grid_view, color: PurpleStyle.labelText),
+      tooltip: 'منوی خانه — همه بخش‌ها',
+      onPressed: () => _pushAndReload(const HomeOverlayScreen()),
+    );
     final gear = IconButton(
       icon: const Icon(Icons.settings,
           color: PurpleStyle.labelText),
@@ -2711,6 +2822,7 @@ class _MessengerScreenState extends State<MessengerScreen>
         child: Row(
           children: [
             const Spacer(),
+            menuButton,
             gear,
           ],
         ),
@@ -2806,6 +2918,7 @@ class _MessengerScreenState extends State<MessengerScreen>
                     child: profileRow,
                   ),
           ),
+          menuButton,
           gear,
         ],
       ),
@@ -3264,13 +3377,8 @@ class _MessengerScreenState extends State<MessengerScreen>
               icon: Icons.group,
               label: 'پیام‌های جدید',
               value: '$_unreadNotifications',
-              onSeeMore: () {
-                final connected = accounts
-                    .where((a) => a.status == 'connected')
-                    .toList();
-                _showStatList('ایجنت‌های فعال',
-                    _agentTiles(connected.isEmpty ? accounts : connected));
-              },
+              onSeeMore: () =>
+                  _pushAndReload(const NotificationsScreen()),
             ),
             const SizedBox(width: 12),
             _statCard(
@@ -3278,12 +3386,17 @@ class _MessengerScreenState extends State<MessengerScreen>
               label: 'اپ‌های فعال',
               value: '${accounts.where((a) => a.status == 'connected').length}',
               onSeeMore: () {
-                _showStatList(
-                    'کنفرانس‌های در حال اجرا',
-                    _confTiles(conferences
-                        .where((r) =>
-                            r.stage == 'running' || r.stage == 'draft')
-                        .toList()));
+                final apps = accounts
+                    .where((a) =>
+                        a.status == 'connected' &&
+                        providerInfoFor(a.providerSlug)?.kind == 'app')
+                    .toList();
+                _showStatList('اپ‌های فعال',
+                    _agentTiles(apps.isEmpty
+                        ? accounts
+                            .where((a) => a.status == 'connected')
+                            .toList()
+                        : apps));
               },
             ),
           ],
@@ -3296,11 +3409,11 @@ class _MessengerScreenState extends State<MessengerScreen>
               label: 'ایجنت‌های فعال',
               value: '$_activeAgents',
               onSeeMore: () {
-                _showStatList(
-                    'کارهای انجام‌شده',
-                    _confTiles(conferences
-                        .where((r) => r.stage == 'done')
-                        .toList()));
+                final connected = accounts
+                    .where((a) => a.status == 'connected')
+                    .toList();
+                _showStatList('ایجنت‌های فعال',
+                    _agentTiles(connected.isEmpty ? accounts : connected));
               },
             ),
             const SizedBox(width: 12),
@@ -3308,13 +3421,7 @@ class _MessengerScreenState extends State<MessengerScreen>
               icon: Icons.analytics,
               label: 'موفقیت',
               value: '$_successRate٪',
-              onSeeMore: () => _showStatList('نرخ موفقیت', [
-                ..._confTiles(
-                    conferences.where((r) => r.stage == 'done').toList()),
-                ..._agentTiles(accounts
-                    .where((a) => a.status == 'connected')
-                    .toList()),
-              ]),
+              onSeeMore: () => _pushAndReload(AnalyticsScreen()),
             ),
           ],
         ),
@@ -4028,18 +4135,26 @@ class _MessengerScreenState extends State<MessengerScreen>
                   )
                 : null,
             body: SafeArea(
-              child: wide
-                  ? Row(
-                      children: [
-                        SizedBox(width: 280, child: _sidebar()),
-                        const VerticalDivider(
-                            width: 1, color: Colors.white12),
-                        Expanded(child: _mainPane()),
-                      ],
-                    )
-                  : ((_showHome && settings.dashboardStyleNew)
-                      ? _narrowHomeView()
-                      : _sidebar()),
+              child: _initialLoading
+                  ? const LoadingPage()
+                  : wide
+                      ? Row(
+                          children: [
+                            SizedBox(width: 280, child: _sidebar()),
+                            const VerticalDivider(
+                                width: 1, color: Colors.white12),
+                            Expanded(child: _mainPane()),
+                          ],
+                        )
+                      : switch (resolveNarrowView(
+                          dashboardStyleNew: settings.dashboardStyleNew,
+                          showHome: _showHome,
+                          showChats: _showChats,
+                        )) {
+                          NarrowView.dashboard => _narrowHomeView(),
+                          NarrowView.chats => _chatsView(),
+                          NarrowView.oldMenu => _sidebar(),
+                        },
             ),
           ),
         ),

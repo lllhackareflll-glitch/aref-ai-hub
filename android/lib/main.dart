@@ -31,6 +31,7 @@ import 'services/trial_service.dart';
 import 'services/windows_tray_service.dart';
 import 'widgets/app_lock_gate.dart';
 import 'widgets/background_sync_host.dart';
+import 'widgets/loading_page.dart';
 import 'widgets/auto_update_host.dart';
 import 'widgets/email_auth_gate.dart';
 import 'widgets/terms_gate.dart';
@@ -308,9 +309,7 @@ class ArefAiHubApp extends StatelessWidget {
       builder: (context, child) => Material(
         type: MaterialType.transparency,
         child: child ??
-            const Scaffold(
-              body: Center(child: CircularProgressIndicator()),
-            ),
+            const Scaffold(body: LoadingPage()),
       ),
       title: 'TurkBot',
       debugShowCheckedModeBanner: false,
@@ -354,8 +353,17 @@ class ArefAiHubApp extends StatelessWidget {
           shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12)),
         ),
+        // Aref 2026-12-14: every on/off switch green = فعال,
+        // red = غیرفعال, everywhere both platforms.
         switchTheme: SwitchThemeData(
-          thumbColor: WidgetStateProperty.all(const Color(0xFFD4AF37)),
+          thumbColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.selected)
+                  ? Colors.green
+                  : Colors.red),
+          trackColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.selected)
+                  ? Colors.green.withOpacity(0.45)
+                  : Colors.red.withOpacity(0.45)),
         ),
         inputDecorationTheme: InputDecorationTheme(
           border: OutlineInputBorder(
@@ -568,9 +576,7 @@ class _RootGateState extends State<_RootGate> {
   Widget build(BuildContext context) {
     final licensed = _licensed;
     if (licensed == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: LoadingPage());
     }
     // Finding 30: timed out with nothing cached — a checking
     // screen with Retry, never the license wall on a timeout.
@@ -582,7 +588,16 @@ class _RootGateState extends State<_RootGate> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const CircularProgressIndicator(),
+                const Text('T U R K   B O T',
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                        fontSize: 30, fontWeight: FontWeight.w800)),
+                const Text('aref',
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                        color: Color(0xFFFBBF24),
+                        fontSize: 16,
+                        letterSpacing: 6)),
                 const SizedBox(height: 16),
                 const Text(
                   'در حال بررسی وضعیت لایسنس…',
@@ -815,8 +830,17 @@ class _StartupErrorApp extends StatelessWidget {
           shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12)),
         ),
+        // Aref 2026-12-14: every on/off switch green = فعال,
+        // red = غیرفعال, everywhere both platforms.
         switchTheme: SwitchThemeData(
-          thumbColor: WidgetStateProperty.all(const Color(0xFFD4AF37)),
+          thumbColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.selected)
+                  ? Colors.green
+                  : Colors.red),
+          trackColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.selected)
+                  ? Colors.green.withOpacity(0.45)
+                  : Colors.red.withOpacity(0.45)),
         ),
         inputDecorationTheme: InputDecorationTheme(
           border: OutlineInputBorder(

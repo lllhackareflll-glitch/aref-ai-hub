@@ -1,0 +1,46 @@
+/// Pure navigation routing for the narrow (phone) layout and the
+/// dashboard stat cards (1.1.70).
+///
+/// Bug fixed: tapping «چت» in the new dashboard's bottom nav only
+/// flipped `_showHome` to false, which rendered the OLD sidebar
+/// menu — the old dashboard leaking into the new style. The chats
+/// tab now has its own view, and this resolver is the single
+/// place that decides what the narrow layout shows, so no tab can
+/// land on the old menu while the new style is selected.
+enum NarrowView { dashboard, chats, oldMenu }
+
+/// Resolve the narrow-layout view.
+///
+/// - New style: chats tab -> [NarrowView.chats] (new-style chat
+///   list), otherwise the new dashboard. The old menu is NEVER
+///   returned in the new style.
+/// - Old style: always the old menu (its first page), exactly as
+///   before — the bottom nav only exists in the new style.
+NarrowView resolveNarrowView({
+  required bool dashboardStyleNew,
+  required bool showHome,
+  required bool showChats,
+}) {
+  if (!dashboardStyleNew) return NarrowView.oldMenu;
+  if (showChats) return NarrowView.chats;
+  return NarrowView.dashboard;
+}
+
+/// Where each dashboard stat card («مشاهده بیشتر») must land.
+/// 1.1.70: these were rotated — «پیام‌های جدید» opened the active
+/// agents list, «اپ‌های فعال» opened conferences, and
+/// «ایجنت‌های فعال» opened finished conferences.
+enum StatDestination { notifications, activeApps, activeAgents, success }
+
+StatDestination statDestinationFor(String label) {
+  switch (label) {
+    case 'پیام‌های جدید':
+      return StatDestination.notifications;
+    case 'اپ‌های فعال':
+      return StatDestination.activeApps;
+    case 'ایجنت‌های فعال':
+      return StatDestination.activeAgents;
+    default:
+      return StatDestination.success;
+  }
+}

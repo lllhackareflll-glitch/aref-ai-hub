@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../council/screens/council_session_screen.dart';
 import '../models/account.dart';
 import '../services/api_client.dart';
+import '../services/bg_sync_diagnostics.dart';
 import '../services/notification_service.dart';
+import '../widgets/loading_page.dart';
 import '../services/os_notification_service.dart';
 import '../services/trial_service.dart';
 import '../widgets/service_avatar.dart';
@@ -626,10 +628,41 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         decoration:
             const BoxDecoration(gradient: PurpleStyle.pageGradient),
         child: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const LoadingPage(message: 'در حال بارگذاری اعلان‌ها…')
             : Column(
                 children: [
                   _helpCard(),
+                  // Visible monitoring status (1.1.70): if a
+                  // message does not notify, this shows why
+                  // (logged-out / conflict / last decision).
+                  ValueListenableBuilder<List<BgAccountStatus>>(
+                    valueListenable: BgSyncDiagnostics.statuses,
+                    builder: (context, statuses, _) {
+                      if (statuses.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return Container(
+                        margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        padding: const EdgeInsets.all(12),
+                        decoration: PurpleStyle.glass(radius: 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('وضعیت پایش پیام‌ها',
+                                style: TextStyle(
+                                    color: PurpleStyle.titleText,
+                                    fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 6),
+                            for (final st in statuses)
+                              Text(st.summaryFa,
+                                  style: const TextStyle(
+                                      color: PurpleStyle.labelText,
+                                      fontSize: 12)),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                   Expanded(
                     child: _items.isEmpty
                         ? const Center(

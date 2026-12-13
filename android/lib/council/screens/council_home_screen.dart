@@ -1336,7 +1336,6 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                               color: Colors.white54, fontSize: 12),
                         ),
                         value: _useMock,
-                        activeColor: _gold,
                         onChanged: (v) async {
                           setState(() => _useMock = v);
                           await _saveSettings();
@@ -1359,7 +1358,6 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                         min: 1,
                         max: 5,
                         divisions: 4,
-                        activeColor: _gold,
                         label: '$_maxRounds',
                         onChanged: (v) =>
                             setState(() => _maxRounds = v.round()),
@@ -1381,7 +1379,6 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                         min: 10000,
                         max: 200000,
                         divisions: 19,
-                        activeColor: _gold,
                         label: '$_tokenBudget',
                         onChanged: (v) =>
                             setState(() => _tokenBudget = v.round()),

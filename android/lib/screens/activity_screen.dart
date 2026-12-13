@@ -22,10 +22,15 @@ class _ActivityScreenState extends State<ActivityScreen> {
     _load();
   }
 
+  bool _showArchived = false;
+
   Future<void> _load() async {
     final entries = await _activity.list();
     if (mounted) setState(() => _entries = entries);
   }
+
+  List<ActivityEntry> get _visible =>
+      _entries.where((e) => e.archived == _showArchived).toList();
 
   @override
   Widget build(BuildContext context) {
@@ -45,13 +50,27 @@ class _ActivityScreenState extends State<ActivityScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            _entries.isEmpty
+            _visible.isEmpty
                 ? 'فعالیت‌های شما اینجا ثبت می‌شود.'
-                : '${_entries.length} مورد',
+                : '${_visible.length} مورد',
             style: const TextStyle(color: PurpleStyle.labelText),
           ),
+          const SizedBox(height: 8),
+          Row(children: [
+            ChoiceChip(
+              label: const Text('فعالیت‌ها'),
+              selected: !_showArchived,
+              onSelected: (_) => setState(() => _showArchived = false),
+            ),
+            const SizedBox(width: 8),
+            ChoiceChip(
+              label: const Text('بایگانی'),
+              selected: _showArchived,
+              onSelected: (_) => setState(() => _showArchived = true),
+            ),
+          ]),
           const SizedBox(height: 16),
-          if (_entries.isEmpty)
+          if (_visible.isEmpty)
             Container(
               padding: const EdgeInsets.symmetric(vertical: 40),
               decoration: PurpleStyle.glass(),
@@ -63,8 +82,51 @@ class _ActivityScreenState extends State<ActivityScreen> {
               ),
             )
           else
-            for (final e in _entries)
-              Container(
+            for (final e in _visible)
+              Dismissible(
+                key: ValueKey(e.id),
+                // Swipe one way = delete, other way = archive
+                // (Aref 2026-12-14). RTL: startToEnd is
+                // right-to-left visually; backgrounds label
+                // each action so direction is never a guess.
+                background: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.shade800,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  alignment: Alignment.centerRight,
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.archive, color: Colors.white),
+                    SizedBox(width: 6),
+                    Text('بایگانی', style: TextStyle(color: Colors.white)),
+                  ]),
+                ),
+                secondaryBackground: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade800,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  alignment: Alignment.centerLeft,
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text('حذف', style: TextStyle(color: Colors.white)),
+                    SizedBox(width: 6),
+                    Icon(Icons.delete, color: Colors.white),
+                  ]),
+                ),
+                onDismissed: (direction) async {
+                  setState(() => _entries.removeWhere((x) => x.id == e.id));
+                  if (direction == DismissDirection.endToStart) {
+                    await _activity.delete(e.id);
+                  } else {
+                    await _activity.archive(e.id, archived: !_showArchived);
+                  }
+                  _load();
+                },
+                child: Container(
                 margin: const EdgeInsets.only(bottom: 10),
                 decoration: PurpleStyle.glass(radius: 16),
                 // 1.1.65: ListTile's InkWell needs its own
@@ -102,6 +164,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                         const TextStyle(color: PurpleStyle.labelText),
                   ),
                   ),
+                ),
                 ),
               ),
         ],
