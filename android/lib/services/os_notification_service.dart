@@ -613,8 +613,23 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 $toast.Tag = if ($env:TURKBOT_NOTIF_TAG) { $env:TURKBOT_NOTIF_TAG } else { 'turkbot-toast' }
 $toast.Group = 'turkbot'
 $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Aref.TurkBot')
-"NotifierSetting=$($notifier.Setting)"
 $notifier.Show($toast)
+# Read Setting AFTER Show, polling with a fresh notifier: on a
+# cold profile the shell registers the unpackaged AUMID on the
+# first toast, and reading Setting before that returns empty
+# (CI 1.1.61: NotifierSetting= with TB_TOAST_OK). Print the
+# numeric value + null flag too: NotificationSetting.Enabled
+# is 0, and [int]$null is also 0 in PowerShell, so the null
+# flag is what keeps this an honest Enabled proof.
+$s = $null
+for ($i = 0; $i -lt 10; $i++) {
+  $s = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Aref.TurkBot').Setting
+  if ("$s" -eq 'Enabled') { break }
+  Start-Sleep -Milliseconds 500
+}
+"NotifierSetting=$s"
+"NotifierSettingIsNull=$($null -eq $s)"
+try { "NotifierSettingInt=$([int]$s)" } catch { 'NotifierSettingInt=ERR' }
 'TB_TOAST_OK'
 ''';
     try {
@@ -632,9 +647,13 @@ $notifier.Show($toast)
       final out = '${r.stdout}';
       // TB_TOAST_OK alone is NOT proof: Show() succeeds even
       // when the notifier is disabled for this app and Windows
-      // drops the banner. Require Setting=Enabled (1.1.57).
-      return out.contains('TB_TOAST_OK') &&
-          out.contains('NotifierSetting=Enabled');
+      // drops the banner. Require Setting=Enabled (1.1.57),
+      // either by name or by numeric 0 with a non-null value
+      // (Enabled == 0; the null flag excludes [int]$null == 0).
+      final enabled = out.contains('NotifierSetting=Enabled') ||
+          (out.contains('NotifierSettingInt=0') &&
+              out.contains('NotifierSettingIsNull=False'));
+      return out.contains('TB_TOAST_OK') && enabled;
     } catch (_) {
       return false;
     }

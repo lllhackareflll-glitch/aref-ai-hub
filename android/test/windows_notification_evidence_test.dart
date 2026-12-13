@@ -64,8 +64,13 @@ void main() {
       body: 'پیام جدید (1 خوانده‌نشده) — TB-EVIDENCE-MSG',
       createdAt: DateTime.now(),
     ));
-    final sent = OsNotificationService.lastWindowsRegisterLog
-        .contains('NotifierSetting=Enabled');
+    final log = OsNotificationService.lastWindowsRegisterLog;
+    // Enabled by name, or numeric 0 with non-null value
+    // (NotificationSetting.Enabled == 0; [int]$null == 0 in
+    // PowerShell, so the null flag keeps this honest).
+    final sent = log.contains('NotifierSetting=Enabled') ||
+        (log.contains('NotifierSettingInt=0') &&
+            log.contains('NotifierSettingIsNull=False'));
     expect(sent, isTrue,
         reason:
             'real-path toast not Enabled: ${OsNotificationService.lastWindowsRegisterLog}');
@@ -150,7 +155,10 @@ for ($i = 0; $i -lt 20; $i++) {
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 try {
   $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($aumid)
-  "NotifierSetting=$($notifier.Setting)"
+  $s = $notifier.Setting
+  "NotifierSetting=$s"
+  "NotifierSettingIsNull=$($null -eq $s)"
+  try { "NotifierSettingInt=$([int]$s)" } catch { 'NotifierSettingInt=ERR' }
   $hist = [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($aumid)
   "ToastHistoryCount=$($hist.Count)"
   foreach ($h in $hist) {
@@ -197,7 +205,11 @@ try {
     expect(out, contains('NotifEnabled=1'), reason: out);
     expect(out, contains('ShortcutExists=True'), reason: out);
     expect(out, contains('ShortcutAumid=Aref.TurkBot'), reason: out);
-    expect(out, contains('NotifierSetting=Enabled'),
+    expect(
+        out.contains('NotifierSetting=Enabled') ||
+            (out.contains('NotifierSettingInt=0') &&
+                out.contains('NotifierSettingIsNull=False')),
+        isTrue,
         reason: 'toast notifier not Enabled: $out');
     expect(historyCount, greaterThan(0),
         reason: 'toast did not reach Windows notification history: $out');
