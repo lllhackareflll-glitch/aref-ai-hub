@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_page.dart';
 
 import '../models/account.dart';
 import '../services/api_client.dart';
@@ -384,7 +385,7 @@ class _DepartmentsScreenState extends State<DepartmentsScreen> {
             gradient: PurpleStyle.pageGradient,
           ),
           child: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: TurkLoading())
               : _departmentsList.isEmpty
                   ? _emptyState()
                   : ListView.builder(

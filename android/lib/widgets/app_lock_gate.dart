@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'loading_page.dart';
 import 'package:flutter/services.dart';
 
 import '../services/agent_lock_service.dart';
@@ -65,6 +66,13 @@ class _AppLockGateState extends State<AppLockGate> {
       final available = await BiometricService.isAvailable();
       if (mounted) {
         setState(() => _biometricAvailable = available);
+        // 1.1.71: fingerprint prompt comes up AUTOMATICALLY
+        // on entry when the device has it enabled.
+        if (available) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_entered) _unlockWithBiometric();
+          });
+        }
       }
     }
   }
@@ -203,6 +211,13 @@ class _AppLockGateState extends State<AppLockGate> {
         counterText: '',
       ),
       onSubmitted: (_) => onSubmit?.call(),
+      onChanged: (v) {
+        // 1.1.71: 4 digits entered = unlock immediately,
+        // no OK/ورود tap (unlock mode only).
+        if (v.length == 4 && _mode == _Mode.unlock && !_busy) {
+          _unlock();
+        }
+      },
     );
   }
 
@@ -211,7 +226,7 @@ class _AppLockGateState extends State<AppLockGate> {
     if (_entered) return widget.child;
     if (_mode == _Mode.loading) {
       return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(child: TurkLoading()),
       );
     }
     final creating = _mode == _Mode.create;
@@ -303,20 +318,17 @@ class _AppLockGateState extends State<AppLockGate> {
                         textAlign: TextAlign.center),
                   ],
                   const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: _busy
-                        ? null
-                        : creating
-                            ? _create
-                            : recovering
-                                ? _recover
-                                : _unlock,
-                    child: Text(creating
-                        ? 'ثبت رمز و ورود'
-                        : recovering
-                            ? 'بازیابی و ورود با رمز جدید'
-                            : 'ورود'),
-                  ),
+                  if (creating || recovering)
+                    FilledButton(
+                      onPressed: _busy
+                          ? null
+                          : creating
+                              ? _create
+                              : _recover,
+                      child: Text(creating
+                          ? 'ثبت رمز و ورود'
+                          : 'بازیابی و ورود با رمز جدید'),
+                    ),
                   if (creating) ...[
                     const SizedBox(height: 8),
                     OutlinedButton(

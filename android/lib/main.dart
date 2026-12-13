@@ -35,6 +35,7 @@ import 'widgets/loading_page.dart';
 import 'widgets/auto_update_host.dart';
 import 'widgets/email_auth_gate.dart';
 import 'widgets/terms_gate.dart';
+import 'widgets/monthly_usage_bar.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
 /// silent black window: widget errors render a readable error view,
@@ -247,6 +248,7 @@ Future<void> _openNotificationTarget(
           ),
         );
         break;
+      case OsNotificationKind.confirmation:
       case OsNotificationKind.backup:
         await navigator.push(
           MaterialPageRoute(
@@ -308,8 +310,14 @@ class ArefAiHubApp extends StatelessWidget {
       // Aref video 2026-12-13 17:10).
       builder: (context, child) => Material(
         type: MaterialType.transparency,
-        child: child ??
-            const Scaffold(body: LoadingPage()),
+        child: Column(
+          children: [
+            const MonthlyUsageBar(),
+            Expanded(
+              child: child ?? const Scaffold(body: LoadingPage()),
+            ),
+          ],
+        ),
       ),
       title: 'TurkBot',
       debugShowCheckedModeBanner: false,
@@ -647,7 +655,7 @@ class _RootGateState extends State<_RootGate> {
                     width: 14,
                     height: 14,
                     child:
-                        CircularProgressIndicator(strokeWidth: 2),
+                        TurkLoading(),
                   ),
                   const SizedBox(width: 8),
                   const Expanded(

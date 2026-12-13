@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_page.dart';
 
 import '../models/account.dart';
 import '../services/api_client.dart';
@@ -346,7 +347,7 @@ class _ModelPickerSheetState extends State<_ModelPickerSheet> {
           ),
           Expanded(
             child: !_loaded
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: TurkLoading())
                 : ListView(
                     children: [
                       _sectionHeader('پیشنهادی'),

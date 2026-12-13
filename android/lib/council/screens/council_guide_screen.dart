@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/loading_page.dart';
 
 import '../../services/remote_config_service.dart';
 import '../../widgets/verified_badge.dart';
@@ -147,7 +148,7 @@ class _CouncilGuideScreenState extends State<CouncilGuideScreen> {
               if (_loadingPlans)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
-                  child: LinearProgressIndicator(color: _gold),
+                  child: TurkLoading(),
                 )
               else ...[
                 Text(

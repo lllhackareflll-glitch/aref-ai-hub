@@ -24,6 +24,7 @@ enum OsNotificationKind {
 
   /// Settings (backup done / failed).
   backup,
+  confirmation,
 
   /// Legacy fallback: treated like [license] by the router.
   system,
@@ -83,6 +84,13 @@ class OsNotificationTarget {
         targetId: targetId,
       );
     }
+    if (targetType == 'confirmation') {
+      return OsNotificationTarget(
+        kind: OsNotificationKind.confirmation,
+        notificationId: notificationId,
+        targetId: targetId,
+      );
+    }
     if (targetType == 'backup' || accountId == 'backup') {
       return OsNotificationTarget(
         kind: OsNotificationKind.backup,
@@ -90,9 +98,7 @@ class OsNotificationTarget {
         targetId: targetId,
       );
     }
-    if (targetType == 'license' ||
-        accountId == 'license' ||
-        accountId == 'system') {
+    if (targetType == 'license' || accountId == 'license') {
       return OsNotificationTarget(
         kind: OsNotificationKind.license,
         notificationId: notificationId,

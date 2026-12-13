@@ -193,13 +193,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
           await v.controller?.reload();
         } catch (_) {}
       }
-      await NotificationService().add(AppNotification(
-        id: newId('notif-confirm'),
-        accountId: 'system',
-        accountName: 'مرکز تأییدها',
-        body: '$n تأیید خارجی بررسی و وضعیت ورودها داخل برنامه به‌روز شد.',
-        createdAt: DateTime.now(),
-      ));
+      // 1.1.71: no junk «مرکز تأییدها» notification.
     }();
   }
 
@@ -269,7 +263,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
       // priority first; AI/tool sections lazy-open on entry
       // and notify via bridge while open. Tradeoff stated
       // honestly in release notes.
-      for (final account in sorted.take(5)) {
+      for (final account in sorted.where((a) => a.status != 'paused').take(5)) {
         if (!mounted) return;
         if (_views.any((v) => v.account.id == account.id)) continue;
         final url = providerUrlFor(account);
@@ -373,6 +367,8 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
       try {
         await controller.setNavigationDelegate(NavigationDelegate(
           onWebResourceError: (e) {
+            if (e.isForMainFrame == false) return;
+            view.probeFailures = 2;
             view.state = 'load-error';
             view.detail = '${e.errorCode} ${e.description}';
             unawaited(BgSyncDiagnostics.log(
@@ -501,7 +497,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         // (15s); other sections every 3rd tick (45s) offset by
         // index — bridge notifications remain instant, probe
         // is the backup path. Cuts simultaneous JS/DOM work.
-        const fast = {'whatsapp', 'telegram'};
+        const fast = {'whatsapp', 'telegram', 'rubika', 'instagram'};
         if (!fast.contains(view.account.providerSlug) &&
             (view.ticks + _views.indexOf(view)) % 3 != 0) {
           continue;
@@ -534,10 +530,15 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
               unawaited(BgSyncDiagnostics.log(
                   '${view.account.providerSlug}: error page x${view.probeFailures} at ${probe.href} — not notified'));
             }
-            if (view.probeFailures >= 6) {
+            if (view.probeFailures >= 2) {
+              // 1.1.71: timed-out hidden web reloads fresh
+              // (not reload(), which can ERR_CACHE_MISS).
               view.probeFailures = 0;
               try {
-                await controller.reload();
+                final url = providerUrlFor(view.account);
+                if (url.isNotEmpty) {
+                  await controller.loadRequest(Uri.parse(url));
+                }
               } catch (_) {}
             }
           } else if (probe.conflictScreen) {
@@ -565,16 +566,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                 'logged-out-${view.account.id}')) {
               unawaited(BgSyncDiagnostics.log(
                   '${view.account.providerSlug}: LOGGED OUT at ${probe.href} — user alerted'));
-              await NotificationService().add(AppNotification(
-                id: newId('notif-bg-login'),
-                accountId: view.account.id,
-                accountName: view.account.displayName.trim().isEmpty
-                    ? 'TurkBot'
-                    : view.account.displayName.trim(),
-                body:
-                    '⚠️ ${view.account.displayName} داخل TurkBot لاگین نیست، برای همین پیام جدیدش گرفته نمی‌شود. فضای کاری‌اش را یک بار باز کن و وارد شو (اسکن QR) تا اعلان‌ها فعال شود.',
-                createdAt: DateTime.now(),
-              ));
+              // 1.1.71: logged-out is diagnostics-only, never a shade notification.
             }
           } else {
             if (view.state == 'logged-out' || view.state == 'conflict') {
@@ -664,9 +656,23 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                 // fires on proven incoming), held topics skip.
                 unawaited(() async {
                   try {
+                    if (!SecretaryService.isSupported(
+                        view.account.providerSlug)) {
+                      return;
+                    }
                     final sec = await SecretaryService.forAccount(
                         view.account.id);
-                    if (!sec.enabled) return;
+                    if (!sec.enabled) {
+                      await SecretaryService.logOutcome(
+                          view.account.id, 'منشی خاموش است');
+                      return;
+                    }
+                    if (SecretaryService.shouldHold(clean.body)) {
+                      await SecretaryService.logOutcome(
+                          view.account.id,
+                          'پیام حساس نگه داشته شد، پاسخ داده نشد');
+                      return;
+                    }
                     final history = (await ThreadStore()
                             .messagesFor(view.account.id))
                         .where((m) => m.text.contains(clean.title))
@@ -681,19 +687,47 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                       incoming: clean.body,
                       history: recent.map((m) => m.text).toList(),
                     );
-                    if (reply == null) return;
-                    await controller.runJavaScript(
-                        SecretaryService.sendJs(clean.title, reply));
+                    if (reply == null) {
+                      await SecretaryService.logOutcome(
+                          view.account.id,
+                          'تولید پاسخ ناموفق بود');
+                      return;
+                    }
+                    final slug = view.account.providerSlug;
+                    final clicked = await controller
+                        .runJavaScriptReturningResult(
+                            SecretaryService.sendJs(clean.title, reply,
+                                slug: slug));
                     await Future<void>.delayed(
-                        const Duration(milliseconds: 1200));
+                        const Duration(milliseconds: 1500));
+                    final hdr = await controller
+                        .runJavaScriptReturningResult(
+                            SecretaryService.verifyHeaderJs(
+                                clean.title));
+                    if ('$hdr'.contains('mismatch')) {
+                      await SecretaryService.logOutcome(
+                          view.account.id,
+                          'چت اشتباه باز شد، ارسال نشد ($hdr)');
+                      return;
+                    }
                     final res = await controller
                         .runJavaScriptReturningResult(
-                            SecretaryService.typeAndSendJs(reply));
+                            SecretaryService.typeAndSendJs(reply,
+                                slug: slug));
+                    await Future<void>.delayed(
+                        const Duration(milliseconds: 1200));
+                    final verify = await controller
+                        .runJavaScriptReturningResult(
+                            SecretaryService.verifySentJs(reply,
+                                slug: slug));
+                    await SecretaryService.logOutcome(
+                        view.account.id,
+                        'ارسال: clicked=$clicked res=$res verify=$verify');
                     await BgSyncDiagnostics.log(
-                        '${view.account.providerSlug}: secretary reply $res');
+                        '${view.account.providerSlug}: secretary $clicked/$res/$verify');
                   } catch (e) {
-                    await BgSyncDiagnostics.log(
-                        '${view.account.providerSlug}: secretary failed $e');
+                    await SecretaryService.logOutcome(
+                        view.account.id, 'خطای منشی: $e');
                   }
                 }());
                 await NotificationService().add(AppNotification(

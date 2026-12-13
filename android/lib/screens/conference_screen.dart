@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../widgets/loading_page.dart';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -182,7 +183,7 @@ Future<bool> showCreateConferenceDialog(
               ? const SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: TurkLoading(),
                 )
               : const Text('افزودن حساب'),
         ),
@@ -2219,7 +2220,7 @@ class _ConferenceDetailScreenState extends State<ConferenceDetailScreen> {
                 const SizedBox(
                   width: 16,
                   height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: TurkLoading(),
                 ),
                 const SizedBox(width: 10),
                 Expanded(child: Text(_autoSendProgress!)),

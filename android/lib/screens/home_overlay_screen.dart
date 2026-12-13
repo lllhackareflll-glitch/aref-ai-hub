@@ -169,57 +169,69 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
               backgroundColor: PurpleStyle.bgMid,
               bottomNavigationBar: Container(
                 margin: const EdgeInsets.all(12),
-                padding: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 decoration: BoxDecoration(
                   color: PurpleStyle.cardFill.withOpacity(0.6),
                   borderRadius: BorderRadius.circular(32),
                   border: Border.all(
                       color: Colors.white.withOpacity(0.10)),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    const Column(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.home, color: PurpleStyle.lavender),
-                      Text('داشبورد',
+                child: InkWell(
+                  onTap: () => Navigator.of(context).maybePop(),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.arrow_back,
+                          color: PurpleStyle.lavender),
+                      SizedBox(width: 6),
+                      Text('برگشت',
                           style: TextStyle(
-                              color: PurpleStyle.lavender, fontSize: 11)),
-                    ]),
-                    IconButton(
-                      icon: const Icon(Icons.chat_bubble_outline),
-                      tooltip: 'چت',
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const AppsScreen())),
-                    ),
-                    FloatingActionButton(
-                      backgroundColor: const Color(0xFFFBBF24),
-                      foregroundColor: Colors.black,
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const AppsScreen())),
-                      child: const Icon(Icons.add),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.notifications_none),
-                      tooltip: 'اعلان‌ها',
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) =>
-                                  const NotificationsScreen())),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.person_outline),
-                      tooltip: 'پروفایل',
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const SettingsScreen())),
-                    ),
-                  ],
+                              color: PurpleStyle.lavender)),
+                    ],
+                  ),
                 ),
               ),
               body: ListView(
-              children: [
+              children: [                const ListTile(
+                  title: Text('منوی خانه — همه بخش‌ها',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text('هر بخش با یک ضربه باز می‌شود.'),
+                ),
+                GridView.count(
+                  crossAxisCount: 4,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    for (var idx = 0; idx < sections.length; idx++)
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: 1),
+                        duration: Duration(milliseconds: 250 + idx * 60),
+                        builder: (context, v, child) => Opacity(
+                          opacity: v,
+                          child: Transform.translate(
+                              offset: Offset(0, 18 * (1 - v)),
+                              child: child),
+                        ),
+                        child: InkWell(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => sections[idx].$3),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(sections[idx].$1, size: 30),
+                            const SizedBox(height: 4),
+                            Text(sections[idx].$2,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 11)),
+                          ],
+                        ),
+                        ),
+                      ),
+                  ],
+                ),
+
                 const ListTile(
                   title: Text('سلام! 👋',
                       style: TextStyle(
@@ -268,35 +280,6 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
                       child: statCard(Icons.emoji_events, 'موفقیت',
                           '٪۹۴', '↑ این هفته')),
                 ]),
-                const ListTile(
-                  title: Text('منوی خانه — همه بخش‌ها',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text('هر بخش با یک ضربه باز می‌شود.'),
-                ),
-                GridView.count(
-                  crossAxisCount: 4,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  children: [
-                    for (final (icon, label, page) in sections)
-                      InkWell(
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => page),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(icon, size: 30),
-                            const SizedBox(height: 4),
-                            Text(label,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 11)),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
                 const Divider(),
                 const ListTile(
                   title: Text('اپ‌های فعال',

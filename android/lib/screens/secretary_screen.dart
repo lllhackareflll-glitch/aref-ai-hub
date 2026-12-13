@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_page.dart';
 
 import '../models/account.dart';
 import '../services/api_client.dart';
@@ -20,6 +21,7 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
   List<AgentAccount> _accounts = [];
   Map<String, SecretarySettings> _settings = {};
   List<SecretaryApiProvider> _apis = [];
+  Map<String, String> _outcomes = {};
   bool _loading = true;
 
   @override
@@ -32,11 +34,13 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
     final accounts = await ApiClient().listAccounts();
     final settings = await SecretaryService.loadAll();
     final apis = await SecretaryService.loadUserApis();
+    final outcomes = await SecretaryService.outcomes();
     if (!mounted) return;
     setState(() {
       _accounts = accounts;
       _settings = settings;
       _apis = apis;
+      _outcomes = outcomes;
       _loading = false;
     });
   }
@@ -146,7 +150,7 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
       child: Scaffold(
         appBar: AppBar(title: const Text('منشی')),
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: TurkLoading())
             : ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
@@ -168,12 +172,18 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
                             ? a.providerSlug
                             : a.displayName),
                         subtitle: Text(
-                            (_settings[a.id]?.enabled ?? false)
-                                ? 'منشی فعال است — برای دستور/لحن بزن'
-                                : 'منشی خاموش است'),
+                            !SecretaryService.isSupported(
+                                    a.providerSlug)
+                                ? 'منشی برای این وب پشتیبانی نمی‌شود'
+                                : '${(_settings[a.id]?.enabled ?? false) ? 'منشی فعال است — برای دستور/لحن بزن' : 'منشی خاموش است'}${_outcomes[a.id] != null ? '\nآخرین وضعیت: ${_outcomes[a.id]}' : ''}'),
                         trailing: Switch(
-                          value: _settings[a.id]?.enabled ?? false,
-                          onChanged: (v) async {
+                          value: SecretaryService.isSupported(
+                                  a.providerSlug) &&
+                              (_settings[a.id]?.enabled ?? false),
+                          onChanged: !SecretaryService.isSupported(
+                                  a.providerSlug)
+                              ? null
+                              : (v) async {
                             final next = (_settings[a.id] ??
                                     const SecretarySettings())
                                 .copyWith(enabled: v);

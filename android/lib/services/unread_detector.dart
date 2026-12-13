@@ -282,7 +282,11 @@ CleanNotification? cleanMessageNotification(UnreadProbe probe) {
   String clean(String v) => v.replaceAll(RegExp(r'\s+'), ' ').trim();
   // Unread-badge path: badge itself proves incoming unread;
   // probe blanked own-prefixed previews.
-  final unreadText = clean(probe.unreadText);
+  var unreadText = clean(probe.unreadText);
+  if (RegExp(r'^(you|شما)\s*:', caseSensitive: false).hasMatch(unreadText) ||
+      RegExp(r'^[✓✔]{1,2}\s').hasMatch(unreadText)) {
+    unreadText = '';
+  }
   if (probe.count > 0 && unreadText.isNotEmpty) {
     final name = clean(probe.unreadName);
     return CleanNotification(name.isEmpty ? 'پیام جدید' : name, unreadText);
@@ -336,16 +340,20 @@ const unreadProbeJs = r'''
     // expired session looked like "0 unread" forever. Match
     // the QR canvas, the landing/login copy (EN + FA), and
     // the phone-number link alternative.
-    var loggedOut = !!document.querySelector(
-      '[data-testid="qrcode"], [data-ref], canvas[aria-label*="Scan" i], canvas[aria-label*="QR" i]') ||
-      /log in to whatsapp web|link with phone number|scan the qr code|ورود به واتساپ وب|کد QR را اسکن|با شماره تلفن وارد/i.test(bodyText);
-    // Logged-IN detection (1.1.67): Gmail inbox URL/title,
-    // WhatsApp chat list, Telegram chat list. Login state
-    // was never recorded, so permissions page kept showing
-    // «ورود به جیمیل» after a successful login.
     var loggedIn = /mail\.google\.com\/mail\/u\//.test(location.href) ||
       /^(inbox|صندوق ورودی)/i.test(title) ||
-      !!document.querySelector('#pane-side, [data-testid="chat-list"], .chat-list, .dialogs');
+      !!document.querySelector('#pane-side, [data-testid="chat-list"], [data-testid="cell-frame-container"], [data-testid="chat-list-search"], .chat-list, .dialogs, .chatlist, [class*="chat-list" i], [class*="ChatList" i]');
+    // 1.1.71: logged-out ONLY when a QR/login element is
+    // actually VISIBLE and no logged-in chat UI exists.
+    // WhatsApp Web keeps login copy in the DOM after login;
+    // the old text match said «لاگین نیست» while the chat
+    // list was on screen (Aref 02:53 video), which also
+    // suppressed every incoming notification.
+    var qrEl = document.querySelector(
+      '[data-testid="qrcode"], [data-ref], canvas[aria-label*="Scan" i], canvas[aria-label*="QR" i]');
+    var qrVisible = !!(qrEl && qrEl.offsetParent !== null);
+    var loggedOut = !loggedIn && (qrVisible ||
+      /log in to whatsapp web|link with phone number|ورود به واتساپ وب|با شماره تلفن وارد/i.test(bodyText.slice(0, 2000)));
     var errorPage = /^(chrome-error|about:neterror)/.test(location.href) ||
       /ERR_[A-Z_]+|checking the (connection|proxy)|proxy and the firewall|site can.t be reached|can.t reach this page|no internet|you.re offline|dns_probe|err_internet_disconnected|err_name_not_resolved|err_connection/i.test(title + ' ' + bodyText.slice(0, 400));
     var badges = 0; var sigParts = []; var unreadName = ''; var unreadText = '';
@@ -368,8 +376,9 @@ const unreadProbeJs = r'''
               if (rl.length >= 2 && rl.length <= 6) break;
             }
           }
+          var ownRow = !!row.querySelector('[data-icon="msg-check"], [data-icon="msg-dblcheck"], [data-icon="msg-time"], [data-testid="msg-check"], [data-testid="msg-dblcheck"], [data-icon="status-check"], [data-icon="status-dblcheck"]');
           var t = (row.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
-          if (t && sigParts.indexOf(t) < 0) sigParts.push(t);
+          if (t && !ownRow && sigParts.indexOf(t) < 0) sigParts.push(t);
           if (!unreadText) {
             var lines = (row.innerText || '').split('\n')
               .map(function(x){ return x.replace(/\s+/g,' ').trim(); })
@@ -385,9 +394,20 @@ const unreadProbeJs = r'''
                   : lines[0]).slice(0, 80);
               var candText = (titled.length > 1
                   ? (titled[1].getAttribute('title') || '')
-                  : lines.slice(1).join(' '))
+                  : '')
+                .replace(/\s+/g, ' ').trim();
+              // 1.1.71: titled[1] is often empty/time-only on
+              // RTL UI — fall back to row lines (skipping the
+              // name line and pure time/badge lines).
+              if (!candText || /^\d{1,2}:\d{2}$/.test(candText)) {
+                candText = lines.slice(1)
+                  .filter(function(x){ return !/^\d{1,2}:\d{2}$/.test(x) && !/^\d{1,3}$/.test(x); })
+                  .join(' ').trim();
+              }
+              candText = candText
                 .replace(/\b\d{1,2}:\d{2}\b/g, '')
                 .replace(/\s+\d{1,3}$/, '').trim().slice(0, 200);
+              if (ownRow) candText = '';
               // Own-prefixed preview = own sent text: never
               // use it as notification body (1.1.69).
               if (/^(you|شما)\s*:/i.test(candText) ||
@@ -440,7 +460,33 @@ const unreadProbeJs = r'''
         var gt = (gen[g].innerText || '').trim();
         if (/^\d{1,3}$/.test(gt)) {
           var gn = parseInt(gt, 10);
-          if (!isNaN(gn) && gn > 0) badges += gn;
+          if (!isNaN(gn) && gn > 0) {
+            badges += gn;
+            // 1.1.71: generic rows (Rubika/Telegram/IG) must
+            // also yield name+preview+signature, else clean
+            // is null and notification/secretary retry forever.
+            var grow = gen[g];
+            for (var gu = 0; gu < 8 && grow.parentElement; gu++) {
+              grow = grow.parentElement;
+              var gl = (grow.innerText || '').split('\n')
+                .map(function(x){ return x.replace(/\s+/g,' ').trim(); })
+                .filter(function(x){ return x.length > 0; });
+              if (gl.length >= 2 && gl.length <= 8) {
+                var gt2 = gl.join(' ').slice(0, 160);
+                if (sigParts.indexOf(gt2) < 0) sigParts.push(gt2);
+                if (!unreadText) {
+                  var gtext = gl.slice(1)
+                    .filter(function(x){ return !/^\d{1,2}:\d{2}$/.test(x) && !/^\d{1,3}$/.test(x); })
+                    .join(' ').trim().slice(0, 200);
+                  if (gtext && !/^(you|شما)\s*:/i.test(gtext)) {
+                    unreadName = gl[0].slice(0, 80);
+                    unreadText = gtext;
+                  }
+                }
+                break;
+              }
+            }
+          }
         }
       }
     }

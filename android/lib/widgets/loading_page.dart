@@ -52,14 +52,21 @@ class LoadingPage extends StatelessWidget {
               style: TextStyle(color: Colors.white70, fontSize: 14),
             ),
             const Spacer(),
-            const LinearProgressIndicator(
-              minHeight: 3,
-              color: Color(0xFFFBBF24),
-              backgroundColor: Colors.white12,
-            ),
           ],
         ),
       ),
     );
   }
+}
+
+/// Inline loading (buttons/rows): same branding, no spinner.
+class TurkLoading extends StatelessWidget {
+  const TurkLoading({super.key});
+  @override
+  Widget build(BuildContext context) => const Text(
+        'T U R K   B O T\n(aref)\nLoading ...',
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.center,
+        style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.5),
+      );
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../widgets/loading_page.dart';
 import 'package:flutter/material.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
@@ -144,13 +145,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           const SizedBox(height: 6),
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: frac,
-              minHeight: 6,
-              backgroundColor: Colors.white.withOpacity(0.12),
-              valueColor: const AlwaysStoppedAnimation<Color>(
-                  PurpleStyle.lavender),
-            ),
+            child: TurkLoading(),
           ),
         ],
       ),

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../widgets/loading_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -235,10 +236,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ? const SizedBox(
                       width: 20,
                       height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
+                      child: TurkLoading(),
                     )
                   : const Text('ذخیره'),
             ),
@@ -249,7 +247,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             gradient: PurpleStyle.pageGradient,
           ),
           child: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: TurkLoading())
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   children: [

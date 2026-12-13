@@ -37,7 +37,10 @@ class BgAccountStatus {
 
   /// One-line Persian summary for the Settings screen.
   String get summaryFa {
-    final name = accountName.trim().isEmpty ? providerSlug : accountName;
+    final rawName = accountName.trim();
+    final name = (rawName.isEmpty || RegExp(r'^\d+$').hasMatch(rawName))
+        ? providerSlug
+        : rawName;
     final stateFa = switch (state) {
       'watching' => 'در حال پایش ✅',
       'logged-out' => 'لاگین نیست ⚠️ (فضای کاری را باز کن و وارد شو)',
@@ -47,13 +50,15 @@ class BgAccountStatus {
       'suspended-foreground' => 'فضای کاری باز است (پایش با همان صفحه)',
       'skipped-vpn' => 'به‌خاطر نیاز به VPN در پس‌زمینه باز نمی‌شود',
       'error' => 'خطا ⚠️',
+      'error-page' => 'صفحه خطای اتصال ⚠️ (دوباره تلاش می‌شود)',
+      'load-error' => 'خطای بارگذاری ⚠️ (دوباره تلاش می‌شود)',
       _ => state,
     };
     final when = lastProbeAt == null
         ? ''
         : ' — آخرین بررسی ${lastProbeAt!.hour.toString().padLeft(2, '0')}:${lastProbeAt!.minute.toString().padLeft(2, '0')}:${lastProbeAt!.second.toString().padLeft(2, '0')}';
-    final extra = detail.isEmpty ? '' : ' ($detail)';
-    return '$name: $stateFa$extra$when';
+    final extra = detail.isEmpty ? '' : ' (\u2066$detail\u2069)';
+    return '$name: $stateFa$extra\u2066$when\u2069';
   }
 }
 

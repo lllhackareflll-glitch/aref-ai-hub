@@ -275,7 +275,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
     // Item 5: a backup done/failed entry opens settings, where
     // backup / restore lives.
-    if (n.targetType == 'backup' || n.accountId == 'backup') {
+    if (n.targetType == 'confirmation' ||
+        n.targetType == 'backup' ||
+        n.accountId == 'backup') {
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const SettingsScreen()),

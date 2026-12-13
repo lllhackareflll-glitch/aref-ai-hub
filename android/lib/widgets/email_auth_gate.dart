@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'loading_page.dart';
 
 import '../screens/account_screen.dart';
 import '../services/account_service.dart';
@@ -37,7 +38,7 @@ class _EmailAuthGateState extends State<EmailAuthGate> {
   Widget build(BuildContext context) {
     if (_signedIn == null) {
       return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(child: TurkLoading()),
       );
     }
     if (_signedIn!) return widget.child;

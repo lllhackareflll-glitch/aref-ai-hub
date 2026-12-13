@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_page.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -132,7 +133,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
             gradient: PurpleStyle.pageGradient,
           ),
           child: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: TurkLoading())
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   children: [

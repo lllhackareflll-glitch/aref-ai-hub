@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import '../widgets/loading_page.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -467,10 +468,7 @@ class _LicenseScreenState extends State<LicenseScreen> {
                       ? const SizedBox(
                           width: 20,
                           height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
+                          child: TurkLoading(),
                         )
                       : const Text(
                           'فعال‌سازی',

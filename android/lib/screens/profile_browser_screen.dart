@@ -32,6 +32,7 @@ import '../widgets/official_login_notice.dart';
 import '../widgets/background_sync_host.dart';
 import '../widgets/loading_page.dart';
 import '../services/unread_detector.dart';
+import '../services/secretary_service.dart';
 import '../services/bg_sync_diagnostics.dart';
 
 /// No user-agent override (D20): the app used to send a hard-coded
@@ -1327,7 +1328,13 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
 
   void _startWhatsappUnreadWatcher() {
     final slug = widget.account.providerSlug;
-    if (slug != 'whatsapp' && !_url.contains('web.whatsapp.com')) return;
+    // 1.1.71: watcher + secretary for ALL messenger webs,
+    // not WhatsApp only.
+    const messenger = {'whatsapp','telegram','rubika','instagram','gmail'};
+    if (!messenger.contains(slug) &&
+        !_url.contains('web.whatsapp.com')) {
+      return;
+    }
     // 1.1.69: 8s read-only probe (was 5s). Probe never
     // clicks/types, so reply + read-receipt (تیک) flows in
     // the web page are untouched.
@@ -1392,6 +1399,38 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
               body: clean.body,
               createdAt: DateTime.now(),
             ));
+            // Secretary in foreground too (1.1.71).
+            unawaited(() async {
+              try {
+                if (!SecretaryService.isSupported(slug)) return;
+                final sec = await SecretaryService.forAccount(
+                    widget.account.id);
+                if (!sec.enabled ||
+                    SecretaryService.shouldHold(clean.body)) {
+                  return;
+                }
+                final reply = await SecretaryService.generateReply(
+                  settings: sec,
+                  sender: clean.title,
+                  incoming: clean.body,
+                );
+                if (reply == null) return;
+                await controller.runJavaScript(
+                    SecretaryService.sendJs(clean.title, reply,
+                        slug: slug));
+                await Future<void>.delayed(
+                    const Duration(milliseconds: 1500));
+                final res = await controller
+                    .runJavaScriptReturningResult(
+                        SecretaryService.typeAndSendJs(reply,
+                            slug: slug));
+                await SecretaryService.logOutcome(
+                    widget.account.id, 'ارسال جلویی: $res');
+              } catch (e) {
+                await SecretaryService.logOutcome(
+                    widget.account.id, 'خطای منشی جلویی: $e');
+              }
+            }());
           }
         }
       } catch (_) {}
@@ -2013,7 +2052,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                       const SizedBox(
                         width: 14,
                         height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: TurkLoading(),
                       ),
                       const SizedBox(width: 8),
                       const Expanded(
@@ -2030,9 +2069,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                   ),
                 ),
               if (_loading && !_blocked)
-                LinearProgressIndicator(
-                  value: _progress > 0 ? _progress / 100 : null,
-                ),
+                TurkLoading(),
               if (!_profileMode && !_initializing)
                 Container(
                   width: double.infinity,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/loading_page.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -1073,7 +1074,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
         iconTheme: const IconThemeData(color: Colors.white),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator(color: _gold))
+          ? const Center(child: TurkLoading())
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               children: [
@@ -1202,8 +1203,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                                   ? const SizedBox(
                                       width: 16,
                                       height: 16,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2, color: _gold),
+                                      child: TurkLoading(),
                                     )
                                   : const Text('تست اتصال',
                                       style: TextStyle(color: _gold)),
@@ -1224,8 +1224,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                                   ? const SizedBox(
                                       width: 16,
                                       height: 16,
-                                      child: CircularProgressIndicator(
-                                          strokeWidth: 2, color: _gold),
+                                      child: TurkLoading(),
                                     )
                                   : const Text('تست اتصال',
                                       style: TextStyle(color: _gold)),
@@ -1304,8 +1303,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                                 ? const SizedBox(
                                     width: 16,
                                     height: 16,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2, color: _gold),
+                                    child: TurkLoading(),
                                   )
                                 : const Text('تست سلامت بک‌اند',
                                     style: TextStyle(color: _gold)),
@@ -1613,8 +1611,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
                   ? const SizedBox(
                       width: 20,
                       height: 20,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.black),
+                      child: TurkLoading(),
                     )
                   : const Text('فعال‌سازی',
                       style: TextStyle(color: Colors.black)),
@@ -1693,11 +1690,7 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          LinearProgressIndicator(
-            value: fraction,
-            backgroundColor: Colors.white10,
-            color: _gold,
-          ),
+          TurkLoading(),
           const SizedBox(height: 6),
           Text(
             '$used از $limit جلسه امروز استفاده شده',

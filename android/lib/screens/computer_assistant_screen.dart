@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_page.dart';
 
 import '../services/computer_assistant_service.dart';
 import 'purple_style.dart';
@@ -181,7 +182,7 @@ class _ComputerAssistantScreenState extends State<ComputerAssistantScreen> {
             SizedBox(
               width: 20,
               height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: TurkLoading(),
             ),
             SizedBox(width: 12),
             Text('در حال اجرا…',

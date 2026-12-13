@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'loading_page.dart';
 
 import 'package:flutter/material.dart';
 
@@ -92,7 +93,7 @@ class _AutoUpdateHostState extends State<AutoUpdateHost> {
           builder: (_, v, __) => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              LinearProgressIndicator(value: v == 0 ? null : v),
+              TurkLoading(),
               const SizedBox(height: 12),
               Text('${(v * 100).round()}٪'),
             ],

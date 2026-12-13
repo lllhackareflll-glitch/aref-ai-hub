@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
+import '../widgets/loading_page.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:url_launcher/url_launcher.dart';
-import '../services/confirmation_service.dart';
+import 'agent_chat_screen.dart';
 import '../services/api_client.dart';
 
 /// Device permissions, turned on by the user by hand.
@@ -153,7 +153,7 @@ class _PermissionsScreenState extends State<PermissionsScreen>
           ],
         ),
         body: !_loaded
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: TurkLoading())
             : ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
@@ -205,26 +205,39 @@ class _PermissionsScreenState extends State<PermissionsScreen>
                       onPressed: _gmailConnected
                           ? null
                           : () async {
-                              // 1.1.70: was openInChrome() whose
-                              // failure was swallowed — button
-                              // looked dead (Aref 2026-12-14).
-                              // Launch externally, check the
-                              // result, and say so on failure.
-                              await ConfirmationService().addPending(
-                                  'تأیید در مرورگر خارجی',
-                                  'https://gmail.com/');
-                              var ok = false;
+                              // 1.1.71: Gmail opens INSIDE TurkBot
+                              // (its own workspace/profile), never
+                              // external Chrome. Find-or-create the
+                              // gmail account, open it, refresh on
+                              // return so «وارد شده ✓» registers.
                               try {
-                                ok = await launchUrl(
-                                  Uri.parse('https://mail.google.com/'),
-                                  mode: LaunchMode.externalApplication,
+                                final accounts =
+                                    await ApiClient().listAccounts();
+                                final gmailList = accounts
+                                    .where((a) => a.providerSlug == 'gmail')
+                                    .toList();
+                                var gmail =
+                                    gmailList.isEmpty ? null : gmailList.first;
+                                gmail ??= await ApiClient()
+                                    .createAccount('gmail', 'جیمیل');
+                                if (!mounted) return;
+                                await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => AgentChatScreen(
+                                      account: gmail!,
+                                      onAccountChanged: _refresh,
+                                    ),
+                                  ),
                                 );
-                              } catch (_) {}
-                              if (!ok && mounted) {
-                                ScaffoldMessenger.of(context)
-                                    .showSnackBar(const SnackBar(
-                                        content: Text(
-                                            'مرورگر باز نشد. جیمیل را از بخش جیمیل داخل برنامه باز کنید.')));
+                                await _refresh();
+                              } catch (_) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context)
+                                      .showSnackBar(const SnackBar(
+                                          content: Text(
+                                              'جیمیل داخل برنامه باز نشد. دوباره تلاش کنید.')));
+                                }
                               }
                             },
                       child: Text(_gmailConnected ? 'وارد شده ✓' : 'ورود به جیمیل'),

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'loading_page.dart';
 import 'package:flutter/services.dart';
 
 import '../services/agent_lock_service.dart';
+import '../services/biometric_service.dart';
 
 /// Wraps one agent's screen: if that agent has a PIN and it has
 /// not been entered this session, show a 4-digit PIN pad instead
@@ -58,7 +60,17 @@ class _AgentLockGateState extends State<AgentLockGate> {
     }
     final has = await _lock.hasPin(widget.accountId);
     if (mounted) setState(() => _needsPin = has);
-    if (!has) _notifyUnlocked();
+    if (!has) {
+      _notifyUnlocked();
+    } else if (await BiometricService.isAvailable()) {
+      // 1.1.71: fingerprint first, automatically on entry.
+      final ok = await BiometricService.authenticate();
+      if (ok && mounted) {
+        AgentLockService.markUnlocked(widget.accountId);
+        setState(() => _needsPin = false);
+        _notifyUnlocked();
+      }
+    }
   }
 
   Future<void> _submit() async {
@@ -89,7 +101,7 @@ class _AgentLockGateState extends State<AgentLockGate> {
   Widget build(BuildContext context) {
     if (_needsPin == null) {
       return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(child: TurkLoading()),
       );
     }
     if (_needsPin == false) return widget.child;
@@ -127,12 +139,11 @@ class _AgentLockGateState extends State<AgentLockGate> {
                     counterText: '',
                   ),
                   onSubmitted: (_) => _submit(),
+                  onChanged: (v) {
+                    if (v.length == 4 && !_checking) _submit();
+                  },
                 ),
                 const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: _checking ? null : _submit,
-                  child: const Text('باز کردن قفل'),
-                ),
                 TextButton(
                   onPressed: _checking
                       ? null
@@ -358,6 +369,12 @@ Future<bool> promptLockUnlock(
   final lock = AgentLockService();
   if (AgentLockService.isUnlocked(lockId)) return true;
   if (!await lock.hasPin(lockId)) return true;
+  // 1.1.71: fingerprint automatically first when enabled.
+  if (await BiometricService.isAvailable() &&
+      await BiometricService.authenticate()) {
+    AgentLockService.markUnlocked(lockId);
+    return true;
+  }
   if (!context.mounted) return false;
   final controller = TextEditingController();
   final result = await showDialog<String>(
@@ -384,6 +401,9 @@ Future<bool> promptLockUnlock(
               counterText: '',
             ),
             onSubmitted: (v) => Navigator.pop(context, v.trim()),
+            onChanged: (v) {
+              if (v.length == 4) Navigator.pop(context, v.trim());
+            },
           ),
         ],
       ),
@@ -395,11 +415,6 @@ Future<bool> promptLockUnlock(
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('انصراف'),
-        ),
-        FilledButton(
-          onPressed: () =>
-              Navigator.pop(context, controller.text.trim()),
-          child: const Text('باز کردن قفل'),
         ),
       ],
     ),

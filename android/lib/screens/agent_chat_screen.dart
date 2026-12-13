@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../widgets/loading_page.dart';
 import 'home_overlay_screen.dart';
 
 import 'package:file_picker/file_picker.dart';
@@ -1389,7 +1390,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
                         child: SizedBox(
                           width: 20,
                           height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: TurkLoading(),
                         ),
                       ),
                     )
@@ -1961,7 +1962,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
               _header(),
               Expanded(
                 child: _loading
-                    ? const Center(child: CircularProgressIndicator())
+                    ? const Center(child: TurkLoading())
                     : ListView(
                         controller: _scrollController,
                         children: _transcriptChildren(),

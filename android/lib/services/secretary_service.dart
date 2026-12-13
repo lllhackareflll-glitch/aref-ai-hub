@@ -191,7 +191,7 @@ class SecretaryService {
                 'max_tokens': 500,
               }),
             )
-            .timeout(const Duration(seconds: 45));
+            .timeout(const Duration(seconds: 20));
         if (r.statusCode != 200) continue;
         final decoded = jsonDecode(utf8.decode(r.bodyBytes));
         final text =
@@ -205,47 +205,159 @@ class SecretaryService {
     return null;
   }
 
-  /// JS injected into the web to open the sender's chat (when a
-  /// row matches), type [reply] into the composer and send.
-  /// Returns 'sent' / 'typed' / 'notfound'.
-  static String sendJs(String sender, String reply) {
+  /// Webs where secretary DOM send is implemented (1.1.71).
+  /// Gmail excluded honestly: email reply flow is different
+  /// and generic typing could send a wrong draft.
+  static const supportedSlugs = {
+    'whatsapp', 'telegram', 'rubika', 'instagram'
+  };
+  static bool isSupported(String slug) => supportedSlugs.contains(slug);
+
+  static String _rowSelector(String slug) => switch (slug) {
+        'telegram' => '.chatlist-chat, [role="listitem"], [role="row"]',
+        'instagram' => 'a[href^="/direct/t/"], [role="listitem"]',
+        'rubika' =>
+          '[class*="chat" i], [class*="dialog" i], [role="listitem"], [role="row"], a[href*="chat" i]',
+        _ =>
+          '[role="listitem"],[role="row"],[data-testid="cell-frame-container"]',
+      };
+
+  static String _composerSelector(String slug) => switch (slug) {
+        'telegram' =>
+          '.input-message-input[contenteditable="true"], [contenteditable="true"].input-field-input',
+        'instagram' =>
+          'div[contenteditable="true"][aria-label*="Message" i], textarea[placeholder*="Message" i], div[contenteditable="true"][role="textbox"]',
+        'rubika' =>
+          '[contenteditable="true"][role="textbox"], textarea, [contenteditable="true"]',
+        _ =>
+          '[contenteditable="true"][data-tab="10"], footer [contenteditable="true"]',
+      };
+
+  static String _sendSelector(String slug) => switch (slug) {
+        'telegram' => '.btn-send, button.btn-send, [aria-label*="Send" i]',
+        'instagram' =>
+          'div[role="button"][aria-label*="Send" i], button[aria-label*="Send" i]',
+        'rubika' =>
+          'button[aria-label*="ارسال" i], [class*="send" i][role="button"], button[class*="send" i]',
+        _ =>
+          '[data-testid="send"], button[aria-label*="Send" i], button[aria-label*="ارسال" i]',
+      };
+
+  /// Open sender chat: exact name match first.
+  static String sendJs(String sender, String reply, {String slug = ''}) {
     final s = jsonEncode(sender);
-    final r = jsonEncode(reply);
+    final rows = jsonEncode(_rowSelector(slug));
     return '''
 (() => {
-  const sender = $s, reply = $r;
-  const rows = document.querySelectorAll('[role="listitem"],[role="row"],[data-testid="cell-frame-container"]');
+  const sender = $s;
+  const rows = document.querySelectorAll($rows);
+  let fallback = null;
   for (const row of rows) {
-    if ((row.innerText || '').includes(sender)) { row.click(); break; }
+    const titled = row.querySelector('span[title]');
+    const first = ((row.innerText || '').split('\\n')[0] || '').trim();
+    const name = titled ? (titled.getAttribute('title') || '').trim() : first;
+    if (name === sender) { row.click(); return 'clicked'; }
+    if (!fallback && first === sender) fallback = row;
   }
-  return 'clicked';
+  if (fallback) { fallback.click(); return 'clicked'; }
+  return 'notfound';
 })()
 ''';
   }
 
-  static String typeAndSendJs(String reply) {
+  static String verifyHeaderJs(String sender) {
+    final s = jsonEncode(sender);
+    return '''
+(() => {
+  const sender = $s;
+  const hdr = document.querySelector('#main header span[title], #main header span[dir="auto"], .chat-info .peer-title, .topbar .peer-title, header [class*="title" i]');
+  const t = hdr ? ((hdr.getAttribute && hdr.getAttribute('title')) || hdr.innerText || '').trim() : '';
+  if (!t) return 'unknown';
+  return t.includes(sender) || sender.includes(t) ? 'ok' : 'mismatch:' + t;
+})()
+''';
+  }
+
+  static String typeAndSendJs(String reply, {String slug = ''}) {
     final r = jsonEncode(reply);
+    final boxSel = jsonEncode(_composerSelector(slug));
+    final sendSel = jsonEncode(_sendSelector(slug));
     return '''
 (() => {
   const reply = $r;
-  const box = document.querySelector('[contenteditable="true"][data-tab="10"]')
-    || document.querySelector('footer [contenteditable="true"]')
-    || document.querySelector('[contenteditable="true"]')
-    || document.querySelector('textarea');
+  const box = document.querySelector($boxSel);
   if (!box) return 'notfound';
   box.focus();
-  if (box.tagName === 'TEXTAREA') {
-    box.value = reply;
-    box.dispatchEvent(new Event('input', {bubbles: true}));
+  const existing = (box.innerText || box.value || '').trim();
+  if (box.tagName === 'TEXTAREA' || box.tagName === 'INPUT') {
+    const proto = box.tagName === 'TEXTAREA'
+      ? window.HTMLTextAreaElement.prototype
+      : window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+    setter.call(box, existing ? existing + ' ' + reply : reply);
+    box.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: reply}));
   } else {
-    document.execCommand('selectAll', false, null);
-    document.execCommand('insertText', false, reply);
+    if (existing) {
+      document.execCommand('selectAll', false, null);
+      document.execCommand('collapseToEnd', false, null);
+      document.execCommand('insertText', false, ' ' + reply);
+    } else {
+      document.execCommand('insertText', false, reply);
+    }
+    box.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: reply}));
   }
-  const send = document.querySelector('[data-testid="send"], button[aria-label*="Send"], button[aria-label*="ارسال"]');
+  let send = document.querySelector($sendSel);
+  if (!send) {
+    const btns = document.querySelectorAll('button, [role="button"]');
+    for (const b of btns) {
+      const t = (b.innerText || '').trim();
+      if (t === 'Send' || t === 'ارسال') { send = b; break; }
+    }
+  }
   if (send) { send.click(); return 'sent'; }
-  box.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true}));
+  for (const type of ['keydown','keypress','keyup']) {
+    box.dispatchEvent(new KeyboardEvent(type,
+      {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}));
+  }
   return 'typed';
 })()
 ''';
+  }
+
+  static String verifySentJs(String reply, {String slug = ''}) {
+    final r = jsonEncode(reply);
+    final boxSel = jsonEncode(_composerSelector(slug));
+    return '''
+(() => {
+  const reply = $r;
+  const box = document.querySelector($boxSel);
+  if (!box) return 'unknown';
+  const cur = (box.innerText || box.value || '').trim();
+  return cur.includes(reply.slice(0, 40)) ? 'still-there' : 'cleared';
+})()
+''';
+  }
+
+  static const _diagKey = 'secretary_diag_v1';
+  static Future<void> logOutcome(String accountId, String outcome) async {
+    try {
+      final raw = await _storage.read(key: _diagKey);
+      final m = raw == null
+          ? <String, dynamic>{}
+          : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      m[accountId] = '${DateTime.now().toIso8601String()} $outcome';
+      await _storage.write(key: _diagKey, value: jsonEncode(m));
+    } catch (_) {}
+  }
+
+  static Future<Map<String, String>> outcomes() async {
+    try {
+      final raw = await _storage.read(key: _diagKey);
+      if (raw == null) return {};
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      return {for (final e in m.entries) e.key: '${e.value}'};
+    } catch (_) {
+      return {};
+    }
   }
 }

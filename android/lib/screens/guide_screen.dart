@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_page.dart';
 
 import '../council/screens/council_guide_screen.dart';
 import '../council/screens/council_home_screen.dart';
@@ -808,13 +809,7 @@ class _GuideStepsScreenState extends State<_GuideStepsScreen> {
                     Expanded(
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: LinearProgressIndicator(
-                          value: (_index + 1) / total,
-                          backgroundColor:
-                              Colors.white.withOpacity(0.12),
-                          color: PurpleStyle.accent,
-                          minHeight: 6,
-                        ),
+                        child: TurkLoading(),
                       ),
                     ),
                     const SizedBox(width: 12),

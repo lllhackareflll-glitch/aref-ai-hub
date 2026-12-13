@@ -1014,71 +1014,40 @@ class _MessengerScreenState extends State<MessengerScreen>
     }
   }
 
-  /// Shared bottom nav (new style, 1.1.70): داشبورد / چت / + /
-  /// منو / اعلان‌ها / پروفایل. «منو» is the separate bottom
-  /// entry for «منوی خانه — همه بخش‌ها» (Aref 2026-12-14).
+  /// Bottom bar (1.1.71, Aref): ONLY a back button.
+  /// داشبورد/چت/+/منو/اعلان‌ها/پروفایل removed from bottom;
+  /// «منو» lives at the TOP (dashboard greeting).
   Widget _bottomNav({required String active}) {
-    Widget navItem(IconData icon, String label, VoidCallback onTap) {
-      final isActive = active == label;
-      return InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon,
-                size: 22,
-                color: isActive
-                    ? PurpleStyle.lavender
-                    : PurpleStyle.labelText),
-            Text(label,
-                style: TextStyle(
-                    color: isActive
-                        ? PurpleStyle.lavender
-                        : PurpleStyle.labelText,
-                    fontSize: 10)),
-          ]),
-        ),
-      );
-    }
-
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
       decoration: BoxDecoration(
         color: PurpleStyle.cardFill.withOpacity(0.65),
         borderRadius: BorderRadius.circular(32),
         border: Border.all(color: Colors.white.withOpacity(0.10)),
       ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          navItem(Icons.home, 'داشبورد', _goHome),
-          navItem(Icons.chat_bubble_outline, 'چت',
-              () => setState(() {
-                    _showChats = true;
-                    _showHome = false;
-                  })),
-          PopupMenuButton<String>(
-            tooltip: 'افزودن',
-            onSelected: _onPlusSelected,
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'new_chat', child: Text('گفت‌وگوی جدید')),
-              PopupMenuItem(value: 'new_agent', child: Text('ایجنت جدید')),
-              PopupMenuItem(value: 'new_group', child: Text('گروه جدید')),
-            ],
-            child: Container(
-              decoration: const BoxDecoration(
-                  color: Color(0xFFFBBF24), shape: BoxShape.circle),
-              padding: const EdgeInsets.all(10),
-              child: const Icon(Icons.add, color: Colors.black),
+          InkWell(
+            onTap: () {
+              if (_showChats) {
+                setState(() { _showChats = false; _showHome = true; });
+              } else if (!Navigator.of(context).maybePop()) {
+                setState(() { _showChats = true; _showHome = false; });
+              }
+            },
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.arrow_back, size: 22, color: PurpleStyle.lavender),
+                SizedBox(width: 6),
+                Text('برگشت',
+                    style: TextStyle(
+                        color: PurpleStyle.lavender, fontSize: 13)),
+              ]),
             ),
           ),
-          navItem(Icons.grid_view, 'منو',
-              () => _pushAndReload(const HomeOverlayScreen())),
-          navItem(Icons.notifications_none, 'اعلان‌ها',
-              () => _pushAndReload(const NotificationsScreen())),
-          navItem(Icons.person_outline, 'پروفایل',
-              () => _pushAndReload(SettingsScreen())),
         ],
       ),
     );
@@ -1103,7 +1072,7 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// / right-click shows all info/options (pin, lock, hide,
   /// edit, duplicate, copy id, delete).
   Widget _chatsView() {
-    final list = accounts.where((a) => !a.hidden).toList();
+    final list = accounts.where((a) => !a.hidden && a.status != 'paused').toList();
     return Column(
       children: [
         Expanded(
@@ -1199,7 +1168,8 @@ class _MessengerScreenState extends State<MessengerScreen>
           ),
           const SizedBox(height: 6),
           Text(
-            a.displayName.trim().isEmpty
+            (a.displayName.trim().isEmpty ||
+                    RegExp(r'^\d+$').hasMatch(a.displayName.trim()))
                 ? a.providerSlug
                 : a.displayName,
             maxLines: 2,
@@ -1237,6 +1207,13 @@ class _MessengerScreenState extends State<MessengerScreen>
           child: SizedBox(width: 88, height: 104, child: tile),
         ),
         childWhenDragging: Opacity(opacity: 0.35, child: tile),
+        onDragEnd: (details) {
+          // Long-press released without moving to a target =
+          // show all info/options (Aref: نگه داشتن = اطلاعات).
+          if (!details.wasAccepted) {
+            _showAgentMenu(a, details.offset);
+          }
+        },
         child: GestureDetector(
           onTap: () => _selectAgent(a),
           onSecondaryTapDown: (d) =>
@@ -1713,6 +1690,12 @@ class _MessengerScreenState extends State<MessengerScreen>
       ),
       items: [
         PopupMenuItem(
+          enabled: false,
+          child: Text(
+              '${a.displayName} • ${a.providerSlug} • ${a.status} • ${a.countryLabelFa}${a.unread ? ' • خوانده‌نشده' : ''}${hasLock ? ' • 🔒' : ''}'),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
           value: 'pin',
           child: Text(a.pinned ? 'برداشتن سنجاق' : 'سنجاق کردن'),
         ),
@@ -1738,6 +1721,12 @@ class _MessengerScreenState extends State<MessengerScreen>
         const PopupMenuItem(
           value: 'copy_id',
           child: Text('کپی شناسه گفت‌وگو'),
+        ),
+        PopupMenuItem(
+          value: 'stop',
+          child: Text(a.status == 'paused'
+              ? 'فعال کردن دوباره'
+              : 'متوقف کردن'),
         ),
         PopupMenuItem(
           value: 'hide',
@@ -1784,6 +1773,11 @@ class _MessengerScreenState extends State<MessengerScreen>
             const SnackBar(content: Text('شناسه گفت‌وگو کپی شد.')),
           );
         }
+        break;
+      case 'stop':
+        await api.updateAccount(a.copyWith(
+            status: a.status == 'paused' ? 'connected' : 'paused'));
+        await _load();
         break;
       case 'hide':
         await api.updateAccount(a.copyWith(hidden: !a.hidden));
@@ -3831,6 +3825,25 @@ class _MessengerScreenState extends State<MessengerScreen>
             ],
           ),
         ),
+        // «منو» at the TOP (1.1.71): opens منوی خانه stepwise.
+        InkWell(
+          onTap: () => _pushAndReload(const HomeOverlayScreen()),
+          child: Container(
+            decoration: BoxDecoration(
+                color: PurpleStyle.cardFill.withOpacity(0.65),
+                borderRadius: BorderRadius.circular(16)),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: const Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.grid_view, color: PurpleStyle.lavender, size: 20),
+              SizedBox(width: 6),
+              Text('منو',
+                  style: TextStyle(
+                      color: PurpleStyle.lavender,
+                      fontWeight: FontWeight.bold)),
+            ]),
+          ),
+        ),
+        const SizedBox(width: 8),
         PopupMenuButton<String>(
           tooltip: 'افزودن',
           onSelected: _onPlusSelected,

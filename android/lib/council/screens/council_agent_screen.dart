@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../widgets/loading_page.dart';
 
 import '../../services/safe_decode.dart';
 import '../../widgets/editable_avatar.dart';
@@ -252,8 +253,7 @@ class _CouncilAgentScreenState extends State<CouncilAgentScreen> {
                   ? const SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.black),
+                      child: TurkLoading(),
                     )
                   : const Text('ذخیره ایجنت',
                       style: TextStyle(color: Colors.black)),

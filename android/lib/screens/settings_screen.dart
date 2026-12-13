@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../widgets/loading_page.dart';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:file_picker/file_picker.dart';
@@ -987,7 +988,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: Container(
         decoration: const BoxDecoration(gradient: PurpleStyle.pageGradient),
         child: !_loaded
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: TurkLoading())
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1046,7 +1047,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: Container(
         decoration: const BoxDecoration(gradient: PurpleStyle.pageGradient),
         child: !_loaded
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: TurkLoading())
             : ListView(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 children:
@@ -1098,7 +1099,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!_loaded) {
       return const SizedBox(
         height: 200,
-        child: Center(child: CircularProgressIndicator()),
+        child: Center(child: TurkLoading()),
       );
     }
     switch (id) {
@@ -1480,7 +1481,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!_accountsLoaded) {
       return const SizedBox(
         height: 200,
-        child: Center(child: CircularProgressIndicator()),
+        child: Center(child: TurkLoading()),
       );
     }
     return Column(
@@ -1932,7 +1933,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!_vaultLoaded) {
       return const SizedBox(
         height: 200,
-        child: Center(child: CircularProgressIndicator()),
+        child: Center(child: TurkLoading()),
       );
     }
     return Column(
@@ -2917,7 +2918,7 @@ class _ProviderAccountsScreenState extends State<_ProviderAccountsScreen> {
         body: Container(
           decoration: const BoxDecoration(gradient: PurpleStyle.pageGradient),
           child: !_loaded
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: TurkLoading())
               : _accounts.isEmpty
                   ? ListView(
                       padding: const EdgeInsets.all(16),

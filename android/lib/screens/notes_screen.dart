@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../widgets/loading_page.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -121,7 +122,7 @@ class _NotesScreenState extends State<NotesScreen> {
             child: const Icon(Icons.add),
           ),
           body: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: TurkLoading())
               : _notes.isEmpty
                   ? _emptyState()
                   : ListView.builder(
@@ -535,10 +536,7 @@ class _NoteEditorScreenState extends State<_NoteEditorScreen> {
                     ? const SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
+                        child: TurkLoading(),
                       )
                     : const Icon(Icons.check),
                 tooltip: 'ذخیره',

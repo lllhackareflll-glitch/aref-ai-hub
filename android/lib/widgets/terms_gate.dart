@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'loading_page.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Terms/rules acceptance (TurkBot 1.1.54): on the phone the
@@ -76,7 +77,7 @@ class _TermsGateState extends State<TermsGate> {
     final accepted = _accepted;
     if (accepted == null) {
       return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(child: TurkLoading()),
       );
     }
     if (accepted) return widget.child;

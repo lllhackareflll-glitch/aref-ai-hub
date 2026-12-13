@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_page.dart';
 
 import '../models/account.dart';
 import '../services/activity_service.dart';
@@ -405,7 +406,7 @@ class _AutomationsScreenState extends State<AutomationsScreen> {
             gradient: PurpleStyle.pageGradient,
           ),
           child: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: TurkLoading())
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   children: [
@@ -570,7 +571,7 @@ class _VpnLockedAccountsPageState extends State<_VpnLockedAccountsPage> {
             gradient: PurpleStyle.pageGradient,
           ),
           child: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: TurkLoading())
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   children: [

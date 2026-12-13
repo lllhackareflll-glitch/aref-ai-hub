@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../widgets/loading_page.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -279,7 +280,7 @@ class _PublishedAppsScreenState extends State<PublishedAppsScreen> {
             gradient: PurpleStyle.pageGradient,
           ),
           child: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: TurkLoading())
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   children: [

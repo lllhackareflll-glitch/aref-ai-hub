@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_page.dart';
 import '../services/geo_spoof_service.dart';
 import '../services/proxy_service.dart';
 import '../services/vpn_guard_service.dart';
@@ -323,7 +324,7 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
           ),
         ),
         body: !_loaded
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: TurkLoading())
             : ListView(
                 padding: const EdgeInsets.all(16),
                 children: [

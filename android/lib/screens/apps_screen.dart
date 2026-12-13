@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/loading_page.dart';
 
 import '../council/avatar_service.dart';
 import '../models/account.dart';
@@ -361,6 +362,152 @@ class _AppsScreenState extends State<AppsScreen> {
     }
   }
 
+
+  /// Folder-style grid tile (1.1.71): tap open, long-press
+  /// info/options sheet (all info + lock/hide/edit/delete).
+  Widget _accountTile(AgentAccount account, ProviderInfo info) {
+    return InkWell(
+      onTap: () => _openAccount(account),
+      onLongPress: () => _showAccountInfo(account, info),
+      onSecondaryTap: () => _showAccountInfo(account, info),
+      child: Container(
+        decoration: PurpleStyle.glass(radius: 20),
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ServiceAvatar.forAccount(account,
+                radius: 26, preferCustomIcon: true),
+            const SizedBox(height: 6),
+            Text(account.displayName,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: PurpleStyle.titleText,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+            Text(_statusText(account.status),
+                maxLines: 1,
+                style: const TextStyle(
+                    color: PurpleStyle.labelText, fontSize: 9)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAccountInfo(
+      AgentAccount account, ProviderInfo info) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: ServiceAvatar.forAccount(account,
+                  radius: 22, preferCustomIcon: true),
+              title: Text(account.displayName),
+              subtitle: Text(
+                  '${info.label} • ${_statusText(account.status)} • ${account.countryLabelFa}'),
+            ),
+            const Divider(),
+            ListTile(
+                leading: const Icon(Icons.open_in_browser),
+                title: const Text('باز کردن'),
+                onTap: () => Navigator.pop(context, 'open')),
+            ListTile(
+                leading: const Icon(Icons.lock),
+                title: const Text('قفل کردن'),
+                onTap: () => Navigator.pop(context, 'lock')),
+            ListTile(
+                leading: Icon(account.hidden
+                    ? Icons.visibility
+                    : Icons.visibility_off),
+                title: Text(account.hidden ? 'نمایش دادن' : 'مخفی کردن'),
+                onTap: () => Navigator.pop(context, 'hide')),
+            ListTile(
+                leading: const Icon(Icons.edit),
+                title: const Text('تغییر'),
+                onTap: () => Navigator.pop(context, 'edit')),
+            ListTile(
+                leading: Icon(account.status == 'paused'
+                    ? Icons.play_circle
+                    : Icons.stop_circle),
+                title: Text(account.status == 'paused'
+                    ? 'فعال کردن دوباره'
+                    : 'متوقف کردن'),
+                subtitle: const Text(
+                    'متوقف = حذف از صفحه چت‌ها و خاموش شدن پایش پس‌زمینه'),
+                onTap: () => Navigator.pop(context, 'stop')),
+            ListTile(
+                leading: const Icon(Icons.link_off),
+                title: const Text('قطع اتصال'),
+                onTap: () => Navigator.pop(context, 'disconnect')),
+            ListTile(
+                leading: const Icon(Icons.delete, color: Colors.red),
+                title: const Text('حذف حساب'),
+                onTap: () => Navigator.pop(context, 'delete')),
+          ]),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'open':
+        _openAccount(account);
+      case 'lock':
+        await showAgentPinDialog(context,
+            accountId: account.id, accountName: account.displayName);
+      case 'hide':
+        await ApiClient()
+            .saveAccount(account.copyWith(hidden: !account.hidden));
+        await _load();
+      case 'edit':
+        await _editAccount(account);
+      case 'stop':
+        await ApiClient().saveAccount(account.copyWith(
+            status:
+                account.status == 'paused' ? 'connected' : 'paused'));
+        await _load();
+      case 'disconnect':
+        await _disconnect(account);
+      case 'delete':
+        await _deleteAccount(account);
+    }
+  }
+
+  Widget _suggestedTile(ProviderInfo info) {
+    return InkWell(
+      onTap: () => _addAccount(info.slug),
+      onLongPress: () => _pickProviderIcon(info),
+      child: Container(
+        decoration: PurpleStyle.glass(radius: 20),
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ServiceAvatar.forProvider(info,
+                radius: 26, customIconPath: _appIcons[info.slug]),
+            const SizedBox(height: 6),
+            Text(info.label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: PurpleStyle.titleText,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold)),
+            const Text('اتصال +',
+                style: TextStyle(
+                    color: PurpleStyle.warnAmber, fontSize: 10)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _accountRow(AgentAccount account, ProviderInfo info) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -599,7 +746,7 @@ class _AppsScreenState extends State<AppsScreen> {
               const SizedBox(height: 8),
               Expanded(
                 child: _loading
-                    ? const Center(child: CircularProgressIndicator())
+                    ? const Center(child: TurkLoading())
                     : ListView(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                         children: [
@@ -634,12 +781,23 @@ class _AppsScreenState extends State<AppsScreen> {
                             }) ...[
                               PurpleStyle.sectionHeader('🌍 $country'),
                               const SizedBox(height: 8),
-                              for (final info in connected) ...[
-                                for (final a in _accountsOf(info.slug, info)
-                                    .where((a) =>
-                                        a.countryLabelFa == country))
-                                  _accountRow(a, info),
-                              ],
+                              GridView.count(
+                                crossAxisCount: 4,
+                                shrinkWrap: true,
+                                physics:
+                                    const NeverScrollableScrollPhysics(),
+                                mainAxisSpacing: 10,
+                                crossAxisSpacing: 10,
+                                childAspectRatio: 0.82,
+                                children: [
+                                  for (final info in connected)
+                                    for (final a in _accountsOf(
+                                            info.slug, info)
+                                        .where((a) =>
+                                            a.countryLabelFa == country))
+                                      _accountTile(a, info),
+                                ],
+                              ),
                               const SizedBox(height: 8),
                             ],
                           const SizedBox(height: 8),
@@ -661,8 +819,19 @@ class _AppsScreenState extends State<AppsScreen> {
                               ),
                             )
                           else
-                            for (final info in suggested)
-                              _suggestedRow(info),
+                            GridView.count(
+                              crossAxisCount: 4,
+                              shrinkWrap: true,
+                              physics:
+                                  const NeverScrollableScrollPhysics(),
+                              mainAxisSpacing: 10,
+                              crossAxisSpacing: 10,
+                              childAspectRatio: 0.82,
+                              children: [
+                                for (final info in suggested)
+                                  _suggestedTile(info),
+                              ],
+                            ),
                           PurpleStyle.developerCredit(),
                         ],
                       ),

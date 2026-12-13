@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../widgets/loading_page.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -646,8 +647,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                       ? const SizedBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: _gold),
+                          child: TurkLoading(),
                         )
                       : const Text('تست سلامت بک‌اند',
                           style: TextStyle(color: _gold)),
@@ -1075,8 +1075,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                   : const Padding(
                       padding: EdgeInsets.all(32),
                       child: Center(
-                          child: CircularProgressIndicator(
-                              color: _gold))),
+                          child: TurkLoading())),
               errorBuilder: (_, __, ___) => const Text(
                   'ساخت تصویر انجام نشد؛ دوباره تلاش کنید.',
                   style: TextStyle(color: Colors.white))),
@@ -1121,7 +1120,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator(color: _gold))
+          ? const Center(child: TurkLoading())
           : s == null
               ? Center(
                   child: Column(
@@ -1250,13 +1249,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
               Text(s.topic,
                   style: const TextStyle(color: Colors.white70)),
               const SizedBox(height: 8),
-              LinearProgressIndicator(
-                value: s.maxRounds > 0
-                    ? (s.currentRound / s.maxRounds).clamp(0.0, 1.0)
-                    : 0,
-                backgroundColor: Colors.white10,
-                color: _gold,
-              ),
+              TurkLoading(),
               const SizedBox(height: 6),
               Text(
                 'توکن: ${s.totalTokens} از ${s.tokenBudget}',
@@ -1559,8 +1552,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                     SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: _gold),
+                      child: TurkLoading(),
                     ),
                     SizedBox(width: 8),
                     Text('شورا در حال بحث است...',

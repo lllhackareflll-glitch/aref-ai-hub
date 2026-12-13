@@ -31,6 +31,8 @@ class SupportScreen extends StatelessWidget {
   static const String whatsappUrl = 'https://wa.me/989117839401';
   static const String rubikaId = 'Aref_5G';
   static const String rubikaUrl = 'https://rubika.ir/Aref_5G';
+  static const String telegramId = 'Aref_5G';
+  static const String telegramUrl = 'https://t.me/Aref_5G';
 
   /// Instagram handle — EMPTY for now. The user said not to put
   /// the page in yet: fill this in when they give the handle and
@@ -69,6 +71,14 @@ class SupportScreen extends StatelessWidget {
     if (!opened && context.mounted) {
       await _copy(context, whatsappNumber,
           'واتساپ باز نشد — شماره $whatsappNumber کپی شد.');
+    }
+  }
+
+  Future<void> _openTelegram(BuildContext context) async {
+    final opened = await _openExternal(telegramUrl);
+    if (!opened && context.mounted) {
+      await _copy(context, telegramId,
+          'تلگرام باز نشد — شناسه $telegramId کپی شد.');
     }
   }
 
@@ -160,6 +170,16 @@ class SupportScreen extends StatelessWidget {
               const SizedBox(height: 12),
               _supportRow(
                 context: context,
+                icon: _telegramIcon(),
+                title: 'پشتیبانی تلگرام',
+                subtitle: 'شناسه $telegramId',
+                onTap: () => _openTelegram(context),
+                onCopy: () => _copy(
+                    context, telegramId, 'شناسه تلگرام کپی شد.'),
+              ),
+              const SizedBox(height: 12),
+              _supportRow(
+                context: context,
                 icon: _whatsappIcon(),
                 title: 'پشتیبانی واتساپ',
                 subtitle: '$whatsappNumber • $supportName',
@@ -200,6 +220,19 @@ class SupportScreen extends StatelessWidget {
   /// Official WhatsApp glyph (brand asset) on the brand-green
   /// circle. The asset is the white glyph on transparency, so
   /// it needs the green disc behind it to read as WhatsApp.
+  Widget _telegramIcon() {
+    return Container(
+      width: 44, height: 44,
+      decoration: const BoxDecoration(
+        color: Color(0xFF229ED9), shape: BoxShape.circle),
+      padding: const EdgeInsets.all(7),
+      child: Image.asset('assets/brand/telegram.png',
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) =>
+            const Icon(Icons.send, color: Colors.white, size: 22)),
+    );
+  }
+
   Widget _whatsappIcon() {
     return Container(
       width: 44,
