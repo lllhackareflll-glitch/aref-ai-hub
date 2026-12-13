@@ -3,6 +3,7 @@ import 'package:aref_ai_hub/services/unread_detector.dart';
 import 'package:aref_ai_hub/services/workspace_capture_service.dart';
 
 void main() {
+  junkCaptureTests();
   group('browser error page guard (1.1.64)', () {
     test('Rubika error text from Aref PC is an error page', () {
       expect(
@@ -43,5 +44,31 @@ void main() {
         expect(WorkspaceCaptureService.isMessengerProvider(slug), isFalse, reason: '$slug');
       }
     });
+  });
+}
+
+
+void junkCaptureTests() {
+  // 1.1.65: WhatsApp banners scraped on Aref's PC must never
+  // be recorded as messages; real message text passes.
+  test('junk banner text is rejected', () {
+    expect(
+        WorkspaceCaptureService.isJunkCaptureText(
+            'این پنجره را نبندید. پیام‌های شما در حال دانلود است.'),
+        isTrue);
+    expect(
+        WorkspaceCaptureService.isJunkCaptureText(
+            'This file is executable and may harm your computer'),
+        isTrue);
+    expect(
+        WorkspaceCaptureService.isJunkCaptureText(
+            'ارسال سند افزودن مخاطب دعوت کردن از دوست'),
+        isTrue);
+  });
+  test('real message text passes junk filter', () {
+    expect(
+        WorkspaceCaptureService.isJunkCaptureText(
+            '🔔 تست اعلان TurkBot — پیام تست ساعت ۱۶:۵۱ رسید؟'),
+        isFalse);
   });
 }

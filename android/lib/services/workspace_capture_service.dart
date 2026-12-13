@@ -79,6 +79,33 @@ class WorkspaceCaptureService {
   static bool isMessengerProvider(String? slug) =>
       slug != null && messengerProviders.contains(slug);
 
+  /// Page chrome / system banner text that must NEVER be
+  /// recorded as a message (1.1.65). Aref's PC WhatsApp agent
+  /// page was full of scraped banners: «این پنجره را نبندید.
+  /// پیام‌های شما در حال دانلود است.», "This file is executable
+  /// and may harm your computer", call banners, menu labels —
+  /// the generic text-block fallback saved them as agent
+  /// replies. Messenger capture now reads real bubbles only
+  /// (see _messengerCaptureJs); this filter is the second wall
+  /// for every provider.
+  static bool isJunkCaptureText(String text) {
+    final t = text.trim();
+    if (t.isEmpty) return true;
+    return RegExp(
+      r'این پنجره را نبندید|پیام‌های شما در حال دانلود|در حال دانلود است|'
+      r'do not close this window|your messages are downloading|'
+      r'this file is executable|may harm your computer|'
+      r'تماس صوتی|تماس تصویری|voice and video calls|'
+      r'ارسال سند|افزودن مخاطب|دعوت کردن از دوست|'
+      r'send document|add contact|invite (a )?friend|'
+      r'پیام‌ها رمزگذاری|messages are end-to-end encrypted|'
+      r'برای ادامه|click to (learn|continue)|'
+      r'مجاز کردن اعلان|turn on (desktop )?notifications|'
+      r'get notified of new messages|اعلان پیام‌های جدید',
+      caseSensitive: false,
+    ).hasMatch(t);
+  }
+
   /// Hashes of texts already saved this session, per agent —
   /// the in-memory half of the dedupe (the other half is the
   /// thread's last message, checked in [captureOnce]).
@@ -98,10 +125,16 @@ class WorkspaceCaptureService {
   /// may be null), or null when the page is not a chat, nothing
   /// was found, or the read failed. Never throws.
   static Future<WorkspaceCapture?> readPage(
-      WebViewController controller) async {
+      WebViewController controller, {String? providerSlug}) async {
     try {
+      // Messenger pages: real message bubbles ONLY (1.1.65).
+      // The generic fallback scraped WhatsApp banners/system
+      // text as "agent replies" on Aref's PC.
+      final js = isMessengerProvider(providerSlug)
+          ? _messengerCaptureJs
+          : _captureJs;
       final result = await controller
-          .runJavaScriptReturningResult(_captureJs)
+          .runJavaScriptReturningResult(js)
           .timeout(const Duration(seconds: 8));
       final raw = result.toString();
       if (raw.isEmpty || raw == 'null') return null;
@@ -141,7 +174,7 @@ class WorkspaceCaptureService {
       return false;
     }
     try {
-      final cap = await readPage(controller);
+      final cap = await readPage(controller, providerSlug: providerSlug);
       if (cap == null) return false;
       // Role cross-check (generic fallback can mislabel the last
       // block when the AI has not replied yet: the last block is
@@ -160,6 +193,12 @@ class WorkspaceCaptureService {
         assistantText = null;
       }
       if (userText != null && isBrowserErrorText(userText)) {
+        userText = null;
+      }
+      if (assistantText != null && isJunkCaptureText(assistantText)) {
+        assistantText = null;
+      }
+      if (userText != null && isJunkCaptureText(userText)) {
         userText = null;
       }
       if (userText == null && assistantText == null) return false;
@@ -272,6 +311,34 @@ class WorkspaceCaptureService {
   /// The one-time extraction script. Returns a JSON string
   /// `{"user": "...", "assistant": "..."}` (either may be null),
   /// or null when the page is not a chat or anything goes wrong.
+  /// Messenger extraction (1.1.65): last incoming + last
+  /// outgoing REAL message bubble, sender+time from
+  /// data-pre-plain-text. No bubble = null (record nothing),
+  /// never page/banner text.
+  static const _messengerCaptureJs = r'''
+(() => {
+  try {
+    var clean = function (s) { return (s || '').replace(/\s+/g, ' ').trim(); };
+    var pick = function (sel) {
+      var rows = document.querySelectorAll(sel);
+      if (!rows.length) return null;
+      var row = rows[rows.length - 1];
+      var txtEl = row.querySelector(
+        'span.selectable-text, .translatable-message, .message-text, .text-content');
+      var txt = clean((txtEl && txtEl.innerText) || '');
+      if (!txt) return null;
+      var pre = row.querySelector('[data-pre-plain-text]');
+      var meta = pre ? clean(pre.getAttribute('data-pre-plain-text') || '') : '';
+      return meta ? (meta + ' ' + txt) : txt;
+    };
+    var assistant = pick('#main .message-in, .message.is-in, .bubble.is-in');
+    var user = pick('#main .message-out, .message.is-out, .bubble.is-out');
+    if (!assistant && !user) return null;
+    return JSON.stringify({user: user, assistant: assistant});
+  } catch (e) { return null; }
+})()
+''';
+
   static const _captureJs = r'''
 (() => {
   try {

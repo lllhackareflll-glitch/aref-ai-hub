@@ -1304,9 +1304,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         final prev = _lastProbe;
         _lastProbe = probe;
         if (decision.notify && prev != null) {
-          final preview = probe.unreadSignature.isEmpty
-              ? ''
-              : '\n${probe.unreadSignature.split(' | ').first}';
+          final previewText = probe.unreadSignature.isNotEmpty
+              ? probe.unreadSignature.split(' | ').first
+              : probe.lastIncoming.replaceAll('|', ' ').trim();
+          final preview = previewText.isEmpty ? '' : '\n$previewText';
           try {
             await ThreadStore().addMessage(
               agentId: widget.account.id,
@@ -1339,6 +1340,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         controller,
         agentId: widget.account.id,
         accountName: widget.account.displayName,
+        providerSlug: widget.account.providerSlug,
       ).timeout(const Duration(seconds: 10));
     } catch (_) {
       return false;

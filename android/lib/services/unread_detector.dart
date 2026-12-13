@@ -45,6 +45,23 @@ class UnreadProbe {
   /// messages: no notification, no ThreadStore entry.
   final bool errorPage;
 
+  /// Last INCOMING message bubble in the currently open chat
+  /// (1.1.65): "sender|time|text". ROOT CAUSE of the 16:51
+  /// failure: when the chat is open in the foreground section
+  /// — or in the on-screen background view, where
+  /// visibilityState is 'visible' — WhatsApp marks the new
+  /// message READ instantly: no title count, no unread badge,
+  /// and WhatsApp itself fires no Notification for a visible
+  /// open chat. Unread-based detection can never see it. The
+  /// incoming-bubble signature changing is the only signal.
+  final String lastIncoming;
+
+  /// Name shown in the open chat's header. A lastIncoming
+  /// change only counts as a new message when the SAME chat
+  /// stayed open; switching chats changes both and must not
+  /// notify.
+  final String chatHeader;
+
   const UnreadProbe({
     this.title = '',
     this.titleCount = 0,
@@ -55,7 +72,14 @@ class UnreadProbe {
     this.href = '',
     this.visibility = '',
     this.errorPage = false,
+    this.lastIncoming = '',
+    this.chatHeader = '',
   });
+
+  /// Persisted catch-up signature: unread rows + last incoming
+  /// bubble, so a message read instantly in an open chat while
+  /// TurkBot was closed still notifies exactly once.
+  String get combinedSignature => '$unreadSignature\u0001$lastIncoming';
 
   int get count => titleCount > badgeCount ? titleCount : badgeCount;
 
@@ -74,6 +98,8 @@ class UnreadProbe {
       errorPage: j['errorPage'] == true ||
           isBrowserErrorText(title) ||
           isBrowserErrorText('${j['sig'] ?? ''}'),
+      lastIncoming: '${j['lastIn'] ?? ''}',
+      chatHeader: '${j['header'] ?? ''}',
     );
   }
 
@@ -119,6 +145,17 @@ UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
       cur.unreadSignature != prev.unreadSignature) {
     return const UnreadDecision(true, 1, 'unread-signature-change');
   }
+  // Open-chat instant-read (1.1.65): same chat stayed open and
+  // a NEW incoming bubble appeared, even though unread stayed
+  // 0. Header must match (chat switch = no notify) and the
+  // previous bubble must be known (first sight = baseline).
+  if (cur.lastIncoming.isNotEmpty &&
+      prev.lastIncoming.isNotEmpty &&
+      cur.lastIncoming != prev.lastIncoming &&
+      cur.chatHeader.isNotEmpty &&
+      cur.chatHeader == prev.chatHeader) {
+    return const UnreadDecision(true, 1, 'incoming-bubble-change');
+  }
   return UnreadDecision.none;
 }
 
@@ -135,13 +172,32 @@ UnreadDecision evaluateCatchUp(String? persistedSig, UnreadProbe cur) {
   if (cur.errorPage || cur.conflictScreen || cur.loggedOut) {
     return UnreadDecision.none;
   }
-  if (cur.count <= 0 || cur.unreadSignature.isEmpty) {
+  final combined = cur.combinedSignature;
+  if (persistedSig != null && persistedSig == combined) {
     return UnreadDecision.none;
   }
-  if (persistedSig != null && persistedSig == cur.unreadSignature) {
+  // Legacy persisted format (pre-1.1.65: unread signature only,
+  // saved at notify time) still counts as already-notified.
+  if (persistedSig != null &&
+      !persistedSig.contains('\u0001') &&
+      persistedSig.isNotEmpty &&
+      persistedSig == cur.unreadSignature &&
+      cur.count > 0) {
     return UnreadDecision.none;
   }
-  return UnreadDecision(true, cur.count, 'catch-up-unread');
+  if (cur.count > 0 && cur.unreadSignature.isNotEmpty) {
+    return UnreadDecision(true, cur.count, 'catch-up-unread');
+  }
+  // Instant-read catch-up: unread is 0 but the open chat's last
+  // incoming bubble differs from the last one we notified.
+  // Only when we HAVE a persisted baseline — a fresh install
+  // must not notify for whatever old message is on screen.
+  if (persistedSig != null &&
+      persistedSig.isNotEmpty &&
+      cur.lastIncoming.isNotEmpty) {
+    return const UnreadDecision(true, 1, 'catch-up-incoming');
+  }
+  return UnreadDecision.none;
 }
 
 /// JS probe run inside the account page. Returns a JSON string.
@@ -185,12 +241,44 @@ const unreadProbeJs = r'''
         }
       }
     }
+    // Broader badge pass: WhatsApp also renders unread counts
+    // in dedicated icon spans without the aria-label wording.
+    if (badges === 0) {
+      var icons = document.querySelectorAll(
+        '[data-testid="icon-unread-count"], [data-icon="unread-count"]');
+      for (var k = 0; k < icons.length; k++) {
+        var num = parseInt((icons[k].innerText || '').trim(), 10);
+        if (!isNaN(num) && num > 0) badges += num;
+      }
+    }
+    // Last incoming bubble in the open chat (1.1.65). WhatsApp:
+    // .message-in rows, data-pre-plain-text="[HH:MM, date] Name: "
+    // on the copyable span; text in span.selectable-text.
+    // Telegram Web: .message.is-in / .bubble.is-in.
+    var lastIn = '', header = '';
+    try {
+      var hdr = document.querySelector(
+        '#main header span[title], #main header [data-testid="conversation-info-header-chat-title"], .chat-info .peer-title, .topbar .peer-title');
+      if (hdr) header = (hdr.getAttribute('title') || hdr.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      var rows = document.querySelectorAll(
+        '#main .message-in, .message.is-in, .bubble.is-in');
+      if (rows.length) {
+        var row = rows[rows.length - 1];
+        var pre = row.querySelector('[data-pre-plain-text]');
+        var meta = pre ? (pre.getAttribute('data-pre-plain-text') || '') : '';
+        var txtEl = row.querySelector('span.selectable-text, .translatable-message, .message-text, .text-content');
+        var txt = ((txtEl && txtEl.innerText) || row.innerText || '')
+          .replace(/\s+/g, ' ').trim().slice(0, 200);
+        if (txt) lastIn = (meta.replace(/\s+/g, ' ').trim() + '|' + txt).slice(0, 280);
+      }
+    } catch (e2) {}
     return JSON.stringify({title: title, badges: badges,
       sig: sigParts.slice(0, 5).join(' | '),
       conflict: conflict, loggedOut: loggedOut, errorPage: errorPage,
+      lastIn: lastIn, header: header,
       href: location.href, vis: document.visibilityState || ''});
   } catch (e) {
-    return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false, errorPage: false, href: location.href, vis: ''});
+    return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false, errorPage: false, lastIn: '', header: '', href: location.href, vis: ''});
   }
 })()
 ''';

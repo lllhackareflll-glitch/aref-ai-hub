@@ -31,6 +31,7 @@ import 'services/trial_service.dart';
 import 'services/windows_tray_service.dart';
 import 'widgets/app_lock_gate.dart';
 import 'widgets/background_sync_host.dart';
+import 'widgets/auto_update_host.dart';
 import 'widgets/email_auth_gate.dart';
 import 'widgets/terms_gate.dart';
 
@@ -325,7 +326,7 @@ class ArefAiHubApp extends StatelessWidget {
       home: const TermsGate(
           child: EmailAuthGate(
               child: AppLockGate(
-                  child: BackgroundSyncHost(child: _RootGate())))),
+                  child: AutoUpdateHost(child: BackgroundSyncHost(child: _RootGate()))))),
     );
   }
 }

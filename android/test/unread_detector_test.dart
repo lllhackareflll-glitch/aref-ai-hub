@@ -14,6 +14,8 @@ void main() {
     String sig = '',
     bool conflict = false,
     bool loggedOut = false,
+    String lastIn = '',
+    String header = '',
   }) =>
       UnreadProbe.fromJson({
         'title': title,
@@ -21,6 +23,8 @@ void main() {
         'sig': sig,
         'conflict': conflict,
         'loggedOut': loggedOut,
+        'lastIn': lastIn,
+        'header': header,
       });
 
   test('first probe is baseline only, never notifies', () {
@@ -129,6 +133,52 @@ void main() {
     expect(p.loggedOut, isTrue);
     expect(p.href, contains('web.whatsapp.com'));
     expect(p.visibility, 'hidden');
+  });
+
+  // 1.1.65 open-chat instant-read: unread stays 0, new bubble
+  // in the SAME open chat must notify with the real content.
+  test('new incoming bubble in open chat notifies despite 0 unread', () {
+    final d = evaluateUnread(
+      probe(lastIn: '[16:40, 13/12/2026] نگهبان: سلام', header: 'نگهبان'),
+      probe(
+          lastIn: '[16:51, 13/12/2026] نگهبان: تست اعلان ساعت ۱۶:۵۱',
+          header: 'نگهبان'),
+    );
+    expect(d.notify, isTrue);
+    expect(d.reason, 'incoming-bubble-change');
+  });
+
+  test('switching chats does not notify', () {
+    final d = evaluateUnread(
+      probe(lastIn: '[16:40] نگهبان: سلام', header: 'نگهبان'),
+      probe(lastIn: '[15:00] علی: چطوری', header: 'علی'),
+    );
+    expect(d.notify, isFalse);
+  });
+
+  test('first sight of a bubble is baseline, no notify', () {
+    final d = evaluateUnread(
+      probe(header: 'نگهبان'),
+      probe(lastIn: '[16:51] نگهبان: تست', header: 'نگهبان'),
+    );
+    expect(d.notify, isFalse);
+  });
+
+  test('catch-up: instant-read message while closed notifies once', () {
+    final before = probe(lastIn: '[16:40] نگهبان: سلام', header: 'نگهبان');
+    final after =
+        probe(lastIn: '[16:51] نگهبان: تست', header: 'نگهبان');
+    expect(evaluateCatchUp(before.combinedSignature, after).notify, isTrue);
+    expect(evaluateCatchUp(after.combinedSignature, after).notify, isFalse);
+    // Fresh install (no persisted baseline): never notify old bubble.
+    expect(evaluateCatchUp(null, after).notify, isFalse);
+    expect(evaluateCatchUp('', after).notify, isFalse);
+  });
+
+  test('probe JS extracts incoming bubble + header', () {
+    expect(unreadProbeJs, contains('message-in'));
+    expect(unreadProbeJs, contains('data-pre-plain-text'));
+    expect(unreadProbeJs, contains('icon-unread-count'));
   });
 
   test('probe JS has broad logged-out detection', () {

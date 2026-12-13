@@ -365,7 +365,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
           accountName: view.account.displayName);
       try {
         await controller.tryAddUserScript(WebViewUserScript(
-          source: WebNotificationBridge.js,
+          source: WebNotificationBridge.jsBackground,
           injectionTime: WebViewUserScriptInjectionTime.documentStart,
           forMainFrameOnly: false,
         ));
@@ -554,21 +554,22 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
             }
             view.catchUpDone = true;
             view.lastProbe = probe;
-            if (probe.count == 0) {
-              unawaited(
-                  BgSyncDiagnostics.saveSignature(view.account.id, ''));
-            }
+            // NOTE (1.1.65): do NOT clear the persisted
+            // signature when unread hits 0 — that erased the
+            // catch-up baseline and, combined with instant-read
+            // in the open chat, swallowed real messages. The
+            // combined signature is only overwritten on notify.
             if (decision.notify) {
               unawaited(BgSyncDiagnostics.saveSignature(
-                  view.account.id, probe.unreadSignature));
+                  view.account.id, probe.combinedSignature));
               unawaited(BgSyncDiagnostics.log(
                   '${view.account.providerSlug}: NEW MESSAGE (${decision.reason}, count=${probe.count})'));
               // Notification must show the REAL message content
               // (sender + text from the unread row), not a
               // generic alert (Aref order 2026-12-13 15:13).
-              final previewText = probe.unreadSignature.isEmpty
-                  ? ''
-                  : probe.unreadSignature.split(' | ').first.trim();
+              final previewText = probe.unreadSignature.isNotEmpty
+                  ? probe.unreadSignature.split(' | ').first.trim()
+                  : probe.lastIncoming.replaceAll('|', ' ').trim();
               final preview =
                   previewText.isEmpty ? '' : '\n$previewText';
               try {

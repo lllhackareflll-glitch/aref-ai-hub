@@ -2268,7 +2268,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _note('نسخه فعلی: ${UpdateService.currentVersion}'),
           _navRow(
             title: 'بررسی به‌روزرسانی',
-            subtitle: 'آخرین نسخه آنلاین بررسی می‌شود؛ اگر جدیدتر باشد دانلودش باز می‌شود.',
+            subtitle: 'آخرین نسخه آنلاین بررسی می‌شود؛ اگر جدیدتر باشد داخل خود برنامه دانلود و نصب می‌شود.',
             onTap: () async {
               final info = await UpdateService.check();
               if (!mounted) return;
@@ -2279,8 +2279,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 );
                 return;
               }
-              await launchUrl(Uri.parse(info.url),
-                  mode: LaunchMode.externalApplication);
+              // In-app download + install (1.1.65), no browser.
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                    content: Text(
+                        'در حال دانلود نسخه ${info.version} داخل برنامه…')),
+              );
+              final error =
+                  await UpdateService.downloadAndInstall(info);
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                    content: Text(error ??
+                        'دانلود تمام شد؛ نصب را تأیید کن.')),
+              );
             },
           ),
         ]),

@@ -120,6 +120,28 @@ class WebNotificationBridge {
 })();
 ''';
 
+  /// Background-view variant (1.1.65): the hidden views sit
+  /// ON-SCREEN behind an opaque cover (1.1.63), so
+  /// document.visibilityState === 'visible' and WhatsApp
+  /// treats the open chat as being watched: new messages are
+  /// marked read instantly, no unread badge, and WhatsApp
+  /// fires no Notification (it only notifies when hidden).
+  /// Report hidden + unfocused in background views so the
+  /// site behaves as it does in a background browser tab:
+  /// unread accumulates and its Notification reaches the
+  /// bridge. Foreground sections keep the plain shim.
+  static const String jsBackground = r'''
+(function () {
+  try {
+    Object.defineProperty(document, 'hidden',
+      { get: function () { return true; }, configurable: true });
+    Object.defineProperty(document, 'visibilityState',
+      { get: function () { return 'hidden'; }, configurable: true });
+    document.hasFocus = function () { return false; };
+  } catch (e) {}
+})();
+''' + js;
+
   /// Register the JS channel on [controller] so shimmed web
   /// notifications land in the in-app notification centre and
   /// mirror to the OS. [accountId]/[accountName] identify the

@@ -231,10 +231,23 @@ class NotificationService {
     // and killed the notification before the OS toast.
     final items = List<AppNotification>.of(await list());
     final now = DateTime.now();
-    final dup = items.any((e) =>
-        e.accountId == item.accountId &&
-        e.body.trim() == item.body.trim() &&
-        now.difference(e.createdAt).inMinutes < 1);
+    // Same real message can arrive via the web-Notification
+    // bridge AND the unread/incoming probe seconds apart with
+    // differently-shaped bodies (1.1.65): treat containment of
+    // the shorter body (min 12 chars) within 2 minutes as the
+    // same event, so the user gets ONE notification.
+    bool sameEvent(AppNotification e) {
+      if (e.accountId != item.accountId) return false;
+      if (now.difference(e.createdAt).inMinutes >= 2) return false;
+      final a = e.body.trim();
+      final b = item.body.trim();
+      if (a == b) return true;
+      final shorter = a.length <= b.length ? a : b;
+      final longer = a.length <= b.length ? b : a;
+      return shorter.length >= 12 && longer.contains(shorter);
+    }
+
+    final dup = items.any(sameEvent);
     if (dup) return;
     items.insert(0, item);
     if (items.length > _maxKept) items.removeRange(_maxKept, items.length);
