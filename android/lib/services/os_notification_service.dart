@@ -131,6 +131,19 @@ class OsNotificationService {
       // TurkBot appears in Windows Notifications settings even
       // for a portable/old install without the new shortcut.
       await registerWindows();
+      // 1.1.56: Windows only lists an unpackaged app in
+      // Settings > Notifications after its first toast is shown,
+      // so fire one welcome toast on first run of this version.
+      try {
+        const flag = 'turkbot_win_welcome_toast_1_1_56';
+        if (await _storage.read(key: flag) != 'done') {
+          await _showWindowsToastText(
+            'TurkBot',
+            'اعلان‌های TurkBot فعال شد. پیام‌های جدید اینجا نمایش داده می‌شود.',
+          );
+          await _storage.write(key: flag, value: 'done');
+        }
+      } catch (_) {}
       return;
     }
     if (!Platform.isAndroid) return;
@@ -348,17 +361,33 @@ class OsNotificationService {
   static Future<void> registerWindows() async {
     if (!Platform.isWindows || _windowsRegistered) return;
     try {
+      // 1.1.56 root-cause fix: 1.1.55 created a PLAIN Start Menu
+      // shortcut (WScript.Shell, no AppUserModelID property) and
+      // only registry keys. Windows ignores registry-only toast
+      // senders: the shortcut itself must carry
+      // System.AppUserModel.ID (and ToastActivatorCLSID) in its
+      // COM property store, otherwise TurkBot never appears in
+      // Settings > Notifications and toasts are dropped. This
+      // script (re)creates the per-user Start Menu shortcut and
+      // stamps both properties via IPropertyStore, registers
+      // DisplayName/ToastActivatorCLSID/ShowInSettings, enables
+      // notifications if the user has not chosen, and sets this
+      // process AUMID. IconUri is NOT set: pointing it at the
+      // .exe (1.1.55) is invalid, it must be an image file.
       const script = r'''
 $ErrorActionPreference = 'SilentlyContinue'
 $aumid = 'Aref.TurkBot'
+$clsid = 'BACE3045-4403-4B4B-97FE-C4AF19F39478'
 $exe = $env:TURKBOT_EXE_PATH
 $key = "HKCU:\Software\Classes\AppUserModelId\$aumid"
 New-Item -Path $key -Force | Out-Null
 Set-ItemProperty -Path $key -Name 'DisplayName' -Value 'TurkBot'
-if ($exe) { Set-ItemProperty -Path $key -Name 'IconUri' -Value $exe }
+Set-ItemProperty -Path $key -Name 'ToastActivatorCLSID' -Value "{$clsid}"
+Set-ItemProperty -Path $key -Name 'ShowInSettings' -Value 1 -Type DWord
+Remove-ItemProperty -Path $key -Name 'IconUri' -ErrorAction SilentlyContinue
 $nkey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\$aumid"
 New-Item -Path $nkey -Force | Out-Null
-if ($null -eq (Get-ItemProperty -Path $nkey -Name 'Enabled' -ErrorAction SilentlyContinue)) {
+if ($null -eq (Get-ItemProperty -Path $nkey -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled) {
   Set-ItemProperty -Path $nkey -Name 'Enabled' -Value 1 -Type DWord
 }
 if ($exe) {
@@ -369,14 +398,65 @@ if ($exe) {
   New-Item -Path "$proto\shell\open\command" -Force | Out-Null
   Set-ItemProperty -Path "$proto\shell\open\command" -Name '(Default)' -Value ('"' + $exe + '" "%1"')
 }
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class TurkBotAumid {
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode)]
+  public static extern int SetCurrentProcessExplicitAppUserModelID(string appID);
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode)]
+  static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr pbc, int flags, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+  [StructLayout(LayoutKind.Sequential, Pack=8)]
+  struct PROPERTYKEY { public Guid fmtid; public uint pid; }
+  [StructLayout(LayoutKind.Explicit)]
+  struct PROPVARIANT {
+    [FieldOffset(0)] public ushort vt;
+    [FieldOffset(8)] public IntPtr ptr;
+  }
+  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IPropertyStore {
+    int GetCount(out uint c);
+    int GetAt(uint i, out PROPERTYKEY key);
+    int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+    int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+    int Commit();
+  }
+  public static bool StampShortcut(string lnk, string aumid, string clsid) {
+    Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+    IPropertyStore store;
+    int hr = SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 2, ref iid, out store);
+    if (hr != 0) return false;
+    Guid fmt = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+    PROPERTYKEY kId = new PROPERTYKEY { fmtid = fmt, pid = 5 };
+    PROPVARIANT vId = new PROPVARIANT { vt = 31, ptr = Marshal.StringToCoTaskMemUni(aumid) };
+    hr = store.SetValue(ref kId, ref vId);
+    Marshal.FreeCoTaskMem(vId.ptr);
+    if (hr != 0) return false;
+    Guid g = new Guid(clsid);
+    IntPtr gp = Marshal.AllocCoTaskMem(16);
+    Marshal.StructureToPtr(g, gp, false);
+    PROPERTYKEY kCl = new PROPERTYKEY { fmtid = fmt, pid = 26 };
+    PROPVARIANT vCl = new PROPVARIANT { vt = 72, ptr = gp };
+    store.SetValue(ref kCl, ref vCl);
+    Marshal.FreeCoTaskMem(gp);
+    return store.Commit() == 0;
+  }
+}
+"@
+[TurkBotAumid]::SetCurrentProcessExplicitAppUserModelID($aumid) | Out-Null
 if ($exe -and (Test-Path $exe)) {
-  $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\TurkBot.lnk'
-  if (-not (Test-Path $lnk)) {
+  $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+  New-Item -ItemType Directory -Path $programs -Force | Out-Null
+  foreach ($lnk in @((Join-Path $programs 'TurkBot.lnk'), (Join-Path $programs 'TurkBot\TurkBot.lnk'))) {
+    New-Item -ItemType Directory -Path (Split-Path $lnk) -Force | Out-Null
     $ws = New-Object -ComObject WScript.Shell
     $sc = $ws.CreateShortcut($lnk)
     $sc.TargetPath = $exe
     $sc.WorkingDirectory = Split-Path $exe
+    $sc.IconLocation = "$exe,0"
+    $sc.Description = 'TurkBot'
     $sc.Save()
+    [TurkBotAumid]::StampShortcut($lnk, $aumid, $clsid) | Out-Null
   }
 }
 ''';
@@ -384,7 +464,7 @@ if ($exe -and (Test-Path $exe)) {
         'powershell',
         ['-NoProfile', '-NonInteractive', '-Command', script],
         environment: {'TURKBOT_EXE_PATH': Platform.resolvedExecutable},
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 30));
       _windowsRegistered = true;
     } catch (_) {}
   }
@@ -433,6 +513,8 @@ if ($exe -and (Test-Path $exe)) {
       String title, String body) async {
     await registerWindows();
     const script = r'''
+Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class TBProc { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appID); }'
+[TBProc]::SetCurrentProcessExplicitAppUserModelID('Aref.TurkBot') | Out-Null
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
