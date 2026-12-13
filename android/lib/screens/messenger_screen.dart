@@ -1097,73 +1097,153 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// New-style chats list (1.1.70): every account/chat, unread
   /// first, last message preview. Back from a chat returns
   /// HERE (state kept), never to the old menu.
+  /// Folder-style grid (1.1.70, Aref screenshot): webs/apps as
+  /// icon tiles like a phone folder. Tap opens; drag (finger
+  /// or mouse) reorders and persists manual order; long-press
+  /// / right-click shows all info/options (pin, lock, hide,
+  /// edit, duplicate, copy id, delete).
   Widget _chatsView() {
-    final list = accounts.where((a) => !a.hidden).toList()
-      ..sort((a, b) {
-        if (a.unread != b.unread) return a.unread ? -1 : 1;
-        return a.displayName.compareTo(b.displayName);
-      });
+    final list = accounts.where((a) => !a.hidden).toList();
     return Column(
       children: [
         Expanded(
-          child: ListView(
+          child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            children: [
-              const Text('چت‌ها',
-                  style: TextStyle(
-                      color: PurpleStyle.titleText,
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold)),
-              const SizedBox(height: 12),
-              if (list.isEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(vertical: 40),
-                  decoration: PurpleStyle.glass(),
-                  child: const Center(
-                    child: Text('هنوز چتی نیست.',
-                        style: TextStyle(color: PurpleStyle.labelText)),
-                  ),
-                )
-              else
-                for (final a in list)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    decoration: PurpleStyle.glass(radius: 16),
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: ListTile(
-                        leading: const Icon(Icons.smart_toy,
-                            color: PurpleStyle.lavender),
-                        title: Text(
-                            a.displayName.trim().isEmpty
-                                ? a.providerSlug
-                                : a.displayName,
-                            style: const TextStyle(
-                                color: PurpleStyle.titleText,
-                                fontWeight: FontWeight.bold)),
-                        subtitle: Text(
-                          lastMessages[a.id]?.text.trim().isNotEmpty ==
-                                  true
-                              ? lastMessages[a.id]!.text
-                              : a.providerSlug,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: PurpleStyle.labelText),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('چت‌ها',
+                    style: TextStyle(
+                        color: PurpleStyle.titleText,
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                const Text(
+                    'با انگشت بکش و جابه‌جا کن؛ نگه دار تا همه گزینه‌ها بیاید.',
+                    style:
+                        TextStyle(color: PurpleStyle.labelText)),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: list.isEmpty
+                      ? Container(
+                          decoration: PurpleStyle.glass(),
+                          child: const Center(
+                            child: Text('هنوز چتی نیست.',
+                                style: TextStyle(
+                                    color: PurpleStyle.labelText)),
+                          ),
+                        )
+                      : GridView.builder(
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                            maxCrossAxisExtent: 96,
+                            mainAxisSpacing: 12,
+                            crossAxisSpacing: 12,
+                            childAspectRatio: 0.82,
+                          ),
+                          itemCount: list.length,
+                          itemBuilder: (context, i) =>
+                              _gridTile(list[i], list),
                         ),
-                        trailing: a.unread
-                            ? const Badge(label: Text('جدید'))
-                            : const Icon(Icons.chevron_left,
-                                color: PurpleStyle.labelText),
-                        onTap: () => _selectAgent(a),
-                      ),
-                    ),
-                  ),
-            ],
+                ),
+              ],
+            ),
           ),
         ),
         _bottomNav(active: 'چت'),
       ],
+    );
+  }
+
+  Widget _gridTile(AgentAccount a, List<AgentAccount> list) {
+    final tile = Container(
+      decoration: PurpleStyle.glass(radius: 20),
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              ServiceAvatar.forAccount(a, radius: 26),
+              if (a.unread)
+                const Positioned(
+                  right: -4,
+                  top: -4,
+                  child: Badge(label: Text('جدید')),
+                ),
+              if (a.pinned)
+                const Positioned(
+                  left: -6,
+                  top: -6,
+                  child: Icon(Icons.push_pin,
+                      size: 16, color: PurpleStyle.labelText),
+                ),
+              Positioned(
+                left: -10,
+                bottom: -10,
+                child: IconButton(
+                  icon: const Icon(Icons.more_vert,
+                      size: 18, color: PurpleStyle.labelText),
+                  tooltip: 'همه گزینه‌ها',
+                  onPressed: () {
+                    final box = context.findRenderObject()
+                        as RenderBox?;
+                    final pos = box?.localToGlobal(Offset.zero) ??
+                        Offset.zero;
+                    _showAgentMenu(a, pos);
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            a.displayName.trim().isEmpty
+                ? a.providerSlug
+                : a.displayName,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                color: PurpleStyle.titleText,
+                fontWeight: FontWeight.bold,
+                fontSize: 12),
+          ),
+        ],
+      ),
+    );
+    return DragTarget<AgentAccount>(
+      onAcceptWithDetails: (details) {
+        final from = list.indexWhere((x) => x.id == details.data.id);
+        final to = list.indexWhere((x) => x.id == a.id);
+        if (from < 0 || to < 0 || from == to) return;
+        setState(() {
+          final visible = accounts.where((x) => !x.hidden).toList();
+          final moved = visible.removeAt(from);
+          visible.insert(to, moved);
+          accounts = [
+            ...visible,
+            ...accounts.where((x) => x.hidden),
+          ];
+        });
+        UsagePriorityService.saveManualOrder(
+            accounts.map((x) => x.id).toList());
+      },
+      builder: (context, candidate, rejected) => LongPressDraggable<AgentAccount>(
+        data: a,
+        feedback: Material(
+          type: MaterialType.transparency,
+          child: SizedBox(width: 88, height: 104, child: tile),
+        ),
+        childWhenDragging: Opacity(opacity: 0.35, child: tile),
+        child: GestureDetector(
+          onTap: () => _selectAgent(a),
+          onSecondaryTapDown: (d) =>
+              _showAgentMenu(a, d.globalPosition),
+          child: tile,
+        ),
+      ),
     );
   }
 
