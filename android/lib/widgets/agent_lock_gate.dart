@@ -11,11 +11,17 @@ class AgentLockGate extends StatefulWidget {
   final String accountName;
   final Widget child;
 
+  /// Called once content is unlocked (no PIN / PIN ok).
+  /// 1.1.69 direct-entry skip must wait for this — never
+  /// bypass the PIN.
+  final VoidCallback? onUnlocked;
+
   const AgentLockGate({
     super.key,
     required this.accountId,
     required this.accountName,
     required this.child,
+    this.onUnlocked,
   });
 
   @override
@@ -35,13 +41,24 @@ class _AgentLockGateState extends State<AgentLockGate> {
     _check();
   }
 
+  bool _notifiedUnlocked = false;
+  void _notifyUnlocked() {
+    if (_notifiedUnlocked) return;
+    _notifiedUnlocked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onUnlocked?.call();
+    });
+  }
+
   Future<void> _check() async {
     if (AgentLockService.isUnlocked(widget.accountId)) {
       if (mounted) setState(() => _needsPin = false);
+      _notifyUnlocked();
       return;
     }
     final has = await _lock.hasPin(widget.accountId);
     if (mounted) setState(() => _needsPin = has);
+    if (!has) _notifyUnlocked();
   }
 
   Future<void> _submit() async {
@@ -60,6 +77,7 @@ class _AgentLockGateState extends State<AgentLockGate> {
       _checking = false;
       if (ok) {
         _needsPin = false;
+        _notifyUnlocked();
       } else {
         _error = 'رمز اشتباه است';
         _controller.clear();
@@ -126,6 +144,7 @@ class _AgentLockGateState extends State<AgentLockGate> {
                           );
                           if (ok && mounted) {
                             setState(() => _needsPin = false);
+                            _notifyUnlocked();
                           }
                         },
                   child: const Text('رمز را فراموش کرده‌ام'),

@@ -80,6 +80,13 @@ class AppSettings {
   /// false = old style (sidebar list first). User chooses.
   final bool dashboardStyleNew;
 
+  /// Intermediate agent/workspace page (Aref 23:55):
+  /// true = show خلاصه/ثبت پاسخ/باز کردن فضای کاری page
+  /// when opening a section; false = tap goes DIRECTLY
+  /// into the web/app/agent, skipping that page. All
+  /// apps/webs/agents, persisted. Default true (current).
+  final bool showIntermediatePage;
+
   const AppSettings({
     this.browserChoice = 'chrome',
     this.defaultRegion = 'US-TX',
@@ -98,6 +105,7 @@ class AppSettings {
     this.defaultRequireVpn = false,
     this.autoSendToMembers = true,
     this.dashboardStyleNew = true,
+    this.showIntermediatePage = true,
   });
 
   Map<String, dynamic> toJson() => {
@@ -118,6 +126,7 @@ class AppSettings {
         'default_require_vpn': defaultRequireVpn,
         'auto_send_to_members': autoSendToMembers,
         'dashboard_style_new': dashboardStyleNew,
+        'show_intermediate_page': showIntermediatePage,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) {
@@ -144,6 +153,7 @@ class AppSettings {
       defaultRequireVpn: _asBool(j['default_require_vpn'], false),
       autoSendToMembers: _asBool(j['auto_send_to_members'], true),
       dashboardStyleNew: _asBool(j['dashboard_style_new'], true),
+      showIntermediatePage: _asBool(j['show_intermediate_page'], true),
     );
   }
 
@@ -172,6 +182,7 @@ class AppSettings {
     bool? defaultRequireVpn,
     bool? autoSendToMembers,
     bool? dashboardStyleNew,
+    bool? showIntermediatePage,
     bool clearSidebarImage = false,
     bool clearUserAvatar = false,
     bool clearDefaultModel = false,
@@ -200,6 +211,8 @@ class AppSettings {
         defaultRequireVpn: defaultRequireVpn ?? this.defaultRequireVpn,
         autoSendToMembers: autoSendToMembers ?? this.autoSendToMembers,
         dashboardStyleNew: dashboardStyleNew ?? this.dashboardStyleNew,
+        showIntermediatePage:
+            showIntermediatePage ?? this.showIntermediatePage,
       );
 }
 

@@ -834,6 +834,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
           refresh();
         },
       ),
+      SwitchListTile(
+        title: const Text('صفحه واسط ایجنت/فضای کاری',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        subtitle: const Text(
+            'روشن: اول صفحه خلاصه و «باز کردن فضای کاری» می‌آید. خاموش: با زدن روی هر اپ/وب/ایجنت مستقیم داخل خودش می‌روی.',
+            style: TextStyle(color: PurpleStyle.labelText, fontSize: 11)),
+        value: settings.showIntermediatePage,
+        activeColor: PurpleStyle.accent,
+        onChanged: (v) async {
+          await _updateSettings(settings.copyWith(showIntermediatePage: v));
+          refresh();
+        },
+      ),
       ListTile(
         leading: const Icon(Icons.restart_alt, color: Colors.redAccent),
         title: const Text('بازنشانی به صفر',

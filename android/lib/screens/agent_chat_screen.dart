@@ -103,6 +103,10 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   String? _pendingAttachment;
   bool _canSend = false;
   bool _loading = true;
+  // 1.1.69 direct entry: settings loaded + lock unlocked.
+  bool _settingsLoaded = false;
+  bool _gateUnlocked = false;
+  bool _skipDone = false;
   /// Finding 7: while the first load is still running, a
   /// not-found account must never pop the chat (finding 5).
   bool _initializing = true;
@@ -165,6 +169,9 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       // frame, so a racing refresh can never pop the chat before
       // the messages are even shown (finding 5).
       final settings = await AppSettingsStore().load();
+      _settings = settings;
+      _settingsLoaded = true;
+      _maybeSkipIntermediate();
       await _reloadMessages();
       // Opening the chat means its replies were read: clear
       // this account's message notifications (best-effort).
@@ -390,6 +397,28 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   /// runs on ANY return value.
   ///
   /// Returns true when the browser opened and returned normally.
+  /// Direct entry (Aref 23:55): when the intermediate page
+  /// is disabled in Settings, opening any app/web/agent
+  /// goes straight into its workspace; returning exits the
+  /// intermediate page too (pop / go-home). Waits for both
+  /// settings and PIN unlock; notification-reply entry
+  /// (focusComposer) still shows the intermediate page.
+  void _maybeSkipIntermediate() {
+    if (_skipDone || !_settingsLoaded || !_gateUnlocked) return;
+    if (_settings.showIntermediatePage || widget.focusComposer) return;
+    _skipDone = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await _openWorkspace();
+      if (!mounted) return;
+      if (widget.onBack != null) {
+        widget.onBack!.call();
+      } else {
+        Navigator.of(context).maybePop();
+      }
+    });
+  }
+
   Future<bool> _openWorkspace({String? message}) async {
     // The pending message goes with the user into the workspace
     // and is pre-filled into the site's chat box there. It is
@@ -1913,6 +1942,10 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
     return AgentLockGate(
       accountId: _account.id,
       accountName: _account.displayName,
+      onUnlocked: () {
+        _gateUnlocked = true;
+        _maybeSkipIntermediate();
+      },
       child: _buildChat(context),
     );
   }

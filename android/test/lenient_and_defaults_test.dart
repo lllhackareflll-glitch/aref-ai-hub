@@ -127,4 +127,12 @@ void main() {
       expect(items, isA<List<BriefItem>>());
     });
   });
+
+  test('intermediate page toggle persists, default shown (1.1.69)', () {
+    expect(const AppSettings().showIntermediatePage, isTrue);
+    final off = const AppSettings().copyWith(showIntermediatePage: false);
+    final back = AppSettings.fromJson(off.toJson());
+    expect(back.showIntermediatePage, isFalse);
+    expect(AppSettings.fromJson({}).showIntermediatePage, isTrue);
+  });
 }
