@@ -119,7 +119,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 
   Widget _barRow(String label, int count, int total) {
-    final frac = total == 0 ? 0.0 : count / total;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(

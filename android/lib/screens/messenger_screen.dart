@@ -1031,10 +1031,10 @@ class _MessengerScreenState extends State<MessengerScreen>
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           InkWell(
-            onTap: () {
+            onTap: () async {
               if (_showChats) {
                 setState(() { _showChats = false; _showHome = true; });
-              } else if (!Navigator.of(context).maybePop()) {
+              } else if (!await Navigator.of(context).maybePop()) {
                 setState(() { _showChats = true; _showHome = false; });
               }
             },

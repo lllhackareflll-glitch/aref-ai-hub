@@ -1648,8 +1648,6 @@ class _CouncilHomeScreenState extends State<CouncilHomeScreen> {
     final limit = _access.dailyLimit;
     final used = _access.sessionsUsedToday;
     final left = _access.sessionsLeftToday;
-    final fraction =
-        limit > 0 ? (used / limit).clamp(0.0, 1.0) : 0.0;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
