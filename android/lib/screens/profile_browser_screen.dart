@@ -169,6 +169,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// (in-page fetch); when the two disagree, traffic is split
   /// (e.g. proxy override / per-app VPN) and we say so (1.1.63).
   String? _dartExitCc;
+  bool _geoResynced = false;
   Timer? _geoRecheckTimer;
   bool _exitChecked = false;
   String? _exitCheckedHost;
@@ -1247,7 +1248,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       // evaluateJavascript does not await promises, so the JS
       // stores the result on window and we poll it back.
       await controller.runJavaScript(
-          "window.__tbExit='';fetch('https://ipwho.is/').then(r=>r.json()).then(j=>{window.__tbExit=JSON.stringify({ip:j.ip,country:j.country,cc:j.country_code})}).catch(e=>{window.__tbExit='err'})");
+          "window.__tbExit='';fetch('https://ipwho.is/').then(r=>r.json()).then(j=>{window.__tbExit=JSON.stringify({ip:j.ip,country:j.country,cc:j.country_code,lat:j.latitude,lon:j.longitude,tz:(j.timezone&&j.timezone.id)||''})}).catch(e=>{window.__tbExit='err'})");
       for (var i = 0; i < 10; i++) {
         await Future<void>.delayed(const Duration(seconds: 1));
         final raw = await controller
@@ -1261,13 +1262,45 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         final cc = '${j['cc'] ?? ''}';
         if (!mounted) return;
         final dartCc = _dartExitCc;
+        // 1.1.65: spoof must match the VERIFIED WebView exit,
+        // not the Dart stack's route. On Aref's phone the two
+        // differed (WebView traffic bypassing the route Dart
+        // used), so Flow saw one country while the spoof said
+        // another and still blocked. When they differ and the
+        // WebView exit is foreign, re-derive the spoof from
+        // the WebView exit and reload once.
+        final mismatch =
+            dartCc != null && dartCc.isNotEmpty && dartCc != cc;
         setState(() {
           _exitInfo = cc == 'IR'
-              ? '⚠️ خروجی واقعی مرورگر: ایران (${j['ip']}) — محدودیت منطقه‌ای دور زده نشده؛ VPN/پروکسی لازم است'
-              : (dartCc != null && dartCc.isNotEmpty && dartCc != cc)
-                  ? '⚠️ خروجی مرورگر: ${j['country']} (${j['ip']}) ولی خروجی برنامه: $dartCc — مسیرها یکی نیستند'
-                  : 'خروجی واقعی مرورگر: ${j['country']} (${j['ip']})';
+              ? '⚠️ خروجی واقعی این مرورگر: ایران (${j['ip']}) — VPN روشن نیست یا TurkBot از VPN رد نمی‌شود؛ فیلترشکن را با سرور خارجی روشن کن و مطمئن شو TurkBot داخل VPN است'
+              : mismatch
+                  ? 'خروجی واقعی این مرورگر: ${j['country']} (${j['ip']}) — جعل مکان با همین کشور هماهنگ شد'
+                  : 'خروجی واقعی این مرورگر: ${j['country']} (${j['ip']})';
         });
+        if (mismatch && cc != 'IR' && cc.isNotEmpty &&
+            widget.account.geoPreset == 'auto-vpn' &&
+            !_geoResynced) {
+          _geoResynced = true;
+          _dartExitCc = cc;
+          _autoGeoCountry = cc;
+          final geo = GeoSpoofSettings.fromExit(
+            countryCode: cc,
+            latitude: (j['lat'] as num?)?.toDouble() ?? 0,
+            longitude: (j['lon'] as num?)?.toDouble() ?? 0,
+            timezone: '${j['tz'] ?? ''}',
+          );
+          _injectJs = [
+            WebNotificationBridge.js,
+            WebContextMenu.js,
+            _webRtcBlockJs,
+            geo.toJs(),
+          ].join('\n');
+          await _registerDocumentStartScript(controller);
+          try {
+            await controller.reload();
+          } catch (_) {}
+        }
         return;
       }
     } catch (_) {}
