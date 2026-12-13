@@ -560,10 +560,16 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
             // in the open chat, swallowed real messages. The
             // combined signature is only overwritten on notify.
             if (decision.notify &&
+                probe.unreadSignature.trim().isNotEmpty &&
                 WorkspaceCaptureService.isJunkCaptureText(
                     probe.unreadSignature) &&
-                WorkspaceCaptureService.isJunkCaptureText(
-                    probe.lastIncoming)) {
+                (probe.lastIncoming.trim().isEmpty ||
+                    WorkspaceCaptureService.isJunkCaptureText(
+                        probe.lastIncoming))) {
+              // 1.1.66: empty signature/bubble is NOT junk
+              // evidence — isJunkCaptureText('') is true, so a
+              // real count-increase with no row text (badge-icon
+              // pass) was suppressed as a banner (18:14 failure).
               // Banner/loading DOM masquerading as a message:
               // update baseline, never notify (1.1.65).
               unawaited(BgSyncDiagnostics.log(

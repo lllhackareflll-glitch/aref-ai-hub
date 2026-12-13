@@ -156,12 +156,16 @@ void main() {
     expect(d.notify, isFalse);
   });
 
-  test('first sight of a bubble is baseline, no notify', () {
+  // 1.1.66: prev probe already saw this chat open (header known)
+  // with no incoming bubble; the first bubble appearing IS a
+  // new message. Baseline is prev==null / fresh-install
+  // catch-up, tested above.
+  test('first bubble in already-open chat notifies', () {
     final d = evaluateUnread(
       probe(header: 'نگهبان'),
       probe(lastIn: '[16:51] نگهبان: تست', header: 'نگهبان'),
     );
-    expect(d.notify, isFalse);
+    expect(d.notify, isTrue);
   });
 
   test('catch-up: instant-read message while closed notifies once', () {
@@ -185,5 +189,46 @@ void main() {
     expect(unreadProbeJs, contains('log in to whatsapp web'));
     expect(unreadProbeJs, contains('link with phone number'));
     expect(unreadProbeJs, contains('visibilityState'));
+  });
+
+  // 1.1.66 realistic WhatsApp Web fixture (18:14 live failure):
+  // header selector missed, previous bubble empty, badge-icon
+  // count with no row signature.
+  group('1.1.66 realistic DOM states', () {
+    test('bubble change notifies when header selector missed', () {
+      final d = evaluateUnread(
+        probe(lastIn: '[18:04, 13/12/2026] نگهبان VPN5G: |سلام'),
+        probe(lastIn: '[18:14, 13/12/2026] نگهبان VPN5G: |تست اعلان'),
+      );
+      expect(d.notify, isTrue);
+      expect(d.reason, 'incoming-bubble-change');
+    });
+    test('first incoming bubble in same open chat notifies', () {
+      final d = evaluateUnread(
+        probe(header: 'نگهبان VPN5G'),
+        probe(
+            header: 'نگهبان VPN5G',
+            lastIn: '[18:14, 13/12/2026] نگهبان VPN5G: |تست'),
+      );
+      expect(d.notify, isTrue);
+    });
+    test('chat switch (header+sender change) does not notify', () {
+      final d = evaluateUnread(
+        probe(
+            header: 'Ali',
+            lastIn: '[18:04, 13/12/2026] Ali: |سلام'),
+        probe(
+            header: 'Sara',
+            lastIn: '[18:14, 13/12/2026] Sara: |سلام'),
+      );
+      expect(d.notify, isFalse);
+    });
+    test('count increase with empty sig/bubble still notifies', () {
+      final d = evaluateUnread(
+        probe(),
+        probe(title: '(1) WhatsApp', badges: 1),
+      );
+      expect(d.notify, isTrue);
+    });
   });
 }

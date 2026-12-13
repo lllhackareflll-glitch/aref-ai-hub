@@ -28,6 +28,7 @@ import '../services/workspace_capture_service.dart';
 import '../widgets/agent_lock_gate.dart';
 import '../widgets/background_sync_host.dart';
 import '../services/unread_detector.dart';
+import '../services/bg_sync_diagnostics.dart';
 
 /// No user-agent override (D20): the app used to send a hard-coded
 /// `Chrome/131.0.0.0` + `Pixel 8` UA while "pretending to be a
@@ -1334,10 +1335,21 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           _lastProbe = null;
           return;
         }
-        final decision = evaluateUnread(_lastProbe, probe);
+        var decision = evaluateUnread(_lastProbe, probe);
         final prev = _lastProbe;
+        if (!decision.notify && prev == null) {
+          // 1.1.66: foreground first probe was baseline-only,
+          // swallowing a message that arrived during load /
+          // before the watcher started (18:14 live failure).
+          // Same persisted-signature catch-up as background.
+          final persisted = await BgSyncDiagnostics
+              .persistedSignature(widget.account.id);
+          decision = evaluateCatchUp(persisted, probe);
+        }
         _lastProbe = probe;
-        if (decision.notify && prev != null) {
+        if (decision.notify) {
+          unawaited(BgSyncDiagnostics.saveSignature(
+              widget.account.id, probe.combinedSignature));
           final previewText = probe.unreadSignature.isNotEmpty
               ? probe.unreadSignature.split(' | ').first
               : probe.lastIncoming.replaceAll('|', ' ').trim();

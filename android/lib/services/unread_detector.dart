@@ -145,18 +145,38 @@ UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
       cur.unreadSignature != prev.unreadSignature) {
     return const UnreadDecision(true, 1, 'unread-signature-change');
   }
-  // Open-chat instant-read (1.1.65): same chat stayed open and
-  // a NEW incoming bubble appeared, even though unread stayed
-  // 0. Header must match (chat switch = no notify) and the
-  // previous bubble must be known (first sight = baseline).
+  // Open-chat instant-read (1.1.65, loosened 1.1.66 after the
+  // 18:14 live failure): same chat stayed open and a NEW
+  // incoming bubble appeared, even though unread stayed 0.
+  // The 1.1.65 guards were too strict for real WhatsApp Web:
+  // the header selector can miss (header='') and the previous
+  // bubble can be empty (chat had no incoming yet / selector
+  // warmed up late) — both silently swallowed the message.
+  // Same-chat proof now accepts ANY of: matching non-empty
+  // header, or matching sender in data-pre-plain-text meta.
+  // A chat switch changes header AND sender, so it still
+  // does not notify.
   if (cur.lastIncoming.isNotEmpty &&
-      prev.lastIncoming.isNotEmpty &&
-      cur.lastIncoming != prev.lastIncoming &&
-      cur.chatHeader.isNotEmpty &&
-      cur.chatHeader == prev.chatHeader) {
-    return const UnreadDecision(true, 1, 'incoming-bubble-change');
+      cur.lastIncoming != prev.lastIncoming) {
+    final sameHeader = cur.chatHeader.isNotEmpty &&
+        cur.chatHeader == prev.chatHeader;
+    final curSender = _incomingSender(cur.lastIncoming);
+    final prevSender = _incomingSender(prev.lastIncoming);
+    final sameSender =
+        curSender.isNotEmpty && curSender == prevSender;
+    if (sameHeader || sameSender) {
+      return const UnreadDecision(true, 1, 'incoming-bubble-change');
+    }
   }
   return UnreadDecision.none;
+}
+
+/// Sender name from a lastIncoming signature
+/// "[HH:MM, DD/MM/YYYY] Name: |text" (WhatsApp
+/// data-pre-plain-text), or '' when absent.
+String _incomingSender(String lastIncoming) {
+  final m = RegExp(r'^\[[^\]]*\]\s*([^:|]+):').firstMatch(lastIncoming);
+  return m?.group(1)?.trim() ?? '';
 }
 
 /// Catch-up decision for the FIRST probe after (re)open
@@ -258,10 +278,30 @@ const unreadProbeJs = r'''
     var lastIn = '', header = '';
     try {
       var hdr = document.querySelector(
-        '#main header span[title], #main header [data-testid="conversation-info-header-chat-title"], .chat-info .peer-title, .topbar .peer-title');
+        '#main header span[title], #main header [data-testid="conversation-info-header-chat-title"], #main header span[dir="auto"], .chat-info .peer-title, .topbar .peer-title');
       if (hdr) header = (hdr.getAttribute('title') || hdr.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!header) {
+        var hdrEl = document.querySelector('#main header');
+        if (hdrEl) header = ((hdrEl.innerText || '').split('\n')[0] || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      }
       var rows = document.querySelectorAll(
-        '#main .message-in, .message.is-in, .bubble.is-in');
+        '#main .message-in, [data-testid="msg-container"].message-in, .message.is-in, .bubble.is-in');
+      if (!rows.length) {
+        // Fallback (1.1.66): last copyable bubble that is not
+        // an outgoing row — covers WhatsApp class renames.
+        var pres = document.querySelectorAll('#main [data-pre-plain-text]');
+        var keep = [];
+        for (var q = 0; q < pres.length; q++) {
+          var anc = pres[q];
+          var out = false;
+          for (var u = 0; u < 8 && anc; u++) {
+            if (anc.classList && anc.classList.contains('message-out')) { out = true; break; }
+            anc = anc.parentElement;
+          }
+          if (!out) keep.push(pres[q]);
+        }
+        rows = keep;
+      }
       if (rows.length) {
         var row = rows[rows.length - 1];
         var pre = row.querySelector('[data-pre-plain-text]');
