@@ -35,7 +35,7 @@ Name: "{autodesktop}\TurkBot"; Filename: "{app}\aref_ai_hub.exe"; AppUserModelID
 ; user has not already chosen) so TurkBot shows up in
 ; Settings > Notifications with banners + sounds on.
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Aref.TurkBot"; ValueType: string; ValueName: "DisplayName"; ValueData: "TurkBot"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Aref.TurkBot"; ValueType: string; ValueName: "ToastActivatorCLSID"; ValueData: "{BACE3045-4403-4B4B-97FE-C4AF19F39478}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Aref.TurkBot"; ValueType: string; ValueName: "ToastActivatorCLSID"; ValueData: "{{BACE3045-4403-4B4B-97FE-C4AF19F39478}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Aref.TurkBot"; ValueType: dword; ValueName: "ShowInSettings"; ValueData: 1; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Aref.TurkBot"; ValueType: dword; ValueName: "Enabled"; ValueData: 1; Flags: createvalueifdoesntexist uninsdeletekey
 [Run]

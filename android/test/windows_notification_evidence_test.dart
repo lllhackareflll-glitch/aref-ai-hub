@@ -14,7 +14,11 @@ import 'package:flutter_test/flutter_test.dart';
 ///  3. Start Menu TurkBot.lnk property store
 ///     System.AppUserModel.ID == Aref.TurkBot
 ///  4. a toast sent through the app path lands in the Windows
-///     notification history for Aref.TurkBot
+///     notification history for Aref.TurkBot (polled, the shell
+///     records history asynchronously)
+///  5. the installer script in the repo uses the SAME AUMID
+///     everywhere and escapes the ToastActivatorCLSID GUID for
+///     Inno Setup ({{...}}), so installer and runtime agree
 /// On non-Windows it is skipped (no fake pass).
 void main() {
   test('windows toast registration + delivery evidence', () async {
@@ -22,19 +26,45 @@ void main() {
       markTestSkipped('Windows-only evidence test');
       return;
     }
+    // One AUMID everywhere: runtime const is the source of truth.
+    expect(OsNotificationService.windowsAppUserModelId, 'Aref.TurkBot');
+
     await OsNotificationService.registerWindows();
+    // ignore: avoid_print
+    print('REGISTER LOG:\n${OsNotificationService.lastWindowsRegisterLog}');
+    expect(OsNotificationService.lastWindowsRegisterLog,
+        contains('TB_REGISTER_OK'));
+    expect(OsNotificationService.lastWindowsRegisterLog,
+        contains('ShortcutAumid=Aref.TurkBot'));
+
     final sent = await OsNotificationService.showTestNotification();
-    expect(sent, isTrue);
-    await Future<void>.delayed(const Duration(seconds: 3));
+    expect(sent, isTrue,
+        reason:
+            'toast dispatch failed: ${OsNotificationService.lastWindowsRegisterLog}');
+
+    // Installer alignment (repo file, checked on the CI runner
+    // where the full checkout exists).
+    final iss = File('../windows/installer.iss');
+    if (await iss.exists()) {
+      final text = await iss.readAsString();
+      expect(text, contains('AppUserModelID: "Aref.TurkBot"'));
+      expect(text, contains(r'AppUserModelId\Aref.TurkBot'));
+      expect(
+          text,
+          contains(
+              'ValueData: "{{BACE3045-4403-4B4B-97FE-C4AF19F39478}"'),
+          reason: 'Inno GUID must be escaped as {{...}}');
+      expect(text, isNot(contains('com.turkbot')));
+    }
 
     const verify = r'''
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 $aumid = 'Aref.TurkBot'
-$k = Get-ItemProperty "HKCU:\Software\Classes\AppUserModelId\$aumid"
+$k = Get-ItemProperty "HKCU:\Software\Classes\AppUserModelId\$aumid" -ErrorAction SilentlyContinue
 "DisplayName=$($k.DisplayName)"
 "ToastActivatorCLSID=$($k.ToastActivatorCLSID)"
 "ShowInSettings=$($k.ShowInSettings)"
-$n = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\$aumid"
+$n = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\$aumid" -ErrorAction SilentlyContinue
 "NotifEnabled=$($n.Enabled)"
 $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\TurkBot.lnk'
 "ShortcutExists=$(Test-Path $lnk)"
@@ -60,11 +90,11 @@ public static class TBVerify {
     Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
     IPropertyStore store;
     int hr = SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 0, ref iid, out store);
-    if (hr != 0) return "HR=$hr";
+    if (hr != 0) return "HR=" + hr;
     PROPERTYKEY key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
     PROPVARIANT pv;
     hr = store.GetValue(ref key, out pv);
-    if (hr != 0) return "HR=$hr";
+    if (hr != 0) return "HR=" + hr;
     if (pv.vt != 31 || pv.ptr == IntPtr.Zero) return "VT=" + pv.vt;
     return Marshal.PtrToStringUni(pv.ptr);
   }
@@ -73,27 +103,48 @@ public static class TBVerify {
 "ShortcutAumid=$([TBVerify]::ReadAumid($lnk))"
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 try {
+  $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($aumid)
+  "NotifierSetting=$($notifier.Setting)"
   $hist = [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($aumid)
   "ToastHistoryCount=$($hist.Count)"
+  foreach ($h in $hist) { "ToastHistoryTag=$($h.Tag) Group=$($h.Group)" }
 } catch { "ToastHistoryError=$($_.Exception.Message)" }
 ''';
-    final r = await Process.run(
-      'powershell',
-      ['-NoProfile', '-NonInteractive', '-Command', verify],
-    ).timeout(const Duration(seconds: 60));
-    final out = '${r.stdout}';
-    // ignore: avoid_print
-    print('WINDOWS NOTIFICATION EVIDENCE:\n$out\n${r.stderr}');
-    expect(out, contains('DisplayName=TurkBot'));
-    expect(out, contains('ToastActivatorCLSID={BACE3045-'));
-    expect(out, contains('ShowInSettings=1'));
-    expect(out, contains('NotifEnabled=1'));
-    expect(out, contains('ShortcutExists=True'));
-    expect(out, contains('ShortcutAumid=Aref.TurkBot'));
-    expect(out, contains('ToastHistoryCount='));
-    final m = RegExp(r'ToastHistoryCount=(\d+)').firstMatch(out);
-    expect(m, isNotNull, reason: 'toast history unreadable: $out');
-    expect(int.parse(m!.group(1)!), greaterThan(0),
-        reason: 'toast did not reach Windows notification history');
-  }, timeout: const Timeout(Duration(minutes: 3)));
+
+    // Poll: the shell writes toast history asynchronously, and
+    // on a fresh CI runner the first toast also creates the
+    // Notifications\Settings entry.
+    var out = '';
+    var historyCount = 0;
+    for (var attempt = 0; attempt < 8; attempt++) {
+      await Future<void>.delayed(const Duration(seconds: 4));
+      final r = await Process.run(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-Command', verify],
+      ).timeout(const Duration(seconds: 60));
+      out = '${r.stdout}';
+      // ignore: avoid_print
+      print('WINDOWS NOTIFICATION EVIDENCE (attempt ${attempt + 1}):\n'
+          '$out\n${r.stderr}');
+      final m = RegExp(r'ToastHistoryCount=(\d+)').firstMatch(out);
+      historyCount = m == null ? 0 : int.parse(m.group(1)!);
+      if (historyCount > 0) break;
+      // Re-send once halfway in case the shell was not ready
+      // for the first toast on a cold runner.
+      if (attempt == 3) {
+        await OsNotificationService.showTestNotification();
+      }
+    }
+
+    expect(out, contains('DisplayName=TurkBot'), reason: out);
+    expect(out, contains('ToastActivatorCLSID={BACE3045-'), reason: out);
+    expect(out, contains('ShowInSettings=1'), reason: out);
+    expect(out, contains('NotifEnabled=1'), reason: out);
+    expect(out, contains('ShortcutExists=True'), reason: out);
+    expect(out, contains('ShortcutAumid=Aref.TurkBot'), reason: out);
+    expect(out, contains('NotifierSetting=Enabled'),
+        reason: 'toast notifier not Enabled: $out');
+    expect(historyCount, greaterThan(0),
+        reason: 'toast did not reach Windows notification history: $out');
+  }, timeout: const Timeout(Duration(minutes: 5)));
 }

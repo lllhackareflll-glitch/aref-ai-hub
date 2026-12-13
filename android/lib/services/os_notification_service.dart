@@ -352,6 +352,13 @@ class OsNotificationService {
 
   static bool _windowsRegistered = false;
 
+  /// Output of the last Windows registration script run
+  /// (markers TB_REGISTER_OK / ShortcutAumid=... / errors).
+  /// The evidence test asserts on this plus OS-side state;
+  /// registration is only counted done when the shortcut
+  /// property read-back matches the AUMID.
+  static String lastWindowsRegisterLog = '';
+
   /// Self-register the toast sender on Windows: registry
   /// DisplayName/IconUri under Classes\AppUserModelId, an
   /// Enabled=1 entry in Notifications\Settings only when the
@@ -375,7 +382,7 @@ class OsNotificationService {
       // process AUMID. IconUri is NOT set: pointing it at the
       // .exe (1.1.55) is invalid, it must be an image file.
       const script = r'''
-$ErrorActionPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Continue'
 $aumid = 'Aref.TurkBot'
 $clsid = 'BACE3045-4403-4B4B-97FE-C4AF19F39478'
 $exe = $env:TURKBOT_EXE_PATH
@@ -441,6 +448,18 @@ public static class TurkBotAumid {
     Marshal.FreeCoTaskMem(gp);
     return store.Commit() == 0;
   }
+  public static string ReadAumid(string lnk) {
+    Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+    IPropertyStore store;
+    int hr = SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 0, ref iid, out store);
+    if (hr != 0) return "HR=" + hr;
+    PROPERTYKEY key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+    PROPVARIANT pv;
+    hr = store.GetValue(ref key, out pv);
+    if (hr != 0) return "HR=" + hr;
+    if (pv.vt != 31 || pv.ptr == IntPtr.Zero) return "VT=" + pv.vt;
+    return Marshal.PtrToStringUni(pv.ptr);
+  }
 }
 "@
 [TurkBotAumid]::SetCurrentProcessExplicitAppUserModelID($aumid) | Out-Null
@@ -456,16 +475,32 @@ if ($exe -and (Test-Path $exe)) {
     $sc.IconLocation = "$exe,0"
     $sc.Description = 'TurkBot'
     $sc.Save()
-    [TurkBotAumid]::StampShortcut($lnk, $aumid, $clsid) | Out-Null
+    $stamped = [TurkBotAumid]::StampShortcut($lnk, $aumid, $clsid)
+    "ShortcutStamped=$stamped $lnk"
+    "ShortcutAumid=$([TurkBotAumid]::ReadAumid($lnk))"
   }
 }
+$k2 = Get-ItemProperty $key
+"RegistryDisplayName=$($k2.DisplayName)"
+"RegistryToastActivatorCLSID=$($k2.ToastActivatorCLSID)"
+"RegistryShowInSettings=$($k2.ShowInSettings)"
+$n2 = Get-ItemProperty $nkey
+"NotifEnabled=$($n2.Enabled)"
+'TB_REGISTER_OK'
 ''';
-      await Process.run(
+      final r = await Process.run(
         'powershell',
         ['-NoProfile', '-NonInteractive', '-Command', script],
         environment: {'TURKBOT_EXE_PATH': Platform.resolvedExecutable},
-      ).timeout(const Duration(seconds: 30));
-      _windowsRegistered = true;
+      ).timeout(const Duration(seconds: 60));
+      lastWindowsRegisterLog = '${r.stdout}\n${r.stderr}';
+      // Only count registration done when the OS read-back
+      // proves it; otherwise the next call retries instead of
+      // silently staying unregistered (the 1.1.55 failure).
+      _windowsRegistered =
+          lastWindowsRegisterLog.contains('TB_REGISTER_OK') &&
+              lastWindowsRegisterLog
+                  .contains('ShortcutAumid=$windowsAppUserModelId');
     } catch (_) {}
   }
 
@@ -476,11 +511,10 @@ if ($exe -and (Test-Path $exe)) {
     try {
       if (Platform.isWindows) {
         await registerWindows();
-        await _showWindowsToastText(
+        return _showWindowsToastText(
           'TurkBot',
           'اعلان آزمایشی — صدا و اعلان ویندوز فعال است.',
         );
-        return true;
       }
       if (Platform.isAndroid) {
         await showForNotification(AppNotification(
@@ -509,10 +543,11 @@ if ($exe -and (Test-Path $exe)) {
     } catch (_) {}
   }
 
-  static Future<void> _showWindowsToastText(
+  static Future<bool> _showWindowsToastText(
       String title, String body) async {
     await registerWindows();
     const script = r'''
+$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class TBProc { [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appID); }'
 [TBProc]::SetCurrentProcessExplicitAppUserModelID('Aref.TurkBot') | Out-Null
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
@@ -521,16 +556,28 @@ $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
 $esc = { param($s) [System.Security.SecurityElement]::Escape($s) }
 $xml.LoadXml("<toast duration='long'><visual><binding template='ToastGeneric'><text>$(& $esc $env:TURKBOT_NOTIF_TITLE)</text><text>$(& $esc $env:TURKBOT_NOTIF_BODY)</text></binding></visual><audio src='ms-winsoundevent:Notification.IM'/></toast>")
 $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Aref.TurkBot').Show($toast)
+$toast.Tag = 'turkbot-toast'
+$toast.Group = 'turkbot'
+$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Aref.TurkBot')
+"NotifierSetting=$($notifier.Setting)"
+$notifier.Show($toast)
+'TB_TOAST_OK'
 ''';
-    await Process.run(
-      'powershell',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      environment: {
-        'TURKBOT_NOTIF_TITLE': title,
-        'TURKBOT_NOTIF_BODY': body,
-      },
-    ).timeout(const Duration(seconds: 10));
+    try {
+      final r = await Process.run(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-Command', script],
+        environment: {
+          'TURKBOT_NOTIF_TITLE': title,
+          'TURKBOT_NOTIF_BODY': body,
+        },
+      ).timeout(const Duration(seconds: 15));
+      lastWindowsRegisterLog =
+          '$lastWindowsRegisterLog\n${r.stdout}\n${r.stderr}';
+      return '${r.stdout}'.contains('TB_TOAST_OK');
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Dismiss the OS notification for an in-app notification id.
