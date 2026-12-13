@@ -327,6 +327,43 @@ class ArefAiHubApp extends StatelessWidget {
           primary: Color(0xFFD4AF37), // gold accent
           surface: Color(0xFF0E1526),
         ),
+        // One visual style everywhere (Aref 2026-12-13): every
+        // section looks like home - same app bar, cards,
+        // buttons, menus, switches and fields.
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF0E1526),
+          foregroundColor: Colors.white,
+          elevation: 0,
+          centerTitle: false,
+        ),
+        cardTheme: CardThemeData(
+          color: const Color(0xFF0E1526),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14)),
+        ),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFFD4AF37),
+            foregroundColor: Colors.black,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+        popupMenuTheme: PopupMenuThemeData(
+          color: const Color(0xFF0E1526),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12)),
+        ),
+        switchTheme: SwitchThemeData(
+          thumbColor: WidgetStateProperty.all(const Color(0xFFD4AF37)),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12)),
+        ),
+        listTileTheme: const ListTileThemeData(
+          iconColor: Color(0xFFD4AF37),
+        ),
       ),
       // App password first (create on first run, required on
       // every launch, security-question recovery), then the
@@ -750,6 +787,43 @@ class _StartupErrorApp extends StatelessWidget {
         colorScheme: const ColorScheme.dark(
           primary: Color(0xFFD4AF37),
           surface: Color(0xFF0E1526),
+        ),
+        // One visual style everywhere (Aref 2026-12-13): every
+        // section looks like home - same app bar, cards,
+        // buttons, menus, switches and fields.
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF0E1526),
+          foregroundColor: Colors.white,
+          elevation: 0,
+          centerTitle: false,
+        ),
+        cardTheme: CardThemeData(
+          color: const Color(0xFF0E1526),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14)),
+        ),
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFFD4AF37),
+            foregroundColor: Colors.black,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+        popupMenuTheme: PopupMenuThemeData(
+          color: const Color(0xFF0E1526),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12)),
+        ),
+        switchTheme: SwitchThemeData(
+          thumbColor: WidgetStateProperty.all(const Color(0xFFD4AF37)),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12)),
+        ),
+        listTileTheme: const ListTileThemeData(
+          iconColor: Color(0xFFD4AF37),
         ),
       ),
       home: Directionality(
