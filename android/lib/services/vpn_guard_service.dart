@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HttpClient, Platform;
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'proxy_service.dart';
 
@@ -75,9 +74,17 @@ class VpnStatus {
   bool get appearsIran => ipInfo?.isIran ?? false;
   bool get appearsUsa => ipInfo?.isUsa ?? false;
 
-  /// Safe enough to open a VPN-gated account: a VPN transport is up
-  /// and the exit IP is known and not Iranian.
-  bool get safe => vpnTransport && ipInfo != null && !ipInfo!.isIran;
+  /// VPN connected, derived from the VERIFIED exit IP country
+  /// (1.1.66): a non-Iran exit proves traffic leaves through a
+  /// foreign server, even when connectivity_plus misses the VPN
+  /// transport (Aref's PC: exit US 84.233.199.96, page said
+  /// «وصل نیست»). The transport flag is diagnostic only and must
+  /// never override a verified foreign exit. Iran exit (or no
+  /// verified exit) = not connected.
+  bool get vpnConnected => ipInfo != null && !ipInfo!.isIran;
+
+  /// Safe enough to open a VPN-gated account: verified foreign exit.
+  bool get safe => vpnConnected;
 }
 
 /// Three-way VPN check result (finding 40): `unknown` means the
@@ -251,9 +258,8 @@ class VpnGuardService {
   /// proxy-verified, never IP-verified; the explicit in-app
   /// override is the escape hatch.
   Future<bool> isVpnActive() async {
-    final vpnTransport = await _vpnTransportActive();
-    final isWindows = defaultTargetPlatform == TargetPlatform.windows;
-    if (!vpnTransport && !isWindows) return false; // fast fail (Android)
+    // 1.1.66: no transport fast-fail on any platform — the
+    // verified exit-IP country decides (see VpnStatus.vpnConnected).
     final info = await fetchIpInfo();
     if (info == null) return _proxyIsUp();
     return !info.isIran;
@@ -267,13 +273,7 @@ class VpnGuardService {
   /// shows "در حال بررسی VPN…" and retries in 5s instead of
   /// blocking the page on an unconfirmed failure.
   Future<VpnCheck> checkVpn() async {
-    final vpnTransport = await _vpnTransportActive();
-    final isWindows = defaultTargetPlatform == TargetPlatform.windows;
-    if (!vpnTransport && !isWindows) {
-      // Android transport fast-fail: the VPN may still be up (or
-      // the lookup may just be slow) — unknown, not failed.
-      return VpnCheck.unknown;
-    }
+    // 1.1.66: verified exit-IP country decides on both platforms.
     final info = await fetchIpInfo();
     if (info == null) {
       if (await _proxyIsUp()) return VpnCheck.ok;

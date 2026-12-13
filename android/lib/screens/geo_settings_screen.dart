@@ -19,7 +19,7 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
   bool _loaded = false;
   // IP checker state (VpnGuardService.checkStatus).
   IpInfo? _ipInfo;
-  bool? _vpnTransport;
+  bool? _vpnConnected;
   bool _checkingIp = false;
   bool _ipChecked = false;
 
@@ -72,7 +72,7 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
         _checkingIp = false;
         _ipChecked = true;
         _ipInfo = status.ipInfo;
-        _vpnTransport = status.vpnTransport;
+        _vpnConnected = status.vpnConnected;
       });
     }
   }
@@ -247,7 +247,7 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
       ];
     } else {
       final info = _ipInfo!;
-      final vpn = _vpnTransport == true;
+      final vpn = _vpnConnected == true;
       if (info.isIran) {
         border = Colors.red;
         verdict = 'در معرض دید — آی‌پی شما ایران است!';
@@ -255,6 +255,8 @@ class _GeoSettingsScreenState extends State<GeoSettingsScreen> {
         border = Colors.green;
         verdict = 'امن — با آی‌پی ${info.countryName} دیده می‌شوید و فیلترشکن وصل است.';
       } else {
+        // Unreachable with vpnConnected derived from exit country
+        // (non-Iran exit => vpn true); kept as a safe fallback.
         border = Colors.orange;
         verdict = 'فیلترشکن شناسایی نشد — آی‌پی شما ${info.countryName} است.';
       }
