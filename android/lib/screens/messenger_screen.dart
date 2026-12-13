@@ -1031,6 +1031,57 @@ class _MessengerScreenState extends State<MessengerScreen>
     );
   }
 
+  /// Stat-card tap (1.1.55): clean list of ONLY that group;
+  /// tapping an item opens its main access/menu.
+  void _showStatList(String title, List<Widget> tiles) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          appBar: AppBar(
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back),
+              tooltip: 'بازگشت',
+              onPressed: () => Navigator.of(ctx).maybePop(),
+            ),
+            title: Text(title),
+          ),
+          body: tiles.isEmpty
+              ? const Center(child: Text('موردی نیست.'))
+              : ListView(children: tiles),
+        ),
+      ),
+    ));
+  }
+
+  List<Widget> _agentTiles(List<AgentAccount> list) => [
+        for (final a in list)
+          ListTile(
+            leading: const Icon(Icons.smart_toy),
+            title: Text(a.displayName),
+            subtitle: Text(a.providerSlug),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () {
+              Navigator.of(context).maybePop();
+              _selectAgent(a);
+            },
+          ),
+      ];
+
+  List<Widget> _confTiles(List<ConferenceRoom> list) => [
+        for (final r in list)
+          ListTile(
+            leading: const Icon(Icons.groups),
+            title: Text(r.title),
+            subtitle: Text(r.stage),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () {
+              Navigator.of(context).maybePop();
+              _selectConference(r);
+            },
+          ),
+      ];
+
   Future<void> _checkUpdate() async {
     final info = await UpdateService.check();
     if (info == null || !mounted) return;
@@ -3166,14 +3217,11 @@ class _MessengerScreenState extends State<MessengerScreen>
               label: 'ایجنت‌های فعال',
               value: '$_activeAgents',
               onSeeMore: () {
-                setState(() {
-                  _query = '';
-                  _searchController.clear();
-                  _expandedSections.add('agents');
-                  // Narrow: the sections live in the list, so
-                  // leave the home view to show them.
-                  _showHome = false;
-                });
+                final connected = accounts
+                    .where((a) => a.status == 'connected')
+                    .toList();
+                _showStatList('ایجنت‌های فعال',
+                    _agentTiles(connected.isEmpty ? accounts : connected));
               },
             ),
             const SizedBox(width: 12),
@@ -3182,12 +3230,12 @@ class _MessengerScreenState extends State<MessengerScreen>
               label: 'کنفرانس‌های در حال اجرا',
               value: '$_runningWorkflows',
               onSeeMore: () {
-                setState(() {
-                  _query = '';
-                  _searchController.clear();
-                  _expandedSections.add('groups');
-                  _showHome = false;
-                });
+                _showStatList(
+                    'کنفرانس‌های در حال اجرا',
+                    _confTiles(conferences
+                        .where((r) =>
+                            r.stage == 'running' || r.stage == 'draft')
+                        .toList()));
               },
             ),
           ],
@@ -3200,12 +3248,11 @@ class _MessengerScreenState extends State<MessengerScreen>
               label: 'کارهای انجام‌شده',
               value: '$_doneConferences',
               onSeeMore: () {
-                setState(() {
-                  _query = '';
-                  _searchController.clear();
-                  _expandedSections.add('groups');
-                  _showHome = false;
-                });
+                _showStatList(
+                    'کارهای انجام‌شده',
+                    _confTiles(conferences
+                        .where((r) => r.stage == 'done')
+                        .toList()));
               },
             ),
             const SizedBox(width: 12),
@@ -3213,7 +3260,13 @@ class _MessengerScreenState extends State<MessengerScreen>
               icon: Icons.analytics,
               label: 'نرخ موفقیت',
               value: '$_successRate٪',
-              onSeeMore: () => _pushAndReload(AnalyticsScreen()),
+              onSeeMore: () => _showStatList('نرخ موفقیت', [
+                ..._confTiles(
+                    conferences.where((r) => r.stage == 'done').toList()),
+                ..._agentTiles(accounts
+                    .where((a) => a.status == 'connected')
+                    .toList()),
+              ]),
             ),
           ],
         ),
