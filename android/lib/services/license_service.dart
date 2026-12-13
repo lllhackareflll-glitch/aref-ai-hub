@@ -365,58 +365,125 @@ class LicenseService {
     try {
       final raw = await _storage.read(key: _autoKey);
       if (raw == null || raw.isEmpty) return false;
-      final data = jsonDecode(raw);
-      if (data is! Map || data['active'] != true) return false;
-      final expiry = DateTime.tryParse('${data['expires_at'] ?? ''}');
-      if (expiry == null) return '${data['plan']}' == '9';
-      return expiry.isAfter(DateTime.now());
+      return entitlementValid(jsonDecode(raw), DateTime.now());
     } catch (_) {
       return false;
     }
   }
 
-  /// Auto-activation (1.1.55): the bot publishes a hashed
-  /// activation record at turkbot/activations/<sha256(email|
-  /// device)>.json when a license is issued (and also sends the
-  /// TB key to the buyer). On login/start the app looks its own
-  /// record up by email+device and applies the entitlement
-  /// automatically — no key typing. Manual TB entry remains as
-  /// fallback in the license screen. Returns true when applied.
+  /// Binding ids to try for an activation record (1.1.66).
+  /// The bot hashes the device id AS TYPED by the buyer
+  /// (Windows GUIDs arrive braced/lowercase), while the app
+  /// normalises to bare uppercase — the single-form lookup
+  /// missed the record after an update/reinstall wiped secure
+  /// storage and a paid plan reverted to free (Gesmat@gmail.com,
+  /// 2026-12-13). Try every equivalent form; all are this device.
+  static List<String> activationBindings(String email, String device) {
+    final e = email.trim().toLowerCase();
+    final norm = DeviceIdService.normalize(device);
+    final variants = <String>{
+      device.trim(),
+      norm,
+      norm.toLowerCase(),
+      '{$norm}',
+      '{${norm.toLowerCase()}}',
+    };
+    return [
+      for (final v in variants)
+        sha256.convert(utf8.encode('$e|$v')).toString(),
+    ];
+  }
+
+  /// Pure entitlement check (testable): active + not expired.
+  static bool entitlementValid(Object? data, DateTime now) {
+    if (data is! Map || data['active'] != true) return false;
+    final expiry = DateTime.tryParse('${data['expires_at'] ?? ''}');
+    if (expiry == null) return '${data['plan']}' == '9';
+    return expiry.isAfter(now);
+  }
+
+  static const _lastEmailKey = 'turkbot_license_email';
+
+  /// Auto-activation (1.1.55, hardened 1.1.66): the bot publishes
+  /// a hashed activation record at
+  /// turkbot/activations/<sha256(email|device)>.json when a
+  /// license is issued. On EVERY launch the app re-validates it
+  /// (main gate) and restores the paid plan automatically, so an
+  /// update/reinstall on the same device never drops a buyer to
+  /// free. The email is remembered so re-validation still works
+  /// when the account session was lost in the update. Manual TB
+  /// entry remains as fallback. Returns true when newly applied.
   Future<bool> tryAutoActivate(String? email) async {
     final wasValid = await _autoEntitlementValid();
     try {
-      final e = (email ?? '').trim().toLowerCase();
+      var e = (email ?? '').trim().toLowerCase();
+      if (e.isNotEmpty) {
+        try {
+          await _storage.write(key: _lastEmailKey, value: e);
+        } catch (_) {}
+      } else {
+        try {
+          e = (await _storage.read(key: _lastEmailKey) ?? '')
+              .trim()
+              .toLowerCase();
+        } catch (_) {}
+      }
       if (e.isEmpty) return false;
       final device = await _deviceId();
-      final binding = sha256.convert(utf8.encode('$e|$device')).toString();
-      final url =
-          'https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/turkbot/activations/$binding.json'
-          '?t=${DateTime.now().millisecondsSinceEpoch}';
-      final res = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 8));
-      if (res.statusCode != 200) return false;
-      final data = jsonDecode(res.body);
-      if (data is! Map || data['active'] != true) return false;
-      if ('${data['binding']}' != binding) return false;
-      if ('${data['email_sha256']}' !=
-          sha256.convert(utf8.encode(e)).toString()) return false;
-      if ('${data['device_sha256']}' !=
-          sha256.convert(utf8.encode(device)).toString()) return false;
-      await _storage.write(key: _autoKey, value: jsonEncode(data));
-      final applied = await _autoEntitlementValid();
-      if (applied && !wasValid) {
-        await NotificationService().add(
-          AppNotification(
-            id: 'license-auto-activated',
-            accountId: 'license',
-            accountName: 'TurkBot',
-            body: 'لایسنس شما خودکار فعال شد. برای اعمال کامل، برنامه را راه‌اندازی مجدد کنید.',
-            createdAt: DateTime.now(),
-          ),
-          targetType: 'license',
-        );
-        return true;
+      final storedDevice = await _storedActivationDeviceId();
+      final devices = <String>{
+        device,
+        if (storedDevice != null && storedDevice.isNotEmpty) storedDevice,
+      };
+      for (final dev in devices) {
+        for (final binding in activationBindings(e, dev)) {
+          final url =
+              'https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/turkbot/activations/$binding.json'
+              '?t=${DateTime.now().millisecondsSinceEpoch}';
+          final res = await http
+              .get(Uri.parse(url))
+              .timeout(const Duration(seconds: 8));
+          if (res.statusCode != 200) continue;
+          final data = jsonDecode(res.body);
+          if (data is! Map || data['active'] != true) continue;
+          if ('${data['binding']}' != binding) continue;
+          if ('${data['email_sha256']}' !=
+              sha256.convert(utf8.encode(e)).toString()) {
+            continue;
+          }
+          // device_sha256 was hashed from the as-typed form;
+          // accept any equivalent form of THIS device.
+          final norm = DeviceIdService.normalize(dev);
+          final deviceHashes = <String>{
+            for (final v in <String>{
+              dev.trim(),
+              norm,
+              norm.toLowerCase(),
+              '{$norm}',
+              '{${norm.toLowerCase()}}',
+            })
+              sha256.convert(utf8.encode(v)).toString(),
+          };
+          if (!deviceHashes.contains('${data['device_sha256']}')) {
+            continue;
+          }
+          await _storage.write(key: _autoKey, value: jsonEncode(data));
+          final applied = await _autoEntitlementValid();
+          if (applied && !wasValid) {
+            await NotificationService().add(
+              AppNotification(
+                id: 'license-auto-activated',
+                accountId: 'license',
+                accountName: 'TurkBot',
+                body: 'لایسنس شما خودکار فعال شد. برای اعمال کامل، برنامه را راه‌اندازی مجدد کنید.',
+                createdAt: DateTime.now(),
+              ),
+              targetType: 'license',
+            );
+            return true;
+          }
+          return false;
+        }
       }
       return false;
     } catch (_) {

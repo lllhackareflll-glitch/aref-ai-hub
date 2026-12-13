@@ -410,6 +410,39 @@ class _LicenseScreenState extends State<LicenseScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
+        // 1.1.66: NEVER trap the user on this page (Aref PC
+        // photo 18:19: no back button). Back + home always,
+        // whatever route pushed this screen.
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF1A0B2E),
+          foregroundColor: Colors.white,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            tooltip: 'بازگشت',
+            onPressed: () {
+              if (widget.onBack != null) {
+                widget.onBack!();
+              } else {
+                Navigator.of(context).maybePop();
+              }
+            },
+          ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.home),
+              tooltip: 'خانه',
+              onPressed: () {
+                if (widget.onBack != null) {
+                  widget.onBack!();
+                } else {
+                  Navigator.of(context)
+                      .popUntil((r) => r.isFirst);
+                }
+              },
+            ),
+          ],
+          title: const Text('فعال‌سازی لایسنس'),
+        ),
         // Main actions live in a sticky bottom bar (bottom of the
         // page, never in the middle of the scrollable card).
         bottomNavigationBar: SafeArea(
@@ -612,12 +645,13 @@ class _LicenseScreenState extends State<LicenseScreen> {
                       ],
                       const SizedBox(height: 20),
                       _pricingCard(),
-                      if (widget.onBack != null) ...[
+                      ...[
                         const SizedBox(height: 8),
                         TextButton(
-                          onPressed: widget.onBack,
+                          onPressed: widget.onBack ??
+                              () => Navigator.of(context).maybePop(),
                           child: const Text(
-                            'بازگشت به دوره رایگان',
+                            'بازگشت',
                             style:
                                 TextStyle(color: Color(0xFFB388FF)),
                           ),
