@@ -161,6 +161,9 @@ class ProfileBrowserService {
   /// ('pending', 'requiresRestart', 'error') blocks the delete.
   static Future<({bool deleted, String status})> deleteProfile(
       String profileName) async {
+    // 1.1.71: retry while busy/pending — hidden view close
+    // is async; a single attempt dead-ended with (busy).
+    for (var attempt = 0; attempt < 6; attempt++) {
     try {
       // 10s budget: a wedged platform call must not hang the
       // delete flow (the caller then reports the failure instead
@@ -175,10 +178,21 @@ class ProfileBrowserService {
       if (!result.isDeleted && status == 'notFound') {
         return (deleted: true, status: status);
       }
-      return (deleted: result.isDeleted, status: status);
+      if (result.isDeleted) return (deleted: true, status: status);
+      if (attempt < 5) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        continue;
+      }
+      return (deleted: false, status: status);
     } catch (_) {
+      if (attempt < 5) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        continue;
+      }
       return (deleted: false, status: 'error');
     }
+    }
+    return (deleted: false, status: 'error');
   }
 
   /// Short Persian retry hint for a profile-delete failure, so the

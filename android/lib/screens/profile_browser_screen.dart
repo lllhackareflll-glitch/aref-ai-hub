@@ -187,7 +187,6 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   bool _vpnBlocked = false;
   String _errorText = '';
   bool _loading = true;
-  int _progress = 0;
   /// Load watchdog: a page load that never finishes (hung
   /// connection, stalled server) must NOT spin the loader forever.
   /// Armed on every page start; if onPageFinished has not fired
@@ -743,7 +742,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     }
     await controller.setNavigationDelegate(NavigationDelegate(
       onProgress: (p) {
-        if (mounted) setState(() => _progress = p);
+        if (mounted) setState(() {});
       },
       onPageStarted: (_) {
         if (mounted) setState(() => _loading = true);

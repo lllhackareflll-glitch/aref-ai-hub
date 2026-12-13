@@ -26,6 +26,7 @@ import '../services/license_service.dart';
 import '../services/notes_service.dart';
 import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
+import '../widgets/background_sync_host.dart';
 import '../services/provider_urls.dart';
 import '../services/remote_config_service.dart';
 import '../services/reminder_service.dart';
@@ -1876,6 +1877,8 @@ class _MessengerScreenState extends State<MessengerScreen>
       // account stays, with a retryable warning, instead of a
       // "deleted" account whose login survives in an orphaned
       // profile store.
+      BackgroundSyncHost.closeAccount(account.id);
+      await Future<void>.delayed(const Duration(seconds: 2));
       final profile =
           await ProfileBrowserService.deleteProfile(account.profileName);
       if (!profile.deleted) {

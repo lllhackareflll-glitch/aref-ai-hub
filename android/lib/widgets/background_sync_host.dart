@@ -59,6 +59,13 @@ class BackgroundSyncHost extends StatefulWidget {
 
   static void foregroundOpened(String accountId) =>
       foregroundAccounts.add(accountId);
+
+  /// Close hidden view for an account before deleting its
+  /// profile data (1.1.71 busy fix): profile deletion fails
+  /// while the hidden WebView holds it.
+  static final Set<String> closedAccounts = {};
+  static void closeAccount(String accountId) =>
+      closedAccounts.add(accountId);
   static void foregroundClosed(String accountId) =>
       foregroundAccounts.remove(accountId);
 
@@ -263,7 +270,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
       // priority first; AI/tool sections lazy-open on entry
       // and notify via bridge while open. Tradeoff stated
       // honestly in release notes.
-      for (final account in sorted.where((a) => a.status != 'paused').take(5)) {
+      for (final account in sorted.where((a) => a.status != 'paused' && !BackgroundSyncHost.closedAccounts.contains(a.id)).take(5)) {
         if (!mounted) return;
         if (_views.any((v) => v.account.id == account.id)) continue;
         final url = providerUrlFor(account);
@@ -472,6 +479,11 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
     _polling = true;
     try {
       for (final view in List.of(_views)) {
+        if (BackgroundSyncHost.closedAccounts.contains(view.account.id)) {
+          if (view.controller != null) await _suspendView(view);
+          view.state = 'closed';
+          continue;
+        }
         final inForeground =
             BackgroundSyncHost.foregroundAccounts.contains(view.account.id);
         if (inForeground) {

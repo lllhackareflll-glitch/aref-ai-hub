@@ -7,6 +7,7 @@ import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/app_icon_service.dart';
 import '../services/profile_browser_service.dart';
+import '../widgets/background_sync_host.dart';
 import '../services/provider_urls.dart';
 import '../widgets/agent_lock_gate.dart';
 import '../widgets/service_avatar.dart';
@@ -338,6 +339,8 @@ class _AppsScreenState extends State<AppsScreen> {
         await AvatarService.deleteAvatarFile(account.customIconPath!);
       }
       await _activity.record('حساب حذف شد', account.displayName);
+      BackgroundSyncHost.closeAccount(account.id);
+      await Future<void>.delayed(const Duration(seconds: 2));
       final profile =
           await ProfileBrowserService.deleteProfile(account.profileName);
       await _load();
