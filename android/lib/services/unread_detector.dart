@@ -37,6 +37,14 @@ class UnreadProbe {
   final String href;
   final String visibility;
 
+  /// Browser error/offline page (1.1.64): Chromium/WebView2
+  /// error text («Checking the proxy and the firewall»,
+  /// ERR_TIMED_OUT, "site can't be reached"...). Aref's PC
+  /// 2026-12-13 15:02: a Rubika error page was notified as a
+  /// new message. Error pages are probe failures, NEVER
+  /// messages: no notification, no ThreadStore entry.
+  final bool errorPage;
+
   const UnreadProbe({
     this.title = '',
     this.titleCount = 0,
@@ -46,6 +54,7 @@ class UnreadProbe {
     this.loggedOut = false,
     this.href = '',
     this.visibility = '',
+    this.errorPage = false,
   });
 
   int get count => titleCount > badgeCount ? titleCount : badgeCount;
@@ -62,6 +71,9 @@ class UnreadProbe {
       loggedOut: j['loggedOut'] == true,
       href: '${j['href'] ?? ''}',
       visibility: '${j['vis'] ?? ''}',
+      errorPage: j['errorPage'] == true ||
+          isBrowserErrorText(title) ||
+          isBrowserErrorText('${j['sig'] ?? ''}'),
     );
   }
 
@@ -94,7 +106,7 @@ class UnreadDecision {
 /// before TurkBot started watching.
 UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
   if (prev == null) return UnreadDecision.none;
-  if (cur.conflictScreen || cur.loggedOut) {
+  if (cur.errorPage || cur.conflictScreen || cur.loggedOut) {
     // Not a message; the caller handles session recovery.
     return UnreadDecision.none;
   }
@@ -120,7 +132,9 @@ UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
 /// across restarts). Same signature as last time = already
 /// told the user, stay silent.
 UnreadDecision evaluateCatchUp(String? persistedSig, UnreadProbe cur) {
-  if (cur.conflictScreen || cur.loggedOut) return UnreadDecision.none;
+  if (cur.errorPage || cur.conflictScreen || cur.loggedOut) {
+    return UnreadDecision.none;
+  }
   if (cur.count <= 0 || cur.unreadSignature.isEmpty) {
     return UnreadDecision.none;
   }
@@ -152,6 +166,8 @@ const unreadProbeJs = r'''
     var loggedOut = !!document.querySelector(
       '[data-testid="qrcode"], [data-ref], canvas[aria-label*="Scan" i], canvas[aria-label*="QR" i]') ||
       /log in to whatsapp web|link with phone number|scan the qr code|ورود به واتساپ وب|کد QR را اسکن|با شماره تلفن وارد/i.test(bodyText);
+    var errorPage = /^(chrome-error|about:neterror)/.test(location.href) ||
+      /ERR_[A-Z_]+|checking the (connection|proxy)|proxy and the firewall|site can.t be reached|can.t reach this page|no internet|you.re offline|dns_probe|timed out|connection (was )?(reset|refused|closed)|err_internet_disconnected|err_name_not_resolved|err_connection/i.test(title + ' ' + bodyText.slice(0, 2000));
     var badges = 0; var sigParts = [];
     var els = document.querySelectorAll('span[aria-label]');
     for (var i = 0; i < els.length; i++) {
@@ -171,10 +187,10 @@ const unreadProbeJs = r'''
     }
     return JSON.stringify({title: title, badges: badges,
       sig: sigParts.slice(0, 5).join(' | '),
-      conflict: conflict, loggedOut: loggedOut,
+      conflict: conflict, loggedOut: loggedOut, errorPage: errorPage,
       href: location.href, vis: document.visibilityState || ''});
   } catch (e) {
-    return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false, href: location.href, vis: ''});
+    return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false, errorPage: false, href: location.href, vis: ''});
   }
 })()
 ''';
@@ -195,3 +211,20 @@ const reclaimSessionJs = r'''
   return 'none';
 })()
 ''';
+
+
+/// Browser error/offline page text guard (1.1.64), shared by
+/// the unread probe and workspace capture: Chromium/WebView2
+/// error copy must never be recorded or notified as a message.
+bool isBrowserErrorText(String text) {
+  if (text.isEmpty) return false;
+  return RegExp(
+    r'ERR_[A-Z_]{3,}|checking the (connection|proxy)|proxy and the firewall|'
+    r"site can.t be reached|can.t reach this page|no internet|you.re offline|"
+    r'dns_probe|err_internet_disconnected|err_name_not_resolved|'
+    r'err_connection|connection (was )?(reset|refused|closed)|'
+    r'this site can.t provide a secure connection|'
+    r'اتصال به اینترنت برقرار نیست|صفحه در دسترس نیست',
+    caseSensitive: false,
+  ).hasMatch(text);
+}

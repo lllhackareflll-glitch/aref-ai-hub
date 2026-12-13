@@ -81,12 +81,21 @@ class AgentAccount {
   /// keeps the platform UA).
   final bool desktopMode;
 
+  /// True once the user explicitly toggled desktop mode for
+  /// this section (1.1.64): their choice then wins over the
+  /// messenger-host default, including turning it OFF.
+  final bool desktopModeSet;
+
   /// True when the workspace for [url] must use a desktop Chrome
   /// user agent: the account opted into desktop mode, or the site
   /// is WhatsApp Web (its QR login never appears under a mobile
   /// UA). Pure helper, unit-tested in whatsapp_web_test.dart.
   static bool needsDesktopUserAgent(
-      {required bool desktopMode, required String url}) {
+      {required bool desktopMode,
+      bool desktopModeSet = false,
+      required String url}) {
+    // Explicit user toggle wins (1.1.64), on or off.
+    if (desktopModeSet) return desktopMode;
     if (desktopMode) return true;
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
     // Desktop UA for the messenger/webmail logins (1.1.54): with a
@@ -167,6 +176,7 @@ class AgentAccount {
     this.avatarPath,
     this.customIconPath,
     this.desktopMode = false,
+    this.desktopModeSet = false,
   });
 
   AgentAccount copyWith({
@@ -190,6 +200,7 @@ class AgentAccount {
     String? avatarPath,
     String? customIconPath,
     bool? desktopMode,
+    bool? desktopModeSet,
     bool clearModel = false,
     bool clearDepartment = false,
     bool clearAvatarColor = false,
@@ -229,6 +240,7 @@ class AgentAccount {
             ? null
             : (customIconPath ?? this.customIconPath),
         desktopMode: desktopMode ?? this.desktopMode,
+        desktopModeSet: desktopModeSet ?? this.desktopModeSet,
       );
 
   /// Lenient decode: wrong-typed or missing optional fields fall
@@ -266,6 +278,7 @@ class AgentAccount {
       avatarPath: safeStrOrNull(j['avatar_path']),
       customIconPath: safeStrOrNull(j['custom_icon_path']),
       desktopMode: safeBool(j['desktop_mode']),
+      desktopModeSet: safeBool(j['desktop_mode_set']),
     );
   }
 
@@ -291,5 +304,6 @@ class AgentAccount {
         'avatar_path': avatarPath,
         'custom_icon_path': customIconPath,
         'desktop_mode': desktopMode,
+        'desktop_mode_set': desktopModeSet,
       };
 }

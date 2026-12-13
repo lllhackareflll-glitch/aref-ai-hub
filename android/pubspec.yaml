@@ -1,7 +1,7 @@
 name: aref_ai_hub
 description: AREF AI HUB — multi-account AI workspace (Android)
 publish_to: "none"
-version: 1.1.63+63
+version: 1.1.64+64
 environment:
   sdk: ">=3.4.0 <4.0.0"
   flutter: ">=3.22.0"
@@ -88,3 +88,4 @@ flutter:
     # is bundled, so every logo in android/assets/brand/ is
     # available (whatsapp, instagram, muse, gemini, ...).
     - assets/brand/
+    - assets/tray.ico

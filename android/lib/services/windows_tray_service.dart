@@ -14,11 +14,18 @@ class WindowsTrayService with WindowListener, TrayListener {
 
   static Future<void> init() async {
     if (!Platform.isWindows) return;
+    // X button -> minimize to tray next to the clock, never
+    // quit (Aref order 2026-12-13 15:15). Each step isolated:
+    // the old code never set a tray ICON, so the window hid
+    // with no icon to restore from (looked fully closed).
     try {
       await windowManager.ensureInitialized();
       await windowManager.setPreventClose(true);
       windowManager.addListener(_instance);
+    } catch (_) {}
+    try {
       trayManager.addListener(_instance);
+      await trayManager.setIcon('assets/tray.ico');
       await trayManager.setToolTip('TurkBot — همگام‌سازی پس‌زمینه فعال است');
       await trayManager.setContextMenu(Menu(items: [
         MenuItem(key: 'show', label: 'باز کردن TurkBot'),
@@ -36,6 +43,12 @@ class WindowsTrayService with WindowListener, TrayListener {
 
   @override
   void onTrayIconMouseDown() {
+    windowManager.show();
+    windowManager.focus();
+  }
+
+  @override
+  void onTrayIconDoubleMouseDown() {
     windowManager.show();
     windowManager.focus();
   }

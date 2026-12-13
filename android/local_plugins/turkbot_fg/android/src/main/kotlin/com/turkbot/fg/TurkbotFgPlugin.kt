@@ -3,7 +3,13 @@ package com.turkbot.fg
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.app.Activity
+import android.app.PictureInPictureParams
+import android.os.Build
+import android.util.Rational
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import androidx.webkit.ProxyConfig
@@ -11,15 +17,25 @@ import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
 import java.util.concurrent.Executors
 
-class TurkbotFgPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+class TurkbotFgPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware {
     private lateinit var channel: MethodChannel
     private lateinit var context: Context
+    private var activity: Activity? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, "turkbot_fg")
         channel.setMethodCallHandler(this)
     }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        activity = binding.activity
+    }
+    override fun onDetachedFromActivityForConfigChanges() { activity = null }
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        activity = binding.activity
+    }
+    override fun onDetachedFromActivity() { activity = null }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -32,6 +48,24 @@ class TurkbotFgPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                         context.startService(intent)
                     }
                     result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            }
+            "enterPip" -> {
+                // Picture-in-picture (1.1.64): float this section
+                // over other apps. Needs supportsPictureInPicture
+                // on MainActivity (merged from library manifest).
+                try {
+                    val act = activity
+                    if (act == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                        result.success(false)
+                    } else {
+                        val params = PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(9, 16))
+                            .build()
+                        result.success(act.enterPictureInPictureMode(params))
+                    }
                 } catch (e: Exception) {
                     result.success(false)
                 }

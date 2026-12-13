@@ -50,6 +50,17 @@ class TurkbotFg {
     }
   }
 
+  /// Android picture-in-picture (1.1.64): float TurkBot over
+  /// other apps. False when unsupported.
+  static Future<bool> enterPip() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('enterPip') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> stop() async {
     if (!Platform.isAndroid) return false;
     try {

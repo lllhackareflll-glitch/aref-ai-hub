@@ -19,6 +19,7 @@ import '../services/thread_service.dart';
 import '../services/unread_detector.dart';
 import 'package:turkbot_fg/turkbot_fg.dart';
 import '../services/workspace_capture_service.dart';
+import '../services/web_notification_bridge.dart';
 
 /// Background sync (1.1.55, user order): on app start, preload
 /// EVERY logged-in web account/agent (WhatsApp, Telegram,
@@ -341,6 +342,34 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         view.detail = '';
       }
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      // Web Notification bridge (1.1.64): hidden views get the
+      // granted-permission shim too, so a site's own new-message
+      // notification reaches the OS even while TurkBot is in
+      // the background — no address-bar button needed.
+      try {
+        await controller.setNavigationDelegate(NavigationDelegate(
+          onWebResourceError: (e) {
+            view.state = 'load-error';
+            view.detail = '${e.errorCode} ${e.description}';
+            unawaited(BgSyncDiagnostics.log(
+                '${view.account.providerSlug}: LOAD ERROR ${e.errorCode} ${e.description} url=${e.url}'));
+          },
+          onPageFinished: (url) {
+            unawaited(BgSyncDiagnostics.log(
+                '${view.account.providerSlug}: page finished $url'));
+          },
+        ));
+      } catch (_) {}
+      await WebNotificationBridge.attach(controller,
+          accountId: view.account.id,
+          accountName: view.account.displayName);
+      try {
+        await controller.tryAddUserScript(WebViewUserScript(
+          source: WebNotificationBridge.js,
+          injectionTime: WebViewUserScriptInjectionTime.documentStart,
+          forMainFrameOnly: false,
+        ));
+      } catch (_) {}
       try {
         await controller.setFileSelector((params) async {
           if (params.mode == WebViewFileSelectorMode.save) {
@@ -358,7 +387,8 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         });
       } catch (_) {}
       if (AgentAccount.needsDesktopUserAgent(
-          desktopMode: view.account.desktopMode, url: url)) {
+          desktopMode: view.account.desktopMode,
+          desktopModeSet: view.account.desktopModeSet, url: url)) {
         try {
           await controller.setUserAgent(
               'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
@@ -447,9 +477,26 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
           if (probe == null) {
             throw StateError('probe parse failed: $result');
           }
-          view.probeFailures = 0;
-          view.lastOkProbeAt = DateTime.now();
-          if (probe.conflictScreen) {
+          if (probe.errorPage) {
+            // Browser error/offline page (1.1.64): probe
+            // failure only — never notify/record. Reload on
+            // the same watchdog cadence as probe failures.
+            view.probeFailures++;
+            view.state = 'error-page';
+            view.detail = 'صفحه خطای اتصال';
+            view.lastProbe = null;
+            view.catchUpDone = false;
+            if (view.probeFailures == 1 || view.probeFailures % 6 == 0) {
+              unawaited(BgSyncDiagnostics.log(
+                  '${view.account.providerSlug}: error page x${view.probeFailures} at ${probe.href} — not notified'));
+            }
+            if (view.probeFailures >= 6) {
+              view.probeFailures = 0;
+              try {
+                await controller.reload();
+              } catch (_) {}
+            }
+          } else if (probe.conflictScreen) {
             view.state = 'conflict';
             // Another window took the session; reclaim it for
             // the background view (foreground is closed here).
@@ -461,6 +508,8 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
             unawaited(BgSyncDiagnostics.log(
                 '${view.account.providerSlug}: conflict screen, reclaim clicked'));
           } else if (probe.loggedOut) {
+            view.probeFailures = 0;
+            view.lastOkProbeAt = DateTime.now();
             // 1.1.63: a logged-out account can NEVER capture a
             // message. Say so (throttled) instead of failing
             // silently forever — the user just has to open the
@@ -490,6 +539,8 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
               unawaited(BgSyncDiagnostics.log(
                   '${view.account.providerSlug}: watching again (${probe.href})'));
             }
+            view.probeFailures = 0;
+            view.lastOkProbeAt = DateTime.now();
             view.state = 'watching';
             final prev = view.lastProbe;
             var decision = evaluateUnread(prev, probe);
@@ -512,9 +563,14 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                   view.account.id, probe.unreadSignature));
               unawaited(BgSyncDiagnostics.log(
                   '${view.account.providerSlug}: NEW MESSAGE (${decision.reason}, count=${probe.count})'));
-              final preview = probe.unreadSignature.isEmpty
+              // Notification must show the REAL message content
+              // (sender + text from the unread row), not a
+              // generic alert (Aref order 2026-12-13 15:13).
+              final previewText = probe.unreadSignature.isEmpty
                   ? ''
-                  : '\n${probe.unreadSignature.split(' | ').first}';
+                  : probe.unreadSignature.split(' | ').first.trim();
+              final preview =
+                  previewText.isEmpty ? '' : '\n$previewText';
               try {
                 await ThreadStore().addMessage(
                   agentId: view.account.id,
@@ -529,8 +585,9 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                 accountName: view.account.displayName.trim().isEmpty
                     ? 'TurkBot'
                     : view.account.displayName.trim(),
-                body:
-                    'پیام جدید (${probe.count} خوانده‌نشده) — بدون باز کردن بخش رسید.$preview',
+                body: previewText.isEmpty
+                    ? 'پیام جدید در ${view.account.displayName} (${probe.count} خوانده‌نشده)'
+                    : '$previewText\n(${probe.count} خوانده‌نشده در ${view.account.displayName})',
                 createdAt: DateTime.now(),
               ));
             }
@@ -563,17 +620,26 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         }
         _publishStatus();
         const messaging = {'whatsapp', 'telegram', 'instagram'};
+        // 1.1.64: background capture/notify only for messenger
+        // providers (rubika/gmail/outlook/slack here; whatsapp/
+        // telegram/instagram via the unread probe above). AI/
+        // tool sections never notify page text.
         if (view.ticks % 3 == 0 &&
+            view.state != 'error-page' &&
             !messaging.contains(view.account.providerSlug)) {
           try {
             await WorkspaceCaptureService.captureOnce(
               controller,
               agentId: view.account.id,
               accountName: view.account.displayName,
+              providerSlug: view.account.providerSlug,
+              background: true,
             ).timeout(const Duration(seconds: 8));
           } catch (_) {}
         }
-        await _scanMedia(view, controller);
+        if (view.state != 'error-page') {
+          await _scanMedia(view, controller);
+        }
       }
     } finally {
       _polling = false;
@@ -584,6 +650,12 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
   /// is recorded into its conversation history + notification,
   /// without opening the section. First scan is baseline only.
   Future<void> _scanMedia(_BgView view, WebViewController c) async {
+    // Messenger/inbox providers only (1.1.64): AI/tool pages
+    // must not notify/record arbitrary page media either.
+    if (!WorkspaceCaptureService.isMessengerProvider(
+        view.account.providerSlug)) {
+      return;
+    }
     try {
       final raw = await c
           .runJavaScriptReturningResult(

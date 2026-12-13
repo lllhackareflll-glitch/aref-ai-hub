@@ -7,6 +7,12 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application>
+        <!-- PiP (1.1.64): merged onto the app MainActivity. -->
+        <activity
+            android:name="com.example.aref_ai_hub.MainActivity"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
         <service
             android:name=".TurkBotForegroundService"
             android:exported="false"

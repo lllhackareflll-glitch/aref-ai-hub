@@ -5,6 +5,7 @@ import 'package:webview_all/webview_all.dart';
 import 'notification_service.dart';
 import 'safe_decode.dart';
 import 'thread_service.dart';
+import 'unread_detector.dart';
 
 /// §1 — auto-save on entering / returning from a workspace
 /// (user override 2026-11-30 19:11, replacing the 16:34 safe-method
@@ -56,6 +57,27 @@ class WorkspaceCapture {
 
 class WorkspaceCaptureService {
   static const _maxChars = 8000;
+
+  /// Providers whose background page may notify/record ONLY on
+  /// a real unread-message signal (1.1.64). AI/tool sections
+  /// (Flow, Grok, ChatGPT, ...) must NEVER notify arbitrary
+  /// page-text changes — Aref's PC got toasts for a Rubika
+  /// error page (15:02) and Flow country-availability text
+  /// (15:08) on 2026-12-13. Background capture is therefore
+  /// messenger/inbox-only; foreground capture (user inside
+  /// the workspace, §1) is unchanged.
+  static const messengerProviders = {
+    'whatsapp',
+    'telegram',
+    'rubika',
+    'instagram',
+    'gmail',
+    'outlook',
+    'slack',
+  };
+
+  static bool isMessengerProvider(String? slug) =>
+      slug != null && messengerProviders.contains(slug);
 
   /// Hashes of texts already saved this session, per agent —
   /// the in-memory half of the dedupe (the other half is the
@@ -111,7 +133,13 @@ class WorkspaceCaptureService {
     WebViewController controller, {
     required String agentId,
     String? accountName,
+    String? providerSlug,
+    bool background = false,
   }) async {
+    // Background: messenger/inbox providers only (1.1.64).
+    if (background && !isMessengerProvider(providerSlug)) {
+      return false;
+    }
     try {
       final cap = await readPage(controller);
       if (cap == null) return false;
@@ -125,6 +153,16 @@ class WorkspaceCaptureService {
       // only ever fires for the fallback.
       var userText = cap.userText;
       var assistantText = cap.assistantText;
+      // Browser error/offline page (1.1.64): never record or
+      // notify Chromium error copy as an agent reply (Rubika
+      // error page notified on Aref's PC, 2026-12-13 15:02).
+      if (assistantText != null && isBrowserErrorText(assistantText)) {
+        assistantText = null;
+      }
+      if (userText != null && isBrowserErrorText(userText)) {
+        userText = null;
+      }
+      if (userText == null && assistantText == null) return false;
       final store = ThreadStore();
       final recent = await store.messagesFor(agentId);
       final tail = recent.length > 3

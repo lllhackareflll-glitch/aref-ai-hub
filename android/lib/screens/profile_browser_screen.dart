@@ -20,6 +20,9 @@ import '../services/safe_decode.dart';
 import '../services/thread_service.dart';
 import '../services/provider_urls.dart';
 import '../services/vpn_guard_service.dart';
+import '../services/web_notification_bridge.dart';
+import '../services/pip_service.dart';
+import '../services/web_context_menu.dart';
 import '../services/workspace_capture_service.dart';
 import '../widgets/agent_lock_gate.dart';
 import '../widgets/background_sync_host.dart';
@@ -400,13 +403,21 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         }
       }
       _injectJs = [
+        // Web Notification bridge (1.1.64): always on, so sites
+        // like WhatsApp Web see notification permission granted
+        // and their notifications reach the OS through TurkBot.
+        WebNotificationBridge.js,
+        WebContextMenu.js,
         // WebRTC leak block whenever geo spoof is ON for this
         // app (tick on), never when off (tick off = real values).
         if (widget.account.blockWebRtc || geo.enabled) _webRtcBlockJs,
         if (geo.enabled) geo.toJs(),
       ].join('\n');
     } catch (_) {
-      _injectJs = widget.account.blockWebRtc ? _webRtcBlockJs : '';
+      _injectJs = [
+          WebNotificationBridge.js,
+          if (widget.account.blockWebRtc) _webRtcBlockJs,
+        ].join('\n');
     }
     // Re-inject on the live controller when there is one.
     await _registerDocumentStartScript(_controller);
@@ -422,11 +433,13 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// page-started/finished injection where unsupported.
   Future<void> _registerDocumentStartScript(
       WebViewController? controller) async {
-    if (controller == null || _injectJs.isEmpty) return;
+    if (controller == null) return;
+    final source =
+        _injectJs.isEmpty ? WebNotificationBridge.js : _injectJs;
     try {
       await controller.removeAllUserScripts();
       await controller.tryAddUserScript(WebViewUserScript(
-        source: _injectJs,
+        source: source,
         injectionTime: WebViewUserScriptInjectionTime.documentStart,
         forMainFrameOnly: false,
       ));
@@ -675,6 +688,14 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
 
   Future<void> _configureInner(WebViewController controller) async {
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await WebNotificationBridge.attach(controller,
+        accountId: widget.account.id,
+        accountName: widget.account.displayName);
+    await WebContextMenu.attach(controller,
+        contextOf: () => context,
+        openInternal: (url) async {
+          await controller.loadRequest(Uri.parse(url));
+        });
     // Before first load: document-start geo/WebRTC overrides.
     await _registerDocumentStartScript(controller);
     // Desktop UA (§17, WhatsApp Web): only for accounts that
@@ -684,7 +705,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     // to set it is not fatal: the page loads with the platform
     // UA instead of the screen failing.
     if (AgentAccount.needsDesktopUserAgent(
-        desktopMode: widget.account.desktopMode, url: _url)) {
+        desktopMode: widget.account.desktopMode,
+        desktopModeSet: widget.account.desktopModeSet, url: _url)) {
       try {
         await controller.setUserAgent(_desktopUserAgent);
       } catch (_) {}
@@ -1678,6 +1700,34 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// profiles are untouched. In the shared fallback mode there is no
   /// per-account store, so this logs out of every account in the
   /// shared browser — the button label says so.
+  /// Per-section desktop/mobile toggle (1.1.64): persisted on
+  /// the account, applies immediately via UA switch + reload.
+  Future<void> _toggleDesktopMode() async {
+    final nowOn = AgentAccount.needsDesktopUserAgent(
+        desktopMode: widget.account.desktopMode,
+        desktopModeSet: widget.account.desktopModeSet,
+        url: _url);
+    final updated = widget.account
+        .copyWith(desktopMode: !nowOn, desktopModeSet: true);
+    await ApiClient().saveAccount(updated);
+    final c = _controller;
+    if (c != null) {
+      try {
+        await c.setUserAgent(!nowOn
+            ? _desktopUserAgent
+            : 'Mozilla/5.0 (Linux; Android 14; SM-G780G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36');
+        await c.reload();
+      } catch (_) {}
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(!nowOn
+              ? 'حالت دسکتاپ برای این بخش روشن شد.'
+              : 'حالت دسکتاپ برای این بخش خاموش شد (نسخه موبایل).')));
+      setState(() {});
+    }
+  }
+
   Future<void> _freshLogin() async {
     // Shared fallback: there is no per-account store, so this
     // logs out of EVERY account (D27). Say so explicitly and
@@ -1904,11 +1954,36 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                     _showProfileInfo();
                   } else if (value == 'open_external') {
                     _openExternal();
+                  } else if (value == 'desktop_mode') {
+                    _toggleDesktopMode();
+                  } else if (value == 'pip') {
+                    PipService.toggle().then((ok) {
+                      if (!ok && mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                              content: Text(
+                                  'تصویر در تصویر روی این دستگاه پشتیبانی نمی‌شود.')),
+                        );
+                      }
+                    });
                   } else if (value == 'fresh_login') {
                     _freshLogin();
                   }
                 },
                 itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: 'desktop_mode',
+                    child: Text(AgentAccount.needsDesktopUserAgent(
+                            desktopMode: widget.account.desktopMode,
+                            desktopModeSet: widget.account.desktopModeSet,
+                            url: _url)
+                        ? '✓ حالت دسکتاپ (روشن)'
+                        : 'حالت دسکتاپ (خاموش)'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'pip',
+                    child: Text('تصویر در تصویر (شناور)'),
+                  ),
                   const PopupMenuItem(
                     value: 'clear',
                     child: Text('پاک کردن داده‌های این حساب'),
