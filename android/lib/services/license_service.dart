@@ -351,6 +351,41 @@ class LicenseService {
     return validate(stored);
   }
 
+  /// Current paid plan for UI (1.1.66): stored TB key OR
+  /// auto-activated entitlement, whichever is valid. The home
+  /// banner read only the stored key, so after auto-activation
+  /// pickup (toast arrived) it still showed «پلن رایگان روزانه».
+  Future<LicenseResult?> currentPlan() async {
+    final stored = await storedLicense();
+    if (stored != null && stored.valid && !stored.expired) return stored;
+    try {
+      final raw = await _storage.read(key: _autoKey);
+      if (raw == null || raw.isEmpty) return stored;
+      final data = jsonDecode(raw);
+      if (!entitlementValid(data, DateTime.now())) return stored;
+      final plan = '${(data as Map)['plan'] ?? ''}';
+      final expiry = DateTime.tryParse('${data['expires_at'] ?? ''}') ??
+          _lifetimeExpiry;
+      return LicenseResult(valid: true, expiry: expiry, plan: plan);
+    } catch (_) {
+      return stored;
+    }
+  }
+
+  /// Remaining label: «فعاله — X روز و Y دقیقه مانده» /
+  /// lifetime «فعاله — دائمی». Pure, testable.
+  static String remainingLabel(LicenseResult lic, DateTime now) {
+    if (lic.plan == '9') return 'فعاله — دائمی';
+    final expiry = lic.expiry;
+    if (expiry == null) return 'فعاله';
+    final diff = expiry.difference(now);
+    if (diff.isNegative) return 'منقضی شده';
+    final days = diff.inDays;
+    final minutes = diff.inMinutes - days * 24 * 60;
+    if (days > 0) return 'فعاله — $days روز و $minutes دقیقه مانده';
+    return 'فعاله — ${diff.inMinutes} دقیقه مانده';
+  }
+
   /// True when a stored key exists and is valid and not expired,
   /// or an auto-activated entitlement (below) is still valid.
   Future<bool> hasValidLicense() async {

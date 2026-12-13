@@ -251,7 +251,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadLicense() async {
-    _storedLicense = await LicenseService().storedLicense();
+    _storedLicense = await LicenseService().currentPlan();
     _trialRemaining = await TrialService.trialRemainingSeconds();
     if (mounted) setState(() {});
   }

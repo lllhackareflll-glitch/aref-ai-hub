@@ -418,7 +418,7 @@ class _MessengerScreenState extends State<MessengerScreen>
       }(),
       () async {
         try {
-          lic = await LicenseService().storedLicense();
+          lic = await LicenseService().currentPlan();
         } catch (_) {}
       }(),
       () async {
@@ -3509,18 +3509,12 @@ class _MessengerScreenState extends State<MessengerScreen>
     final lic = _license;
     final licensed =
         lic != null && lic.valid && !lic.expired && lic.expiry != null;
-    final bool lifetime = licensed && lic.plan == '9';
     final String title;
     final String sub;
     final IconData icon;
     if (licensed) {
-      title = 'لایسنس ${LicenseService.planDisplayName(lic.plan ?? '')}';
-      if (lifetime) {
-        sub = 'دائمی — بدون انقضا';
-      } else {
-        final days = lic.expiry!.difference(DateTime.now()).inDays;
-        sub = days <= 0 ? 'امروز منقضی می‌شود' : '$days روز مانده';
-      }
+      title = 'لایسنس ${LicenseService.planDisplayName(lic.plan ?? '')} فعاله';
+      sub = LicenseService.remainingLabel(lic, DateTime.now());
       icon = Icons.verified_outlined;
     } else {
       title = 'پلن رایگان روزانه';

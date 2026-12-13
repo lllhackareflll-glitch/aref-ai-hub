@@ -39,5 +39,19 @@ void main() {
               {'active': false, 'plan': 9}, DateTime.utc(2026)),
           isFalse);
     });
+    test('banner label shows فعاله with days and minutes', () {
+      final lic = LicenseResult(
+          valid: true,
+          plan: '1',
+          expiry: DateTime.utc(2026, 12, 15, 12, 30));
+      expect(
+          LicenseService.remainingLabel(lic, DateTime.utc(2026, 12, 13, 12)),
+          'فعاله — 2 روز و 30 دقیقه مانده');
+      expect(
+          LicenseService.remainingLabel(
+              const LicenseResult(valid: true, plan: '9'),
+              DateTime.utc(2026)),
+          'فعاله — دائمی');
+    });
   });
 }
