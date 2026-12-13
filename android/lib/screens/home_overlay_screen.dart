@@ -4,7 +4,19 @@ import '../models/account.dart';
 import '../services/api_client.dart';
 import '../services/bg_sync_diagnostics.dart';
 import '../widgets/background_sync_host.dart';
+import 'analytics_screen.dart';
+import 'apps_screen.dart';
+import 'automations_screen.dart';
+import 'backup_screen.dart';
+import 'geo_settings_screen.dart';
+import 'guide_screen.dart';
+import 'license_screen.dart';
+import 'notes_screen.dart';
+import 'notifications_screen.dart';
+import 'permissions_screen.dart';
 import 'profile_browser_screen.dart';
+import 'settings_screen.dart';
+import 'support_screen.dart';
 
 /// Home button (1.1.65, Aref order 2026-12-13 17:04): a home
 /// icon at the top of every section. Tapping it opens this
@@ -100,8 +112,59 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
               );
             }
 
+            // Simple home menu (Aref 2026-12-13): every section
+            // one tap from home, no complexity.
+            final sections = <(IconData, String, Widget)>[
+              (Icons.apps, 'اپ‌ها و وب‌ها', const AppsScreen()),
+              (Icons.notifications, 'اعلان‌ها',
+                  const NotificationsScreen()),
+              (Icons.card_membership, 'لایسنس و پلن',
+                  LicenseScreen(onActivated: () {})),
+              (Icons.settings, 'تنظیمات', const SettingsScreen()),
+              (Icons.public, 'فیلترشکن و لوکیشن',
+                  const GeoSettingsScreen()),
+              (Icons.bar_chart, 'آمار', const AnalyticsScreen()),
+              (Icons.note_alt, 'یادداشت‌ها', const NotesScreen()),
+              (Icons.smart_toy, 'اتوماسیون',
+                  const AutomationsScreen()),
+              (Icons.backup, 'پشتیبان‌گیری', const BackupScreen()),
+              (Icons.lock, 'دسترسی‌ها', const PermissionsScreen()),
+              (Icons.help, 'راهنما', const GuideScreen()),
+              (Icons.support_agent, 'پشتیبانی',
+                  const SupportScreen()),
+            ];
             return ListView(
               children: [
+                const ListTile(
+                  title: Text('منوی خانه — همه بخش‌ها',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text('هر بخش با یک ضربه باز می‌شود.'),
+                ),
+                GridView.count(
+                  crossAxisCount: 4,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    for (final (icon, label, page) in sections)
+                      InkWell(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => page),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(icon, size: 30),
+                            const SizedBox(height: 4),
+                            Text(label,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 11)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                const Divider(),
                 const ListTile(
                   title: Text('اپ‌های فعال',
                       style: TextStyle(fontWeight: FontWeight.bold)),
