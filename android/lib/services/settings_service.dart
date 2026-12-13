@@ -76,6 +76,10 @@ class AppSettings {
   /// flow only. Never applies to the single-agent chat.
   final bool autoSendToMembers;
 
+  /// UI style (Aref 20:23): true = new dashboard first page,
+  /// false = old style (sidebar list first). User chooses.
+  final bool dashboardStyleNew;
+
   const AppSettings({
     this.browserChoice = 'chrome',
     this.defaultRegion = 'US-TX',
@@ -93,6 +97,7 @@ class AppSettings {
     this.showAnnouncements = true,
     this.defaultRequireVpn = false,
     this.autoSendToMembers = true,
+    this.dashboardStyleNew = true,
   });
 
   Map<String, dynamic> toJson() => {
@@ -112,6 +117,7 @@ class AppSettings {
         'show_announcements': showAnnouncements,
         'default_require_vpn': defaultRequireVpn,
         'auto_send_to_members': autoSendToMembers,
+        'dashboard_style_new': dashboardStyleNew,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> j) {
@@ -137,6 +143,7 @@ class AppSettings {
       showAnnouncements: _asBool(j['show_announcements'], true),
       defaultRequireVpn: _asBool(j['default_require_vpn'], false),
       autoSendToMembers: _asBool(j['auto_send_to_members'], true),
+      dashboardStyleNew: _asBool(j['dashboard_style_new'], true),
     );
   }
 
@@ -164,6 +171,7 @@ class AppSettings {
     bool? showAnnouncements,
     bool? defaultRequireVpn,
     bool? autoSendToMembers,
+    bool? dashboardStyleNew,
     bool clearSidebarImage = false,
     bool clearUserAvatar = false,
     bool clearDefaultModel = false,
@@ -191,6 +199,7 @@ class AppSettings {
         showAnnouncements: showAnnouncements ?? this.showAnnouncements,
         defaultRequireVpn: defaultRequireVpn ?? this.defaultRequireVpn,
         autoSendToMembers: autoSendToMembers ?? this.autoSendToMembers,
+        dashboardStyleNew: dashboardStyleNew ?? this.dashboardStyleNew,
       );
 }
 

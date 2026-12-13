@@ -18,7 +18,7 @@ class UpdateInfo {
 
 class UpdateService {
   /// Keep in sync with pubspec version.
-  static const currentVersion = '1.1.67';
+  static const currentVersion = '1.1.68';
   static const _url =
       'https://atvcpfnnmwguhjvhbbfj.supabase.co/storage/v1/object/public/vpn5g-config/turkbot/version.json';
 

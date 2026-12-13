@@ -145,7 +145,7 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// sidebar + main pane, so the home view is reachable there via
   /// _mainPane; on a phone the narrow build used to always show
   /// _sidebar(), so tapping "خانه" did nothing visible.
-  bool _showHome = false;
+  bool _showHome = true; // 1.1.68: dashboard is FIRST page
   bool _showHiddenAgents = false;
   final Set<String> _expandedSections = {
     'agents',
@@ -934,7 +934,9 @@ class _MessengerScreenState extends State<MessengerScreen>
   // conferences with stage 'done'. Success Rate = done / total
   // conferences (0 when there are none).
   int get _activeAgents => _activeAgentsCount;
+  // ignore: unused_element
   int get _runningWorkflows => _runningWorkflowsCount;
+  // ignore: unused_element
   int get _doneConferences => _doneConferencesCount;
   int get _successRate => _successRateValue;
 
@@ -998,35 +1000,61 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// Narrow home view: the stats/brief page with a back button to
   /// return to the agent list. (Wide shows it in the main pane.)
   Widget _narrowHomeView() {
+    Widget navItem(IconData icon, String label, VoidCallback onTap,
+        {bool active = false}) {
+      return InkWell(
+        onTap: onTap,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon,
+              color: active ? PurpleStyle.lavender : PurpleStyle.labelText),
+          Text(label,
+              style: TextStyle(
+                  color:
+                      active ? PurpleStyle.lavender : PurpleStyle.labelText,
+                  fontSize: 11)),
+        ]),
+      );
+    }
+
     return Column(
       children: [
+        Expanded(child: _homeView()),
         Container(
-          height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
           decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(color: Colors.white.withOpacity(0.08)),
-            ),
+            color: PurpleStyle.cardFill.withOpacity(0.65),
+            borderRadius: BorderRadius.circular(32),
+            border: Border.all(color: Colors.white.withOpacity(0.10)),
           ),
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              IconButton(
-                icon: const Icon(Icons.arrow_back, color: Colors.white),
-                tooltip: 'بازگشت',
-                onPressed: () => setState(() => _showHome = false),
-              ),
-              const Text(
-                'خانه',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
+              navItem(Icons.home, 'داشبورد', () {}, active: true),
+              navItem(Icons.chat_bubble_outline, 'چت',
+                  () => setState(() => _showHome = false)),
+              PopupMenuButton<String>(
+                tooltip: 'افزودن',
+                onSelected: _onPlusSelected,
+                itemBuilder: (context) => const [
+                  PopupMenuItem(value: 'new_chat', child: Text('گفت‌وگوی جدید')),
+                  PopupMenuItem(value: 'new_agent', child: Text('ایجنت جدید')),
+                  PopupMenuItem(value: 'new_group', child: Text('گروه جدید')),
+                ],
+                child: Container(
+                  decoration: const BoxDecoration(
+                      color: Color(0xFFFBBF24), shape: BoxShape.circle),
+                  padding: const EdgeInsets.all(10),
+                  child: const Icon(Icons.add, color: Colors.black),
                 ),
               ),
+              navItem(Icons.notifications_none, 'اعلان‌ها',
+                  () => _pushAndReload(const NotificationsScreen())),
+              navItem(Icons.person_outline, 'پروفایل',
+                  () => _pushAndReload(SettingsScreen())),
             ],
           ),
         ),
-        Expanded(child: _homeView()),
       ],
     );
   }
@@ -3204,9 +3232,9 @@ class _MessengerScreenState extends State<MessengerScreen>
       children: [
         // Plan status FIRST, at the top of the home page: which
         // plan the user is on and how much time is left.
-        _planCard(),
+        if (settings.dashboardStyleNew) _dashboardGreeting(),
         const SizedBox(height: 12),
-        _homeHeader(),
+        _planCard(),
         if (_announcement != null) ...[
           const SizedBox(height: 12),
           // The banner fades out (400 ms) on dismiss instead of
@@ -3234,8 +3262,8 @@ class _MessengerScreenState extends State<MessengerScreen>
           children: [
             _statCard(
               icon: Icons.group,
-              label: 'ایجنت‌های فعال',
-              value: '$_activeAgents',
+              label: 'پیام‌های جدید',
+              value: '$_unreadNotifications',
               onSeeMore: () {
                 final connected = accounts
                     .where((a) => a.status == 'connected')
@@ -3247,8 +3275,8 @@ class _MessengerScreenState extends State<MessengerScreen>
             const SizedBox(width: 12),
             _statCard(
               icon: Icons.autorenew,
-              label: 'کنفرانس‌های در حال اجرا',
-              value: '$_runningWorkflows',
+              label: 'اپ‌های فعال',
+              value: '${accounts.where((a) => a.status == 'connected').length}',
               onSeeMore: () {
                 _showStatList(
                     'کنفرانس‌های در حال اجرا',
@@ -3265,8 +3293,8 @@ class _MessengerScreenState extends State<MessengerScreen>
           children: [
             _statCard(
               icon: Icons.check_circle,
-              label: 'کارهای انجام‌شده',
-              value: '$_doneConferences',
+              label: 'ایجنت‌های فعال',
+              value: '$_activeAgents',
               onSeeMore: () {
                 _showStatList(
                     'کارهای انجام‌شده',
@@ -3278,7 +3306,7 @@ class _MessengerScreenState extends State<MessengerScreen>
             const SizedBox(width: 12),
             _statCard(
               icon: Icons.analytics,
-              label: 'نرخ موفقیت',
+              label: 'موفقیت',
               value: '$_successRate٪',
               onSeeMore: () => _showStatList('نرخ موفقیت', [
                 ..._confTiles(
@@ -3291,6 +3319,69 @@ class _MessengerScreenState extends State<MessengerScreen>
           ],
         ),
         const SizedBox(height: 24),
+        const SizedBox(height: 24),
+        if (settings.dashboardStyleNew)
+          PurpleStyle.sectionHeader('بخش کشورها'),
+        const SizedBox(height: 12),
+        for (final country in <String>{
+          for (final a in accounts) a.countryLabelFa
+        })
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: PurpleStyle.glass(radius: 20),
+            child: ExpansionTile(
+              leading: const Icon(Icons.public, color: PurpleStyle.lavender),
+              title: Text(country,
+                  style: const TextStyle(
+                      color: PurpleStyle.titleText,
+                      fontWeight: FontWeight.bold)),
+              children: [
+                ReorderableListView(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  onReorder: (oldIndex, newIndex) {
+                    setState(() {
+                      final items = accounts
+                          .where((a) => a.countryLabelFa == country)
+                          .toList();
+                      if (newIndex > oldIndex) newIndex--;
+                      final moved = items.removeAt(oldIndex);
+                      items.insert(newIndex, moved);
+                      accounts = [
+                        ...accounts
+                            .where((a) => a.countryLabelFa != country),
+                        ...items,
+                      ];
+                    });
+                  },
+                  children: [
+                    for (final a in accounts
+                        .where((a) => a.countryLabelFa == country))
+                      ListTile(
+                        key: ValueKey(a.id),
+                        leading: const Icon(Icons.smart_toy,
+                            color: PurpleStyle.lavender),
+                        title: Text(
+                            a.displayName.trim().isEmpty
+                                ? a.providerSlug
+                                : a.displayName,
+                            style: const TextStyle(
+                                color: PurpleStyle.titleText)),
+                        subtitle: Text(
+                            a.status == 'connected' ? 'فعال' : a.status,
+                            style: const TextStyle(
+                                color: PurpleStyle.labelText)),
+                        trailing: a.unread
+                            ? const Badge(label: Text('جدید'))
+                            : null,
+                        onTap: () => _selectAgent(a),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
         PurpleStyle.sectionHeader('اقدامات سریع'),
         const SizedBox(height: 12),
         SingleChildScrollView(
@@ -3525,6 +3616,44 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// no expiry). An expired stored license is noted, and the
   /// free plan is what actually applies. Tapping opens the
   /// license / plan screen.
+  Widget _dashboardGreeting() {
+    final now = DateTime.now();
+    const weekdays = ['دوشنبه','سه‌شنبه','چهارشنبه','پنجشنبه','جمعه','شنبه','یکشنبه'];
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('سلام، ${settings.userName}! 👋',
+                  style: const TextStyle(
+                      color: PurpleStyle.titleText,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold)),
+              Text('امروز ${weekdays[now.weekday - 1]} — خوش اومدی',
+                  style: const TextStyle(color: PurpleStyle.labelText)),
+            ],
+          ),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'افزودن',
+          onSelected: _onPlusSelected,
+          itemBuilder: (context) => const [
+            PopupMenuItem(value: 'new_chat', child: Text('گفت‌وگوی جدید')),
+            PopupMenuItem(value: 'new_agent', child: Text('ایجنت جدید')),
+            PopupMenuItem(value: 'new_group', child: Text('گروه جدید')),
+          ],
+          child: Container(
+            decoration: const BoxDecoration(
+                color: Color(0xFFFBBF24), shape: BoxShape.circle),
+            padding: const EdgeInsets.all(10),
+            child: const Icon(Icons.add, color: Colors.black),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _planCard() {
     final lic = _license;
     final licensed =
@@ -3535,7 +3664,7 @@ class _MessengerScreenState extends State<MessengerScreen>
     if (licensed) {
       title = 'لایسنس ${LicenseService.planDisplayName(lic.plan ?? '')} فعاله';
       sub = LicenseService.remainingLabel(lic, DateTime.now());
-      icon = Icons.verified_outlined;
+      icon = Icons.check_circle;
     } else {
       title = 'پلن رایگان روزانه';
       final expiredNote =
@@ -3604,6 +3733,7 @@ class _MessengerScreenState extends State<MessengerScreen>
     );
   }
 
+  // ignore: unused_element
   Widget _homeHeader() {
     return Row(
       children: [
@@ -3907,7 +4037,9 @@ class _MessengerScreenState extends State<MessengerScreen>
                         Expanded(child: _mainPane()),
                       ],
                     )
-                  : (_showHome ? _narrowHomeView() : _sidebar()),
+                  : ((_showHome && settings.dashboardStyleNew)
+                      ? _narrowHomeView()
+                      : _sidebar()),
             ),
           ),
         ),

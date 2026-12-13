@@ -821,6 +821,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
           refresh();
         },
       ),
+      SwitchListTile(
+        title: const Text('سبک داشبورد جدید',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        subtitle: const Text(
+            'روشن: صفحه اول داشبورد جدید. خاموش: سبک قدیمی (لیست ایجنت‌ها و وب‌ها).',
+            style: TextStyle(color: PurpleStyle.labelText, fontSize: 11)),
+        value: settings.dashboardStyleNew,
+        activeColor: PurpleStyle.accent,
+        onChanged: (v) async {
+          await _updateSettings(settings.copyWith(dashboardStyleNew: v));
+          refresh();
+        },
+      ),
       ListTile(
         leading: const Icon(Icons.restart_alt, color: Colors.redAccent),
         title: const Text('بازنشانی به صفر',
