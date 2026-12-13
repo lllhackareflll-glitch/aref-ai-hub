@@ -231,4 +231,14 @@ void main() {
       expect(d.notify, isTrue);
     });
   });
+
+  test('audit: gmail title count parsed, random parens ignored', () {
+    final gmail = UnreadProbe.fromJson(
+        {'title': 'Inbox (3) - user@gmail.com'});
+    expect(gmail.titleCount, 3);
+    final wa = UnreadProbe.fromJson({'title': '(2) WhatsApp'});
+    expect(wa.titleCount, 2);
+    final rnd = UnreadProbe.fromJson({'title': 'Chat (2026) notes'});
+    expect(rnd.titleCount, 0);
+  });
 }

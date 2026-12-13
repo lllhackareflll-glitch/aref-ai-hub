@@ -85,7 +85,11 @@ class UnreadProbe {
 
   factory UnreadProbe.fromJson(Map<String, dynamic> j) {
     final title = '${j['title'] ?? ''}';
-    final m = RegExp(r'^\((\d+)\)').firstMatch(title.trim());
+    // WhatsApp/Telegram/Instagram: "(3) WhatsApp". Gmail:
+    // "Inbox (3) - user@gmail.com". Match both, anchored to
+    // start or to " (N) -" so random parentheses never count.
+    final m = RegExp(r'^\((\d+)\)').firstMatch(title.trim()) ??
+        RegExp(r'\((\d+)\)\s*-').firstMatch(title.trim());
     return UnreadProbe(
       title: title,
       titleCount: m == null ? 0 : int.parse(m.group(1)!),
@@ -269,6 +273,19 @@ const unreadProbeJs = r'''
       for (var k = 0; k < icons.length; k++) {
         var num = parseInt((icons[k].innerText || '').trim(), 10);
         if (!isNaN(num) && num > 0) badges += num;
+      }
+    }
+    // Generic badge fallback (Rubika/Slack/etc.): numeric
+    // elements whose class mentions unread/badge.
+    if (badges === 0) {
+      var gen = document.querySelectorAll(
+        '[class*="unread" i], [class*="badge" i]');
+      for (var g = 0; g < gen.length && g < 40; g++) {
+        var gt = (gen[g].innerText || '').trim();
+        if (/^\d{1,3}$/.test(gt)) {
+          var gn = parseInt(gt, 10);
+          if (!isNaN(gn) && gn > 0) badges += gn;
+        }
       }
     }
     // Last incoming bubble in the open chat (1.1.65). WhatsApp:
