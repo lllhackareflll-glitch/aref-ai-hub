@@ -109,6 +109,7 @@ class _BgView {
   WebViewSession? session;
   int? unread;
   int ticks = 0;
+  final Set<String> seenMedia = {};
   _BgView(this.account);
 }
 
@@ -185,6 +186,22 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
           controller ??= WebViewController();
           await controller
               .setJavaScriptMode(JavaScriptMode.unrestricted);
+          try {
+            await controller.setFileSelector((params) async {
+              if (params.mode == WebViewFileSelectorMode.save) {
+                return <String>[];
+              }
+              final result = await FilePicker.platform.pickFiles(
+                allowMultiple:
+                    params.mode == WebViewFileSelectorMode.openMultiple,
+              );
+              if (result == null) return <String>[];
+              return result.files
+                  .where((f) => f.path != null)
+                  .map((f) => f.path!)
+                  .toList();
+            });
+          } catch (_) {}
           if (AgentAccount.needsDesktopUserAgent(
               desktopMode: account.desktopMode, url: url)) {
             try {
@@ -251,7 +268,41 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
           ).timeout(const Duration(seconds: 8));
         } catch (_) {}
       }
+      await _scanMedia(view, controller);
     }
+  }
+
+  /// Photo/media registration: new image/video in any app/agent
+  /// is recorded into its conversation history + notification,
+  /// without opening the section. First scan is baseline only.
+  Future<void> _scanMedia(_BgView view, WebViewController c) async {
+    try {
+      final raw = await c
+          .runJavaScriptReturningResult(
+              "(function(){var out=[];document.querySelectorAll('img,video').forEach(function(e){var s=e.currentSrc||e.src||'';if(s.indexOf('http')===0)out.push(s)});return JSON.stringify(out.slice(-20))})()")
+          .timeout(const Duration(seconds: 4));
+      var text = '$raw';
+      if (text.startsWith('"')) text = jsonDecode(text) as String;
+      final urls = (jsonDecode(text) as List).map((e) => '$e').toList();
+      final first = view.seenMedia.isEmpty;
+      for (final url in urls) {
+        if (!view.seenMedia.add(url) || first) continue;
+        await ThreadStore().addMessage(
+          agentId: view.account.id,
+          role: 'assistant',
+          text: '📷 رسانه جدید در ${view.account.displayName}\n$url',
+          attachmentName: 'رسانه',
+          attachmentPath: url,
+        );
+        await NotificationService().add(AppNotification(
+          id: newId('notif-media'),
+          accountId: view.account.id,
+          accountName: view.account.displayName,
+          body: '📷 عکس/رسانه جدید ثبت شد.',
+          createdAt: DateTime.now(),
+        ));
+      }
+    } catch (_) {}
   }
 
   @override
