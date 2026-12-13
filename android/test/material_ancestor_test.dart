@@ -26,4 +26,36 @@ void main() {
     expect(find.text('بخش'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  // فعالیت‌ها rows: ListTile inside a decorated Container
+  // (glass card) with a transparent Material between them.
+  testWidgets('activity ListTile in decorated container renders',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(children: [
+            for (var i = 0; i < 10; i++)
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white10,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    leading: const Icon(Icons.history),
+                    title: Text('فعالیت $i'),
+                    subtitle: const Text('همین حالا'),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+    expect(find.text('فعالیت 0'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

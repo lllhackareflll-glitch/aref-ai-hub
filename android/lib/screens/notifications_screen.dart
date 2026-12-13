@@ -334,7 +334,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         child: const Icon(Icons.delete, color: Colors.redAccent),
       ),
       onDismissed: (_) => _dismiss(n),
-      child: InkWell(
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
         borderRadius: BorderRadius.circular(PurpleStyle.cardRadius),
         onTap: () => _open(n),
         child: Container(
@@ -446,6 +448,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

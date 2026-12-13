@@ -67,7 +67,13 @@ class _ActivityScreenState extends State<ActivityScreen> {
               Container(
                 margin: const EdgeInsets.only(bottom: 10),
                 decoration: PurpleStyle.glass(radius: 16),
-                child: ListTile(
+                // 1.1.65: ListTile's InkWell needs its own
+                // Material between the decorated Container and
+                // the tile, else InkState null-checks and every
+                // row renders as an error card (Aref 17:12).
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
                   leading: Container(
                     width: 40,
                     height: 40,
@@ -94,6 +100,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                         : '${e.subtitle} • ${persianRelativeTime(e.time)}',
                     style:
                         const TextStyle(color: PurpleStyle.labelText),
+                  ),
                   ),
                 ),
               ),
