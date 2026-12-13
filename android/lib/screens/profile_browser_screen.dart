@@ -1047,9 +1047,30 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     }
   }
 
+  String _viewportJs(bool desktop) => '''
+(() => {
+  try {
+    let m = document.querySelector('meta[name="viewport"]');
+    if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
+    m.content = ${desktop ? "'width=1280, initial-scale=0.32, maximum-scale=3, user-scalable=yes'" : "'width=device-width, initial-scale=1, maximum-scale=3, user-scalable=yes'"};
+    const st = document.createElement('style');
+    st.textContent = 'html,body{max-width:100%;overflow-x:auto;} img,video{max-width:100%;}';
+    document.head.appendChild(st);
+  } catch(e) {}
+})()
+''';
+
   Future<void> _injectCustomJs() async {
     final controller = _controller;
-    if (controller == null || _injectJs.isEmpty) return;
+    if (controller == null) return;
+    try {
+      await controller.runJavaScript(_viewportJs(
+          AgentAccount.needsDesktopUserAgent(
+              desktopMode: widget.account.desktopMode,
+              desktopModeSet: widget.account.desktopModeSet,
+              url: _url)));
+    } catch (_) {}
+    if (_injectJs.isEmpty) return;
     try {
       await controller.runJavaScript(_injectJs);
     } catch (_) {
@@ -1836,17 +1857,39 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     final c = _controller;
     if (c != null) {
       try {
-        await c.setUserAgent(!nowOn
-            ? _desktopUserAgent
-            : 'Mozilla/5.0 (Linux; Android 14; SM-G780G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36');
-        await c.reload();
+        // 1.1.71: session must survive desktop on/off.
+        // Changing UA to mobile made WhatsApp/Telegram/Google
+        // serve a fresh login/QR page (Aref 03:11). Messenger
+        // hosts keep the desktop UA always; the toggle only
+        // changes viewport scaling. Same profile/cookies,
+        // reload the CURRENT url, never the root/login page.
+        final host = Uri.tryParse(_url)?.host.toLowerCase() ?? '';
+        const keepDesktopUa = {
+          'web.whatsapp.com', 'web.telegram.org',
+          'mail.google.com', 'accounts.google.com',
+          'www.instagram.com', 'web.rubika.ir',
+        };
+        if (keepDesktopUa.contains(host)) {
+          await c.setUserAgent(_desktopUserAgent);
+        } else {
+          await c.setUserAgent(!nowOn
+              ? _desktopUserAgent
+              : 'Mozilla/5.0 (Linux; Android 14; SM-G780G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36');
+        }
+        await c.runJavaScript(_viewportJs(!nowOn));
+        final current = await c.currentUrl();
+        if (current != null && current.isNotEmpty) {
+          await c.loadRequest(Uri.parse(current));
+        } else {
+          await c.reload();
+        }
       } catch (_) {}
     }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(!nowOn
-              ? 'حالت دسکتاپ برای این بخش روشن شد.'
-              : 'حالت دسکتاپ برای این بخش خاموش شد (نسخه موبایل).')));
+              ? 'حالت دسکتاپ روشن شد — لاگین حفظ شد.'
+              : 'حالت دسکتاپ خاموش شد — لاگین حفظ شد.')));
       setState(() {});
     }
   }
