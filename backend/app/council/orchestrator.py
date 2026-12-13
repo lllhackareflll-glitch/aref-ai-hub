@@ -259,7 +259,10 @@ def _context_text(db, session_id: str, limit_chars: int = 12000) -> str:
     lines = []
     for m in msgs:
         who = m.agent_name or ("کاربر" if m.type == "user" else "سیستم")
-        lines.append(f"[{who} - دور {m.round}]: {m.content}")
+        text = (m.content or "").split("\n[تصویر پیوست: ")[0]
+        if "\n[تصویر پیوست: " in (m.content or ""):
+            text += "\n[کاربر یک تصویر برای تحلیل پیوست کرده است]"
+        lines.append(f"[{who} - دور {m.round}]: {text}")
     text = "\n".join(lines)
     return text[-limit_chars:]
 
@@ -409,12 +412,24 @@ class _Runner:
         else:
             role_text = (agent.get("system_prompt") or "").strip() or \
                 ROLE_PROMPT.get(agent["role"], ROLE_PROMPT["specialist"])
+        user_content = (
+            f"متن جلسه تا اینجا:\n{context}\n\n"
+            f"دستور دور {round_no}: {instruction}")
+        image_url = getattr(self, "_latest_image_url", None)
+        if image_url:
+            # Vision-capable members analyze the attached image;
+            # text-only providers error and the chain falls through.
+            user_content = [
+                {"type": "text", "text": user_content +
+                 "\nتصویر پیوست کاربر را هم در تحلیلت لحاظ کن."},
+                {"type": "image_url",
+                 "image_url": {"url": image_url}},
+            ]
         return [
             {"role": "system",
              "content": f"{role_text}\nتو در «شورای هوش مصنوعی AREF» شرکت می‌کنی. "
                         f"{_COMMON_RULES}"},
-            {"role": "user",
-             "content": f"متن جلسه تا اینجا:\n{context}\n\nدستور دور {round_no}: {instruction}"},
+            {"role": "user", "content": user_content},
         ]
 
     def _run_one_agent(self, agent, instruction, round_no, store=True,
@@ -433,6 +448,20 @@ class _Runner:
                 return None
             context = (context_override if context_override is not None
                        else _context_text(db, self.session_id))
+            # Latest user-attached image (1.1.70) for vision members.
+            self._latest_image_url = None
+            if context_override is None:
+                rows = (db.query(CouncilMessage)
+                        .filter(CouncilMessage.session_id == self.session_id,
+                                CouncilMessage.type == "user")
+                        .order_by(CouncilMessage.created_at.desc())
+                        .all())
+                for row in rows:
+                    marker = "\n[تصویر پیوست: "
+                    if marker in (row.content or ""):
+                        self._latest_image_url = (
+                            row.content.split(marker, 1)[1].rstrip("]"))
+                        break
             messages = self._agent_messages(agent, context, instruction,
                                             round_no,
                                             system_override=system_override)

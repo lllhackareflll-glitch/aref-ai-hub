@@ -619,6 +619,7 @@ class CouncilBackendClient {
     String id,
     String content, {
     String? idempotencyKey,
+    String? imageDataUrl,
   }) async {
     final headers = <String, String>{
       'Content-Type': 'application/json',
@@ -627,7 +628,10 @@ class CouncilBackendClient {
     await _request(() => _client.post(
           _uri('/council/sessions/$id/messages'),
           headers: headers,
-          body: jsonEncode({'content': content}),
+          body: jsonEncode({
+            'content': content,
+            if (imageDataUrl != null) 'imageDataUrl': imageDataUrl,
+          }),
         ));
   }
 

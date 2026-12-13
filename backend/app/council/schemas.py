@@ -33,6 +33,9 @@ class CouncilSessionCreate(BaseModel):
 
 class CouncilMessageCreate(BaseModel):
     content: str = Field(..., min_length=1)
+    # Optional attached image for council analysis (1.1.70):
+    # a data:image/...;base64 URI, capped (~5 MiB image).
+    imageDataUrl: str | None = Field(default=None, max_length=7_500_000)
 
 
 class CouncilMessageOut(BaseModel):

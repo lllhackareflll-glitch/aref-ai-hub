@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
 
@@ -84,6 +89,8 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
   List<CouncilAgent> _agents = [];
   bool _loading = true;
   bool _running = false;
+  String? _attachedImageDataUrl;
+  String? _attachedImageName;
   bool _notifiedDone = false;
   CouncilSettings _settings = const CouncilSettings();
   String? _userAvatarPath;
@@ -699,9 +706,12 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
   /// Sends a follow-up message to the running backend session;
   /// the next poll brings the agents' replies for the new round.
   Future<void> _sendMessage() async {
-    final text = _msgController.text.trim();
+    var text = _msgController.text.trim();
     final session = _session;
-    if (text.isEmpty || _running || session == null) return;
+    if ((text.isEmpty && _attachedImageDataUrl == null) ||
+        _running ||
+        session == null) return;
+    if (text.isEmpty) text = 'این تصویر را تحلیل کنید.';
     final client = _backendClient();
     final backendId = session.backendSessionId;
     if (client == null) {
@@ -723,7 +733,14 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
         'msg-${DateTime.now().microsecondsSinceEpoch}';
     try {
       await client.sendMessage(backendId, text,
-          idempotencyKey: idempotencyKey);
+          idempotencyKey: idempotencyKey,
+          imageDataUrl: _attachedImageDataUrl);
+      if (mounted) {
+        setState(() {
+          _attachedImageDataUrl = null;
+          _attachedImageName = null;
+        });
+      }
       await _pollOnce();
     } on BackendUnavailable catch (e) {
       if (mounted) {
@@ -934,7 +951,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
-            child: Text(
+            child: SelectableText(
               buf.toString(),
               style: const TextStyle(color: Colors.white, fontSize: 13),
             ),
@@ -942,9 +959,138 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
         ),
         actions: [
           TextButton(
+            onPressed: () async {
+              await Clipboard.setData(
+                  ClipboardData(text: buf.toString()));
+              _snack('گزارش کامل شورا کپی شد.');
+            },
+            child: const Text('کپی گزارش کامل'),
+          ),
+          TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('بستن'),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// Attach a photo for council analysis (1.1.70).
+  Future<void> _attachImage() async {
+    try {
+      final result = await FilePicker.platform
+          .pickFiles(type: FileType.image, withData: true);
+      final f = (result == null || result.files.isEmpty)
+          ? null
+          : result.files.first;
+      if (f == null) return;
+      final bytes = f.bytes ??
+          (f.path != null ? await File(f.path!).readAsBytes() : null);
+      if (bytes == null) return;
+      if (bytes.length > 5 * 1024 * 1024) {
+        _snack('حجم تصویر بیش از ۵ مگابایت است.');
+        return;
+      }
+      final ext = (f.extension ?? 'jpg').toLowerCase();
+      final mime = ext == 'png'
+          ? 'image/png'
+          : ext == 'webp'
+              ? 'image/webp'
+              : ext == 'gif'
+                  ? 'image/gif'
+                  : 'image/jpeg';
+      if (!mounted) return;
+      setState(() {
+        _attachedImageDataUrl =
+            'data:$mime;base64,${base64Encode(bytes)}';
+        _attachedImageName = f.name;
+      });
+      _snack('تصویر پیوست شد؛ پیام را ارسال کنید تا شورا تحلیل کند.');
+    } catch (_) {
+      _snack('انتخاب تصویر انجام نشد.');
+    }
+  }
+
+  /// Generate an image in council — ONLY after the user's
+  /// explicit approval in the confirm dialog (1.1.70).
+  Future<void> _generateImage() async {
+    final controller = TextEditingController();
+    final prompt = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: _surface,
+        title: const Text('ساخت تصویر با شورا',
+            style: TextStyle(color: Colors.white)),
+        content: TextField(
+          controller: controller,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+              hintText: 'چه تصویری ساخته شود؟',
+              hintStyle: TextStyle(color: Colors.white38)),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('لغو')),
+          ElevatedButton(
+              onPressed: () =>
+                  Navigator.pop(context, controller.text.trim()),
+              child: const Text('ادامه')),
+        ],
+      ),
+    );
+    if (prompt == null || prompt.isEmpty || !mounted) return;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: _surface,
+        title: const Text('تأیید ساخت تصویر',
+            style: TextStyle(color: Colors.white)),
+        content: Text('تصویر «$prompt» ساخته شود؟',
+            style: const TextStyle(color: Colors.white)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('نه')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('تأیید، بساز')),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return;
+    final url =
+        'https://image.pollinations.ai/prompt/${Uri.encodeComponent(prompt)}?width=1024&height=1024&nologo=true';
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: _surface,
+        title: const Text('تصویر ساخته‌شده',
+            style: TextStyle(color: Colors.white)),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Image.network(url, fit: BoxFit.contain,
+              loadingBuilder: (_, child, progress) => progress == null
+                  ? child
+                  : const Padding(
+                      padding: EdgeInsets.all(32),
+                      child: Center(
+                          child: CircularProgressIndicator(
+                              color: _gold))),
+              errorBuilder: (_, __, ___) => const Text(
+                  'ساخت تصویر انجام نشد؛ دوباره تلاش کنید.',
+                  style: TextStyle(color: Colors.white))),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: url));
+                _snack('لینک تصویر کپی شد.');
+              },
+              child: const Text('کپی لینک')),
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('بستن')),
         ],
       ),
     );
@@ -1219,7 +1365,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                         fontWeight: FontWeight.bold,
                         fontSize: 16)),
                 const SizedBox(height: 8),
-                Text(s.managerSummary!,
+                SelectableText(s.managerSummary!,
                     style: const TextStyle(color: Colors.white)),
                 const SizedBox(height: 8),
                 Text(
@@ -1295,6 +1441,15 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
               Text(_fmtTime(m.createdAt),
                   style: const TextStyle(
                       color: Colors.white38, fontSize: 11)),
+              IconButton(
+                icon: const Icon(Icons.copy,
+                    color: Colors.white54, size: 18),
+                tooltip: 'کپی پیام',
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: m.text));
+                  _snack('پیام کپی شد.');
+                },
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -1331,10 +1486,11 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                     color: _gold, fontWeight: FontWeight.bold),
               ),
             ),
-          Text(m.text, style: const TextStyle(color: Colors.white)),
+          SelectableText(m.text,
+              style: const TextStyle(color: Colors.white)),
           if (m.reasoning != null && m.reasoning!.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text('استدلال: ${m.reasoning}',
+            SelectableText('استدلال: ${m.reasoning}',
                 style: const TextStyle(
                     color: Colors.white54, fontSize: 12)),
           ],
@@ -1372,7 +1528,20 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                       onSubmitted: (_) => _sendMessage(),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  IconButton(
+                    icon: Icon(
+                        _attachedImageDataUrl != null
+                            ? Icons.image
+                            : Icons.attach_file,
+                        color: _gold),
+                    tooltip: _attachedImageName ?? 'پیوست تصویر برای تحلیل',
+                    onPressed: _running ? null : _attachImage,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.auto_awesome, color: _gold),
+                    tooltip: 'ساخت تصویر (با تأیید شما)',
+                    onPressed: _running ? null : _generateImage,
+                  ),
                   IconButton(
                     icon: const Icon(Icons.send, color: _gold),
                     tooltip: 'ارسال و اجرای دور جدید',

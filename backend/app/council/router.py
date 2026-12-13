@@ -63,7 +63,7 @@ def _msg_out(m: CouncilMessage) -> CouncilMessageOut:
         agentId=m.agent_id,
         agentName=m.agent_name or "",
         role=m.role or "",
-        content=m.content or "",
+        content=(m.content or "").split("\n[تصویر پیوست: ")[0] + ("\n🖼 تصویر پیوست" if "\n[تصویر پیوست: " in (m.content or "") else ""),
         round=m.round or 0,
         type=m.type or "agent",
         createdAt=m.created_at.isoformat() if m.created_at else "",
@@ -349,9 +349,13 @@ def add_message(session_id: str, payload: CouncilMessageCreate,
         )
         if existing is not None:
             return {"ok": True, "duplicate": True, "messageId": existing.id}
+    content = payload.content
+    img = (payload.imageDataUrl or "").strip()
+    if img.startswith("data:image/") and ";base64," in img:
+        content = f"{content}\n[تصویر پیوست: {img}]"
     msg = CouncilMessage(session_id=session.id, agent_id=None,
                          agent_name="کاربر", role="user",
-                         content=payload.content, round=session.current_round,
+                         content=content, round=session.current_round,
                          type="user", idempotency_key=idempotency_key)
     db.add(msg)
     db.commit()
