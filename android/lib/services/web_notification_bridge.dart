@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:webview_all/webview_all.dart';
 
 import 'notification_service.dart';
+import 'workspace_capture_service.dart';
 
 /// Web Notification bridge (1.1.64).
 ///
@@ -164,6 +165,9 @@ class WebNotificationBridge {
                 .where((s) => s.isNotEmpty)
                 .join('\n');
             if (text.isEmpty) return;
+            // Never toast WhatsApp loading/banner DOM text
+            // (1.1.65, Aref PC 16:42/16:51/16:55 junk toasts).
+            if (WorkspaceCaptureService.isJunkCaptureText(text)) return;
             await NotificationService().add(AppNotification(
               id: 'web-${DateTime.now().microsecondsSinceEpoch}',
               accountId: accountId,

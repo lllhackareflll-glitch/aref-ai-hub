@@ -559,7 +559,16 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
             // catch-up baseline and, combined with instant-read
             // in the open chat, swallowed real messages. The
             // combined signature is only overwritten on notify.
-            if (decision.notify) {
+            if (decision.notify &&
+                WorkspaceCaptureService.isJunkCaptureText(
+                    probe.unreadSignature) &&
+                WorkspaceCaptureService.isJunkCaptureText(
+                    probe.lastIncoming)) {
+              // Banner/loading DOM masquerading as a message:
+              // update baseline, never notify (1.1.65).
+              unawaited(BgSyncDiagnostics.log(
+                  '${view.account.providerSlug}: junk banner suppressed'));
+            } else if (decision.notify) {
               unawaited(BgSyncDiagnostics.saveSignature(
                   view.account.id, probe.combinedSignature));
               unawaited(BgSyncDiagnostics.log(
