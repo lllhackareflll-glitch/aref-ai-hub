@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:turkbot_fg/turkbot_fg.dart';
 
 /// The user's VPN local proxy, for VPNs that have neither a
 /// "System Proxy" mode nor TUN mode.
@@ -111,6 +112,25 @@ class ProxyService {
   /// Returns true when the proxy was applied. Never throws: a
   /// failure only means the proxy is not applied and the app keeps
   /// its previous behaviour.
+  /// Android (1.1.58): apply the stored local-proxy settings
+  /// as an app-wide WebView proxy override, so WebView traffic
+  /// exits through the VPN app's local proxy (supported-country
+  /// exit) instead of the Iranian IP that region-locked sites
+  /// (Flow/Grok) reject. Geo Spoof cannot change exit IP.
+  static Future<bool> applyToAndroidWebView() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final settings = await load();
+      if (!settings.enabled) {
+        await TurkbotFg.clearWebViewProxy();
+        return false;
+      }
+      return TurkbotFg.setWebViewProxy(settings.proxyServerArg);
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> applyToWebView2() async {
     if (!Platform.isWindows) return false;
     try {

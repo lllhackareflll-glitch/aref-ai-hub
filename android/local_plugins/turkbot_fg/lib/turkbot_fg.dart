@@ -22,6 +22,34 @@ class TurkbotFg {
     }
   }
 
+  /// App-wide Android WebView proxy override (1.1.58) via
+  /// AndroidX WebKit ProxyController. Android WebView has no
+  /// per-profile/per-account proxy API, so this applies to all
+  /// TurkBot WebViews while set. Point it at the local proxy
+  /// of a VPN app (e.g. socks5 127.0.0.1:10808) whose exit is
+  /// in a supported country; Geo Spoof alone cannot change
+  /// the exit IP that region-locked sites check.
+  static Future<bool> setWebViewProxy(String rule) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel
+              .invokeMethod<bool>('setWebViewProxy', {'rule': rule}) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> clearWebViewProxy() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('clearWebViewProxy') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> stop() async {
     if (!Platform.isAndroid) return false;
     try {

@@ -17,6 +17,7 @@ import '../services/geo_spoof_service.dart';
 import '../services/notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/safe_decode.dart';
+import '../services/thread_service.dart';
 import '../services/provider_urls.dart';
 import '../services/vpn_guard_service.dart';
 import '../services/workspace_capture_service.dart';
@@ -146,6 +147,12 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   WebViewController? _controller;
   bool _initializing = true;
   bool _profileMode = false;
+
+  /// Real exit country/IP as seen through this WebView's own
+  /// route (1.1.58), fetched in-page so proxy/VPN routing is
+  /// reflected. Null until checked.
+  String? _exitInfo;
+  bool _exitChecked = false;
   bool _blocked = false;
   /// True when the page was blocked by the VPN kill switch (never
   /// got a controller). Retry must re-run [_init] (which re-checks
@@ -613,6 +620,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         _injectCustomJs();
       },
       onPageFinished: (_) {
+        _checkExitIp();
         // The page is finished: hide the loader NOW. The address
         // bar + back/forward state are secondary — they used to be
         // awaited here (currentUrl, canGoBack, canGoForward, each
@@ -1104,6 +1112,40 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   }
 
 
+  Future<void> _checkExitIp() async {
+    if (_exitChecked) return;
+    _exitChecked = true;
+    final controller = _controller;
+    if (controller == null) return;
+    try {
+      // In-page fetch so the result reflects THIS WebView's
+      // route (proxy override / VPN), not the Dart HTTP stack.
+      // evaluateJavascript does not await promises, so the JS
+      // stores the result on window and we poll it back.
+      await controller.runJavaScript(
+          "window.__tbExit='';fetch('https://ipwho.is/').then(r=>r.json()).then(j=>{window.__tbExit=JSON.stringify({ip:j.ip,country:j.country,cc:j.country_code})}).catch(e=>{window.__tbExit='err'})");
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        final raw = await controller
+            .runJavaScriptReturningResult("window.__tbExit||''")
+            .timeout(const Duration(seconds: 4));
+        var text = '$raw'.trim();
+        if (text.startsWith('"')) text = jsonDecode(text) as String;
+        if (text.isEmpty) continue;
+        if (text == 'err') return;
+        final j = jsonDecode(text) as Map<String, dynamic>;
+        final cc = '${j['cc'] ?? ''}';
+        if (!mounted) return;
+        setState(() {
+          _exitInfo = cc == 'IR'
+              ? '⚠️ خروجی: ایران (${j['ip']}) — محدودیت منطقه‌ای دور زده نشده؛ VPN/پروکسی لازم است'
+              : 'خروجی: ${j['country']} (${j['ip']})';
+        });
+        return;
+      }
+    } catch (_) {}
+  }
+
   UnreadProbe? _lastProbe;
 
   void _startWhatsappUnreadWatcher() {
@@ -1139,6 +1181,13 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           final preview = probe.unreadSignature.isEmpty
               ? ''
               : '\n${probe.unreadSignature.split(' | ').first}';
+          try {
+            await ThreadStore().addMessage(
+              agentId: widget.account.id,
+              role: 'assistant',
+              text: '📩 پیام جدید در واتساپ$preview',
+            );
+          } catch (_) {}
           await NotificationService().add(AppNotification(
             id: newId('notif-wa'),
             accountId: widget.account.id,
@@ -1697,8 +1746,15 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
               children: [
                 Text(widget.account.displayName),
                 Text(
-                  _profileMode ? 'پروفایل جدا • ورود مخصوص این حساب' : 'مرورگر مشترک',
-                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  _exitInfo ??
+                      (_profileMode
+                          ? 'پروفایل جدا • ورود مخصوص این حساب'
+                          : 'مرورگر مشترک'),
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: (_exitInfo?.contains('ایران') ?? false)
+                          ? Colors.orange
+                          : Colors.grey),
                 ),
               ],
             ),

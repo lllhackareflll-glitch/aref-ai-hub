@@ -24,10 +24,22 @@ class GeoSpoofSettings {
   final double latitude;
   final double longitude;
 
+  /// IANA timezone + BCP-47 language matching the fake country
+  /// (1.1.58). Sites cross-check IP country against timezone and
+  /// language; spoofing GPS alone while timezone stayed
+  /// Asia/Tehran and language fa-IR was an obvious mismatch.
+  /// NOTE: none of this changes the exit IP — a site that
+  /// region-locks by IP (Google Flow, Grok) still needs the
+  /// traffic itself to exit in a supported country (VPN/proxy).
+  final String timezone;
+  final String language;
+
   const GeoSpoofSettings({
     this.enabled = false,
     this.latitude = 31.0,
     this.longitude = -100.0,
+    this.timezone = 'America/Chicago',
+    this.language = 'en-US',
   });
 
   /// JavaScript that replaces the browser's real location with the
@@ -41,6 +53,19 @@ class GeoSpoofSettings {
     navigator.geolocation.watchPosition = function(s,e,o){ ok(s); return 1; };
     navigator.geolocation.clearWatch = function(){};
   }
+  try {
+    var tz = '$timezone', lang = '$language';
+    var OrigDTF = Intl.DateTimeFormat;
+    Intl.DateTimeFormat = function(locales, options) {
+      options = options || {};
+      if (!options.timeZone) options.timeZone = tz;
+      return new OrigDTF(locales || lang, options);
+    };
+    Intl.DateTimeFormat.prototype = OrigDTF.prototype;
+    Intl.DateTimeFormat.supportedLocalesOf = OrigDTF.supportedLocalesOf;
+    Object.defineProperty(navigator, 'language', {get: function(){ return lang; }});
+    Object.defineProperty(navigator, 'languages', {get: function(){ return [lang, 'en']; }});
+  } catch (e) {}
   window.__turkbotGeoSpoof = true;
 })();
 ''';
@@ -126,6 +151,39 @@ class GeoSpoofSettings {
     'eg': (30.0444, 31.2357),
   };
 
+  static const Map<String, (String, String)> presetTzLang = {
+    'ir': ('Asia/Tehran', 'fa-IR'),
+    'us-ny': ('America/New_York', 'en-US'),
+    'us-tx': ('America/Chicago', 'en-US'),
+    'us-ca': ('America/Los_Angeles', 'en-US'),
+    'gb': ('Europe/London', 'en-GB'),
+    'ae': ('Asia/Dubai', 'ar-AE'),
+    'sa': ('Asia/Riyadh', 'ar-SA'),
+    'qa': ('Asia/Qatar', 'ar-QA'),
+    'tr': ('Europe/Istanbul', 'tr-TR'),
+    'iq': ('Asia/Baghdad', 'ar-IQ'),
+    'af': ('Asia/Kabul', 'fa-AF'),
+    'pk': ('Asia/Karachi', 'ur-PK'),
+    'de': ('Europe/Berlin', 'de-DE'),
+    'fr': ('Europe/Paris', 'fr-FR'),
+    'nl': ('Europe/Amsterdam', 'nl-NL'),
+    'ch': ('Europe/Zurich', 'de-CH'),
+    'it': ('Europe/Rome', 'it-IT'),
+    'es': ('Europe/Madrid', 'es-ES'),
+    'se': ('Europe/Stockholm', 'sv-SE'),
+    'pl': ('Europe/Warsaw', 'pl-PL'),
+    'ua': ('Europe/Kyiv', 'uk-UA'),
+    'ru': ('Europe/Moscow', 'ru-RU'),
+    'ca': ('America/Toronto', 'en-CA'),
+    'br': ('America/Sao_Paulo', 'pt-BR'),
+    'cn': ('Asia/Shanghai', 'zh-CN'),
+    'jp': ('Asia/Tokyo', 'ja-JP'),
+    'kr': ('Asia/Seoul', 'ko-KR'),
+    'in': ('Asia/Kolkata', 'en-IN'),
+    'au': ('Australia/Sydney', 'en-AU'),
+    'eg': ('Africa/Cairo', 'ar-EG'),
+  };
+
   /// Settings for one per-account preset key. Unknown keys fall
   /// back to no spoof rather than a wrong country.
   static GeoSpoofSettings presetSettings(String preset) {
@@ -153,8 +211,13 @@ class GeoSpoofSettings {
           return const GeoSpoofSettings(enabled: false);
       }
     }
+    final tz = presetTzLang[preset];
     return GeoSpoofSettings(
-        enabled: true, latitude: c.$1, longitude: c.$2);
+        enabled: true,
+        latitude: c.$1,
+        longitude: c.$2,
+        timezone: tz?.$1 ?? 'America/Chicago',
+        language: tz?.$2 ?? 'en-US');
   }
 
   /// Effective geo settings for an account: its own preset wins;

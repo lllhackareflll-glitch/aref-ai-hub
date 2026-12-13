@@ -360,6 +360,20 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                 final preview = probe.unreadSignature.isEmpty
                     ? ''
                     : '\n${probe.unreadSignature.split(' | ').first}';
+                // Record in the in-app messages/inbox too
+                // (1.1.58): before, background detection only
+                // made a notification entry and messaging
+                // providers were excluded from capture, so the
+                // agent page still said «هنوز پیامی نیست» even
+                // though a WhatsApp message had arrived.
+                try {
+                  await ThreadStore().addMessage(
+                    agentId: view.account.id,
+                    role: 'assistant',
+                    text:
+                        '📩 پیام جدید در ${view.account.displayName}$preview',
+                  );
+                } catch (_) {}
                 await NotificationService().add(AppNotification(
                   id: newId('notif-bg'),
                   accountId: view.account.id,

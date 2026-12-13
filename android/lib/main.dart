@@ -85,6 +85,9 @@ Future<void> main([List<String> args = const []]) async {
     await ProxyService.applyToWebView2().timeout(
       const Duration(seconds: 5),
     );
+    await ProxyService.applyToAndroidWebView().timeout(
+      const Duration(seconds: 5),
+    );
   } catch (_) {
     // Proxy not applied; the app keeps its previous behaviour.
   }
