@@ -62,6 +62,9 @@ class _MonthlyUsageBarState extends State<MonthlyUsageBar> {
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.of(context).viewInsets.bottom > 0) {
+      return const SizedBox.shrink();
+    }
     if (_hidden) {
       return SafeArea(
         bottom: false,

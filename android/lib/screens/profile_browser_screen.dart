@@ -716,6 +716,17 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   }
 
   Future<void> _configureInner(WebViewController controller) async {
+    // Mic/camera OS permission up front for messenger webs,
+    // so the site's mic button finds a device (1.1.71:
+    // «میکروفون پیدا نشد» in every web).
+    try {
+      if (await Permission.microphone.status.isDenied) {
+        await Permission.microphone.request();
+      }
+      if (await Permission.camera.status.isDenied) {
+        await Permission.camera.request();
+      }
+    } catch (_) {}
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
     await WebNotificationBridge.attach(controller,
         accountId: widget.account.id,
@@ -1051,9 +1062,13 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   try {
     let m = document.querySelector('meta[name="viewport"]');
     if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
-    m.content = ${desktop ? "'width=1280, initial-scale=0.32, maximum-scale=3, user-scalable=yes'" : "'width=device-width, initial-scale=1, maximum-scale=3, user-scalable=yes'"};
+    const dw = ${desktop ? '1024' : '0'};
+    const scale = dw ? Math.max(0.25, Math.min(1, window.innerWidth / dw)) : 1;
+    m.content = dw
+      ? 'width=' + dw + ', initial-scale=' + scale + ', maximum-scale=3, user-scalable=yes, interactive-widget=resizes-content'
+      : 'width=device-width, initial-scale=1, maximum-scale=3, user-scalable=yes, interactive-widget=resizes-content';
     const st = document.createElement('style');
-    st.textContent = 'html,body{max-width:100%;overflow-x:auto;} img,video{max-width:100%;}';
+    st.textContent = 'html,body{max-width:100vw;overflow-x:hidden;} img,video{max-width:100%;} [data-testid="emoji-picker"], [class*="emoji" i]{max-width:100vw !important; box-sizing:border-box;}';
     document.head.appendChild(st);
   } catch(e) {}
 })()
@@ -1952,6 +1967,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       child: Directionality(
         textDirection: TextDirection.rtl,
         child: Scaffold(
+          resizeToAvoidBottomInset: true,
           appBar: AppBar(
             leading: IconButton(
               icon: const Icon(Icons.arrow_back),
