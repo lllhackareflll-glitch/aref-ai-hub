@@ -411,9 +411,11 @@ class _RootGateState extends State<_RootGate> {
     bool trial = false;
     bool timedOut = false;
     bool positiveResult = false;
+    bool autoActivated = false;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        await _license.tryAutoActivate(await AccountService().currentEmail);
+        autoActivated = await _license
+            .tryAutoActivate(await AccountService().currentEmail);
         licensed = await _license.hasValidLicense().timeout(
               const Duration(seconds: 10),
               onTimeout: () => throw TimeoutException('license check'),
@@ -470,6 +472,31 @@ class _RootGateState extends State<_RootGate> {
     // the gate has decided, and only past the gate (licensed /
     // trial). On the license wall the launch stays pending for
     // the next successful check (e.g. after activation).
+    if (autoActivated && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        showDialog<void>(
+          context: context,
+          builder: (ctx) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              title: const Text('لایسنس فعال شد ✅'),
+              content: const Text(
+                  'لایسنس شما خودکار فعال شد. برای اعمال کامل، برنامه راه‌اندازی مجدد می‌شود.'),
+              actions: [
+                ElevatedButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    runApp(const ArefAiHubApp());
+                  },
+                  child: const Text('راه‌اندازی مجدد'),
+                ),
+              ],
+            ),
+          ),
+        );
+      });
+    }
     final launch = _pendingNotificationLaunch;
     if (launch != null && mounted && (licensed || trial)) {
       _pendingNotificationLaunch = null;

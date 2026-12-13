@@ -18,6 +18,20 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// data is fully cleared (a new id is then generated). The
 /// hardware id remains primary whenever it can be read.
 class DeviceIdService {
+  /// Canonical form: Windows GUIDs come braced ({...}) and in
+  /// either case, but users/bot transcribe them bare uppercase.
+  /// Normalise so display, bot key generation and validation all
+  /// use the identical string.
+  static String normalize(String id) {
+    var d = id.trim();
+    if (d.startsWith('{') && d.endsWith('}')) d = d.substring(1, d.length - 1);
+    d = d.trim();
+    if (RegExp(r'^[0-9a-fA-F-]+$').hasMatch(d) && d.contains('-')) {
+      return d.toUpperCase();
+    }
+    return d;
+  }
+
   static const _deviceIdKey = 'turkbot_device_id';
   static const _storage = FlutterSecureStorage();
 
@@ -39,10 +53,10 @@ class DeviceIdService {
       final info = DeviceInfoPlugin();
       if (Platform.isAndroid) {
         final android = await info.androidInfo;
-        if (android.id.isNotEmpty) platformId = android.id;
+        if (android.id.isNotEmpty) platformId = normalize(android.id);
       } else if (Platform.isWindows) {
         final windows = await info.windowsInfo;
-        if (windows.deviceId.isNotEmpty) platformId = windows.deviceId;
+        if (windows.deviceId.isNotEmpty) platformId = normalize(windows.deviceId);
       }
     } catch (_) {
       // Platform ID unavailable: fall through to the stored UUID.
@@ -56,7 +70,7 @@ class DeviceIdService {
       final stored = await _storage.read(key: _deviceIdKey);
       if (stored != null && stored.isNotEmpty) {
         _cachedDeviceId = stored;
-        return stored;
+        return normalize(stored);
       }
       final generated = _newUuid();
       await _storage.write(key: _deviceIdKey, value: generated);

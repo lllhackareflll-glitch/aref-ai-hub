@@ -111,8 +111,17 @@ class LicenseService {
   /// never accepted for another device.
   Future<String?> _matchingDeviceId(String payload, String checksum) async {
     final current = await _deviceId();
-    if (current.isNotEmpty && _checksumHex(payload, current) == checksum) {
-      return current;
+    // Try canonical + legacy raw variants (braced/lowercase Windows
+    // GUID) so keys issued before normalisation still validate.
+    final variants = <String>{
+      current,
+      DeviceIdService.normalize(current),
+      current.toLowerCase(),
+      '{${current.toLowerCase()}}',
+      '{${DeviceIdService.normalize(current)}}',
+    };
+    for (final v in variants) {
+      if (v.isNotEmpty && _checksumHex(payload, v) == checksum) return v;
     }
     final stored = await _storedActivationDeviceId();
     if (stored != null &&
@@ -374,6 +383,7 @@ class LicenseService {
   /// automatically — no key typing. Manual TB entry remains as
   /// fallback in the license screen. Returns true when applied.
   Future<bool> tryAutoActivate(String? email) async {
+    final wasValid = await _autoEntitlementValid();
     try {
       final e = (email ?? '').trim().toLowerCase();
       if (e.isEmpty) return false;
@@ -394,7 +404,21 @@ class LicenseService {
       if ('${data['device_sha256']}' !=
           sha256.convert(utf8.encode(device)).toString()) return false;
       await _storage.write(key: _autoKey, value: jsonEncode(data));
-      return _autoEntitlementValid();
+      final applied = await _autoEntitlementValid();
+      if (applied && !wasValid) {
+        await NotificationService().add(
+          AppNotification(
+            id: 'license-auto-activated',
+            accountId: 'license',
+            accountName: 'TurkBot',
+            body: 'لایسنس شما خودکار فعال شد. برای اعمال کامل، برنامه را راه‌اندازی مجدد کنید.',
+            createdAt: DateTime.now(),
+          ),
+          targetType: 'license',
+        );
+        return true;
+      }
+      return false;
     } catch (_) {
       return false;
     }
