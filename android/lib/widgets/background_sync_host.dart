@@ -17,6 +17,7 @@ import '../services/provider_urls.dart';
 import '../services/safe_decode.dart';
 import '../services/thread_service.dart';
 import '../services/unread_detector.dart';
+import '../services/vpn_guard_service.dart';
 import 'package:turkbot_fg/turkbot_fg.dart';
 import '../services/workspace_capture_service.dart';
 import '../services/web_notification_bridge.dart';
@@ -256,7 +257,12 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         final url = providerUrlFor(account);
         if (url.isEmpty) continue;
         final view = _BgView(account);
-        if (account.requireVpn) {
+        if (account.requireVpn &&
+            !await VpnGuardService().isVpnActive()) {
+          // 1.1.66: requireVpn accounts were skipped in
+          // background FOREVER, so their messages could never
+          // notify. Now: watch them whenever the verified exit
+          // is foreign; _poll re-checks and opens once VPN is up.
           view.state = 'skipped-vpn';
           _views.add(view);
           continue;
@@ -299,7 +305,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
   /// shown in Settings instead of swallowed.
   Future<void> _openView(_BgView view, String url) async {
     if (view.opening || view.controller != null) return;
-    if (view.state == 'skipped-vpn') return;
+    if (view.state == 'skipped-vpn') view.state = 'opening';
     view.opening = true;
     view.state = 'opening';
     _publishStatus();
@@ -462,6 +468,11 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
           continue;
         }
         if (view.controller == null) {
+          if (view.account.requireVpn &&
+              !await VpnGuardService().isVpnActive()) {
+            view.state = 'skipped-vpn';
+            continue;
+          }
           final url = providerUrlFor(view.account);
           if (url.isNotEmpty) await _openView(view, url);
           continue;
