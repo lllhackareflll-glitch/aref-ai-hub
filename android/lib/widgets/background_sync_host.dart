@@ -177,7 +177,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                     .timeout(const Duration(seconds: 15));
                 view.profile = profile;
                 view.session = session;
-                controller = session.controller;
+                controller = session?.controller;
               } catch (_) {
                 await profile.close();
               }
