@@ -131,6 +131,16 @@ class ProxyService {
     }
   }
 
+  static Future<bool> clearAndroidWebViewProxy() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      await TurkbotFg.clearWebViewProxy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> applyToWebView2() async {
     if (!Platform.isWindows) return false;
     try {

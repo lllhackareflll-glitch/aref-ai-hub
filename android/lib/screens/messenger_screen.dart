@@ -1295,6 +1295,7 @@ class _MessengerScreenState extends State<MessengerScreen>
       n++;
     }
     final name = 'ایجنت $n';
+    if (!await _freePlanGate(settings.defaultProvider)) return;
     try {
       var created = await api.createAccount(
         settings.defaultProvider,
@@ -1580,7 +1581,26 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// Duplicate: a new account with the same provider, website,
   /// browser, region and VPN switch, named "<name> (کپی)", and
   /// the same model, instructions, avatar colour and department.
+  Future<bool> _freePlanGate(String providerSlug) async {
+    final plan = await LicenseService().currentPlan();
+    final paid = plan != null && plan.valid && !plan.expired;
+    final allowed = LicenseService.freePlanAllows(
+      providerSlug: providerSlug,
+      existingCountForProvider:
+          accounts.where((a) => a.providerSlug == providerSlug).length,
+      hasPaidPlan: paid,
+    );
+    if (!allowed && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text(LicenseService.freePlanLimitMessage)),
+      );
+    }
+    return allowed;
+  }
+
   Future<void> _duplicateAccount(AgentAccount a) async {
+    if (!await _freePlanGate(a.providerSlug)) return;
     try {
       final copy = await api.createAccount(
         a.providerSlug,

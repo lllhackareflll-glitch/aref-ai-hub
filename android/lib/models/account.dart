@@ -25,6 +25,11 @@ class AgentAccount {
   /// Stored in the account JSON, so it survives app restarts and
   /// applies to old accounts as false.
   final bool requireVpn;
+  /// Per-section VPN tunnel tick (Aref 2026-12-13): true = this
+  /// section uses the VPN tunnel/proxy; false = bypass, direct
+  /// connection, no VPN gate, no geo spoof. Default true.
+  /// Persisted in account JSON.
+  final bool useVpnTunnel;
   /// Block WebRTC peer connections for this account (default true).
   /// Turning it off lets in-browser voice/video calls work, but a
   /// site can then discover the real IP through ICE candidates
@@ -164,6 +169,7 @@ class AgentAccount {
     this.websiteUrl,
     this.browser = 'auto',
     this.requireVpn = false,
+    this.useVpnTunnel = true,
     this.blockWebRtc = true,
     this.model,
     this.departmentId,
@@ -188,6 +194,7 @@ class AgentAccount {
     String? websiteUrl,
     String? browser,
     bool? requireVpn,
+    bool? useVpnTunnel,
     bool? blockWebRtc,
     String? model,
     String? departmentId,
@@ -221,6 +228,7 @@ class AgentAccount {
             clearWebsiteUrl ? null : (websiteUrl ?? this.websiteUrl),
         browser: browser ?? this.browser,
         requireVpn: requireVpn ?? this.requireVpn,
+        useVpnTunnel: useVpnTunnel ?? this.useVpnTunnel,
         blockWebRtc: blockWebRtc ?? this.blockWebRtc,
         model: clearModel ? null : (model ?? this.model),
         departmentId:
@@ -266,6 +274,7 @@ class AgentAccount {
       websiteUrl: (j['website_url'] as Object?)?.toString(),
       browser: (j['browser'] as Object?)?.toString() ?? 'auto',
       requireVpn: safeBool(j['require_vpn']),
+      useVpnTunnel: safeBool(j['use_vpn_tunnel'], true),
       blockWebRtc: safeBool(j['block_webrtc'], true),
       model: (j['model'] as Object?)?.toString(),
       departmentId: (j['department_id'] as Object?)?.toString(),
@@ -292,6 +301,7 @@ class AgentAccount {
         'website_url': websiteUrl,
         'browser': browser,
         'require_vpn': requireVpn,
+        'use_vpn_tunnel': useVpnTunnel,
         'block_webrtc': blockWebRtc,
         'model': model,
         'department_id': departmentId,

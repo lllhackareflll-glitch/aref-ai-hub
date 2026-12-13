@@ -5,6 +5,7 @@ import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/department_service.dart';
 import '../services/geo_spoof_service.dart';
+import '../services/license_service.dart';
 import '../services/provider_urls.dart';
 import '../services/settings_service.dart';
 import '../widgets/editable_avatar.dart';
@@ -207,6 +208,7 @@ class AccountDialogs {
     }
     String browser = 'auto';
     bool requireVpn = settings.defaultRequireVpn;
+    bool useVpnTunnel = true;
     String? avatarPath;
     String? customIconPath;
     // WhatsApp Web only shows its QR login under a desktop user
@@ -409,6 +411,14 @@ class AccountDialogs {
                     ),
                     const SizedBox(height: 8),
                     SwitchListTile(
+                      title: const Text('استفاده از فیلترشکن (تونل)'),
+                      subtitle: const Text(
+                          'خاموش = این بخش مستقیم و بدون تونل وصل می‌شود و گیت فیلترشکن ندارد.'),
+                      value: useVpnTunnel,
+                      onChanged: (v) =>
+                          setDialogState(() => useVpnTunnel = v),
+                    ),
+                    SwitchListTile(
                       title: const Text('فقط با فیلترشکن باز شود'),
                       subtitle: const Text(
                           'اگر فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.'),
@@ -487,6 +497,25 @@ class AccountDialogs {
         return null;
       }
     }
+    // Free-plan gate: one account each for Telegram/WhatsApp/
+    // Rubika/Muse; more needs a paid license.
+    final existing = await api.listAccounts();
+    final plan = await LicenseService().currentPlan();
+    final paid = plan != null && plan.valid && !plan.expired;
+    if (!LicenseService.freePlanAllows(
+      providerSlug: provider,
+      existingCountForProvider:
+          existing.where((a) => a.providerSlug == provider).length,
+      hasPaidPlan: paid,
+    )) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text(LicenseService.freePlanLimitMessage)),
+        );
+      }
+      return null;
+    }
     try {
       final created = await api.createAccount(provider, name,
           websiteUrl: websiteUrl,
@@ -502,14 +531,16 @@ class AccountDialogs {
           geoPreset != null ||
           avatarPath != null ||
           customIconPath != null ||
-          desktopMode) {
+          desktopMode ||
+          !useVpnTunnel) {
         final updated = created.copyWith(
             model: model,
             departmentId: deptId,
             geoPreset: geoPreset,
             avatarPath: avatarPath,
             customIconPath: customIconPath,
-            desktopMode: desktopMode);
+            desktopMode: desktopMode,
+            useVpnTunnel: useVpnTunnel);
         // SHARED A: the details save is verified.
         if (!await api.saveAccount(updated)) {
           throw StateError('ذخیره جزئیات حساب انجام نشد');
@@ -562,6 +593,7 @@ class AccountDialogs {
     bool desktopMode = account.desktopMode;
     String browser = account.browser;
     bool requireVpn = account.requireVpn;
+    bool useVpnTunnel = account.useVpnTunnel;
     // Finding 54: the save error lives inside the dialog, so a
     // failed save keeps the dialog open instead of popping and
     // then reporting the failure.
@@ -755,6 +787,14 @@ class AccountDialogs {
                   ),
                   const SizedBox(height: 12),
                   SwitchListTile(
+                    title: const Text('استفاده از فیلترشکن (تونل)'),
+                    subtitle: const Text(
+                        'خاموش = این بخش مستقیم و بدون تونل وصل می‌شود و گیت فیلترشکن ندارد.'),
+                    value: useVpnTunnel,
+                    onChanged: (v) =>
+                        setDialogState(() => useVpnTunnel = v),
+                  ),
+                  SwitchListTile(
                     title: const Text('فقط با فیلترشکن باز شود'),
                     subtitle: const Text(
                         'اگر فیلترشکن وصل نباشد، این حساب اصلاً باز نمی‌شود تا آی‌پی و لوکیشن لو نرود.'),
@@ -840,6 +880,7 @@ class AccountDialogs {
                     websiteUrl: websiteUrl,
                     browser: browser,
                     requireVpn: requireVpn,
+                    useVpnTunnel: useVpnTunnel,
                     model: model,
                     clearModel: model == null,
                     departmentId: deptId,

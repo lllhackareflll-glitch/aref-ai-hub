@@ -372,6 +372,30 @@ class LicenseService {
     }
   }
 
+  /// Free plan (Aref 2026-12-13): Telegram, WhatsApp, Rubika
+  /// and Muse are active with ONE account each. More than one
+  /// account per service - or any other service - needs a paid
+  /// license.
+  static const freePlanServices = {
+    'telegram',
+    'whatsapp',
+    'rubika',
+    'muse',
+  };
+
+  static bool freePlanAllows({
+    required String providerSlug,
+    required int existingCountForProvider,
+    required bool hasPaidPlan,
+  }) {
+    if (hasPaidPlan) return true;
+    if (!freePlanServices.contains(providerSlug)) return false;
+    return existingCountForProvider < 1;
+  }
+
+  static const freePlanLimitMessage =
+      'در پلن رایگان فقط یک حساب از هر سرویس (تلگرام، واتساپ، روبیکا و Muse) فعال است؛ برای حساب بیشتر یا سرویس دیگر لایسنس بخرید.';
+
   /// Remaining label: «فعاله — X روز و Y دقیقه مانده» /
   /// lifetime «فعاله — دائمی». Pure, testable.
   static String remainingLabel(LicenseResult lic, DateTime now) {

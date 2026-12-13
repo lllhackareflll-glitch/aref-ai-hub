@@ -23,6 +23,7 @@ import '../services/provider_urls.dart';
 import '../services/vpn_guard_service.dart';
 import '../services/web_notification_bridge.dart';
 import '../services/pip_service.dart';
+import '../services/proxy_service.dart';
 import '../services/web_context_menu.dart';
 import '../services/workspace_capture_service.dart';
 import '../widgets/agent_lock_gate.dart';
@@ -334,6 +335,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         }
       });
     }
+    _applyTunnelRouting();
     _init();
     _startWhatsappUnreadWatcher();
   }
@@ -449,6 +451,25 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     } catch (_) {}
   }
 
+  /// Per-section VPN tick routing (1.1.66). Android WebView
+  /// proxy override is app-wide (androidx ProxyController), so
+  /// the foreground section drives it: bypass section clears
+  /// the override (direct), tunnel section re-applies the
+  /// stored VPN proxy. Background views share the current
+  /// app-wide setting. Windows WebView2 uses one environment
+  /// per process, so per-section routing split is not possible
+  /// there; the tick still removes the VPN gate + geo spoof.
+  Future<void> _applyTunnelRouting() async {
+    if (!Platform.isAndroid) return;
+    try {
+      if (widget.account.useVpnTunnel) {
+        await ProxyService.applyToAndroidWebView();
+      } else {
+        await ProxyService.clearAndroidWebViewProxy();
+      }
+    } catch (_) {}
+  }
+
   Future<void> _init() async {
     // Finding 38: re-initialising (e.g. returning from the login
     // flow via Retry) restarts the pre-fill budget.
@@ -523,7 +544,9 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     // controller is created and before any URL loads. If the VPN is
     // off, the blocked screen shows and Retry re-runs this whole
     // init (which re-checks the VPN).
-    if (widget.account.requireVpn && !_vpnOverride) {
+    if (widget.account.requireVpn &&
+        widget.account.useVpnTunnel &&
+        !_vpnOverride) {
       bool vpnOk = false;
       try {
         vpnOk = await VpnGuardService()
@@ -623,7 +646,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// failure still blocks.
   void _startVpnRecheck() {
     _vpnRecheckTimer?.cancel();
-    if (!widget.account.requireVpn) return;
+    if (!widget.account.requireVpn || !widget.account.useVpnTunnel) return;
     _scheduleVpnRecheck(const Duration(seconds: 60));
   }
 
@@ -1603,6 +1626,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     }
   }
 
+  // ignore: unused_element - address bar hidden 1.1.66; kept for allowlist logic
   Future<void> _loadUrl(String text) async {
     var raw = text.trim();
     if (raw.isEmpty) return;
@@ -1750,6 +1774,19 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// shared browser — the button label says so.
   /// Per-section desktop/mobile toggle (1.1.64): persisted on
   /// the account, applies immediately via UA switch + reload.
+  Future<void> _toggleVpnTunnel() async {
+    final updated = widget.account
+        .copyWith(useVpnTunnel: !widget.account.useVpnTunnel);
+    await ApiClient().saveAccount(updated);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+          content: Text(updated.useVpnTunnel
+              ? 'تونل فیلترشکن برای این بخش روشن شد — بخش را دوباره باز کنید.'
+              : 'این بخش بدون تونل مستقیم وصل می‌شود — بخش را دوباره باز کنید.')),
+    );
+  }
+
   Future<void> _toggleDesktopMode() async {
     final nowOn = AgentAccount.needsDesktopUserAgent(
         desktopMode: widget.account.desktopMode,
@@ -2005,6 +2042,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                     _openExternal();
                   } else if (value == 'desktop_mode') {
                     _toggleDesktopMode();
+                  } else if (value == 'vpn_tunnel') {
+                    _toggleVpnTunnel();
                   } else if (value == 'pip') {
                     PipService.toggle().then((ok) {
                       if (!ok && mounted) {
@@ -2028,6 +2067,12 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                             url: _url)
                         ? '✓ حالت دسکتاپ (روشن)'
                         : 'حالت دسکتاپ (خاموش)'),
+                  ),
+                  PopupMenuItem(
+                    value: 'vpn_tunnel',
+                    child: Text(widget.account.useVpnTunnel
+                        ? '✓ استفاده از فیلترشکن (تونل)'
+                        : 'استفاده از فیلترشکن (تونل) — خاموش'),
                   ),
                   const PopupMenuItem(
                     value: 'pip',
@@ -2057,25 +2102,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           ),
           body: Column(
             children: [
-              // Address bar.
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: TextField(
-                  controller: _urlFieldController,
-                  focusNode: _urlFieldFocus,
-                  textDirection: TextDirection.ltr,
-                  textAlign: TextAlign.left,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.lock_outline, size: 18),
-                    hintText: 'https://…',
-                    border: OutlineInputBorder(),
-                    contentPadding:
-                        EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  ),
-                  onSubmitted: _loadUrl,
-                ),
-              ),
+              // Address bar hidden (Aref 2026-12-13): the site
+              // name/domain must not be visible - only the
+              // website itself shows. The URL controller stays
+              // internal for navigation logic.
               // Finding 40: non-blocking "checking VPN…" banner —
               // the page stays usable while the re-check retries.
               if (_vpnChecking && !_blocked)

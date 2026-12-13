@@ -54,4 +54,39 @@ void main() {
           'فعاله — دائمی');
     });
   });
+
+  group('free plan one account per service', () {
+    test('first telegram/whatsapp/rubika/muse allowed free', () {
+      for (final slug in ['telegram', 'whatsapp', 'rubika', 'muse']) {
+        expect(
+            LicenseService.freePlanAllows(
+                providerSlug: slug,
+                existingCountForProvider: 0,
+                hasPaidPlan: false),
+            isTrue);
+      }
+    });
+    test('second account same service blocked free', () {
+      expect(
+          LicenseService.freePlanAllows(
+              providerSlug: 'whatsapp',
+              existingCountForProvider: 1,
+              hasPaidPlan: false),
+          isFalse);
+    });
+    test('other service blocked free, paid unlimited', () {
+      expect(
+          LicenseService.freePlanAllows(
+              providerSlug: 'instagram',
+              existingCountForProvider: 0,
+              hasPaidPlan: false),
+          isFalse);
+      expect(
+          LicenseService.freePlanAllows(
+              providerSlug: 'whatsapp',
+              existingCountForProvider: 5,
+              hasPaidPlan: true),
+          isTrue);
+    });
+  });
 }
