@@ -127,7 +127,6 @@ class _BgView {
   WebViewProfile? profile;
   WebViewSession? session;
   UnreadProbe? lastProbe;
-  bool suspended = false;
   bool opening = false;
   int ticks = 0;
   final Set<String> seenMedia = {};
@@ -286,7 +285,6 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
       view.session = session;
       view.controller = controller;
       view.lastProbe = null; // fresh baseline after (re)open
-      view.suspended = false;
       if (!mounted) return;
       setState(() {});
       WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -307,7 +305,6 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
     view.session = null;
     view.profile = null;
     view.lastProbe = null;
-    view.suspended = true;
     if (mounted) setState(() {});
     try {
       await session?.close();

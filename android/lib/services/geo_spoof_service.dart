@@ -84,7 +84,8 @@ class GeoSpoofSettings {
   /// country — so it helps where the app uses GPS, not where it
   /// uses IP geolocation.
   static const Map<String, String> presetLabels = {
-    'off': 'خاموش (موقعیت واقعی)',
+    'auto-vpn': '✅ روشن — خودکار هماهنگ با کشور سرور VPN',
+    'off': '☐ خاموش — موقعیت واقعی (بدون جعل)',
     'ir': 'ایران — تهران',
     'us-ny': 'آمریکا — نیویورک',
     'us-tx': 'آمریکا — تگزاس',
@@ -218,6 +219,39 @@ class GeoSpoofSettings {
         longitude: c.$2,
         timezone: tz?.$1 ?? 'America/Chicago',
         language: tz?.$2 ?? 'en-US');
+  }
+
+  /// Language for an exit country code (auto-vpn mode).
+  static String languageForCountry(String cc) {
+    const map = {
+      'US': 'en-US', 'GB': 'en-GB', 'DE': 'de-DE', 'FR': 'fr-FR',
+      'NL': 'nl-NL', 'CH': 'de-CH', 'IT': 'it-IT', 'ES': 'es-ES',
+      'SE': 'sv-SE', 'PL': 'pl-PL', 'UA': 'uk-UA', 'RU': 'ru-RU',
+      'CA': 'en-CA', 'BR': 'pt-BR', 'CN': 'zh-CN', 'JP': 'ja-JP',
+      'KR': 'ko-KR', 'IN': 'en-IN', 'AU': 'en-AU', 'AE': 'ar-AE',
+      'SA': 'ar-SA', 'QA': 'ar-QA', 'TR': 'tr-TR', 'IQ': 'ar-IQ',
+      'AF': 'fa-AF', 'PK': 'ur-PK', 'EG': 'ar-EG', 'IR': 'fa-IR',
+    };
+    return map[cc.toUpperCase()] ?? 'en-US';
+  }
+
+  /// Build spoof settings matching the VPN exit itself
+  /// (1.1.59, user order: exactly like the Chrome GeoSpoof
+  /// extension — after turning the VPN on, browser location
+  /// is seen as the VPN server country/city).
+  static GeoSpoofSettings fromExit({
+    required String countryCode,
+    double? latitude,
+    double? longitude,
+    String timezone = '',
+  }) {
+    return GeoSpoofSettings(
+      enabled: true,
+      latitude: latitude ?? 31.0,
+      longitude: longitude ?? -100.0,
+      timezone: timezone.isEmpty ? 'America/Chicago' : timezone,
+      language: languageForCountry(countryCode),
+    );
   }
 
   /// Effective geo settings for an account: its own preset wins;

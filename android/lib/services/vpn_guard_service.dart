@@ -44,10 +44,23 @@ class IpInfo {
   final String ip;
   final String countryCode; // e.g. 'US', 'IR'
   final String countryName;
+
+  /// Exit city / coordinates / timezone of the VPN server
+  /// (1.1.59 auto geo-sync). May be empty when the lookup
+  /// service did not provide them.
+  final String city;
+  final double? latitude;
+  final double? longitude;
+  final String timezone;
+
   const IpInfo({
     required this.ip,
     required this.countryCode,
     required this.countryName,
+    this.city = '',
+    this.latitude,
+    this.longitude,
+    this.timezone = '',
   });
 
   bool get isIran => countryCode.toUpperCase() == 'IR';
@@ -192,10 +205,25 @@ class VpnGuardService {
       name = (j['country_name'] as String?)?.trim() ?? '';
     }
     if (ip.isEmpty || cc.isEmpty) return null;
+    double? num_(Object? v) =>
+        v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+    // ipapi: city/latitude/longitude/timezone
+    // ip-api: city/lat/lon/timezone ; ipinfo: city/loc "lat,lon"/timezone
+    var lat = num_(j['latitude'] ?? j['lat']);
+    var lon = num_(j['longitude'] ?? j['lon']);
+    final loc = '${j['loc'] ?? ''}'.split(',');
+    if (lat == null && loc.length == 2) {
+      lat = double.tryParse(loc[0]);
+      lon = double.tryParse(loc[1]);
+    }
     return IpInfo(
       ip: ip,
       countryCode: cc.toUpperCase(),
       countryName: name.isEmpty ? cc.toUpperCase() : name,
+      city: '${j['city'] ?? ''}',
+      latitude: lat,
+      longitude: lon,
+      timezone: '${j['timezone'] ?? ''}',
     );
   }
 

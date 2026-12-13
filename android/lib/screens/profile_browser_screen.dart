@@ -152,6 +152,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// route (1.1.58), fetched in-page so proxy/VPN routing is
   /// reflected. Null until checked.
   String? _exitInfo;
+  String? _autoGeoCountry;
+  Timer? _geoRecheckTimer;
   bool _exitChecked = false;
   bool _blocked = false;
   /// True when the page was blocked by the VPN kill switch (never
@@ -197,7 +199,6 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// page title unread count — WhatsApp Web sets "(3) WhatsApp"
   /// — and raise a notification (toast + sound) on an increase.
   Timer? _whatsappUnreadTimer;
-  int? _whatsappUnreadCount;
 
   /// §1: the URL the one-time capture already ran for. The
   /// enter-capture fires once per page (onPageFinished), not on
@@ -295,6 +296,24 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     // single-active-window rule cannot park either view on
     // the "open in another window" screen (1.1.57).
     BackgroundSyncHost.foregroundOpened(widget.account.id);
+    // VPN server change -> re-sync geo automatically (1.1.59).
+    if (widget.account.geoPreset == 'auto-vpn') {
+      _geoRecheckTimer =
+          Timer.periodic(const Duration(seconds: 60), (_) async {
+        final before = _autoGeoCountry;
+        _exitChecked = false;
+        await _applyRuntimeSettings();
+        if (before != null &&
+            _autoGeoCountry != null &&
+            before != _autoGeoCountry) {
+          // Country changed: reload so overrides apply from
+          // page start with the new country.
+          try {
+            await _controller?.reload();
+          } catch (_) {}
+        }
+      });
+    }
     _init();
     _startWhatsappUnreadWatcher();
   }
@@ -317,6 +336,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     _vpnRecheckTimer?.cancel();
     _prefillTimer?.cancel();
     _whatsappUnreadTimer?.cancel();
+    _geoRecheckTimer?.cancel();
     _urlFieldController.dispose();
     _urlFieldFocus.dispose();
     // Remove the widget first, then close the session, then the
@@ -343,10 +363,32 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       // the site sees the real location and its country picker
       // defaults to the user's own country, not America); a null
       // preset falls back to the global setting.
-      final geo =
+      var geo =
           GeoSpoofSettings.effectiveFor(widget.account.geoPreset, global);
+      if (widget.account.geoPreset == 'auto-vpn') {
+        // Auto-sync with the VPN exit (1.1.59): detect the exit
+        // country/city/timezone and spoof exactly that. When
+        // detection fails, fall back to the global setting and
+        // say so in the exit line instead of pretending.
+        final info = await VpnGuardService().fetchIpInfo();
+        if (info != null) {
+          geo = GeoSpoofSettings.fromExit(
+            countryCode: info.countryCode,
+            latitude: info.latitude,
+            longitude: info.longitude,
+            timezone: info.timezone,
+          );
+          _autoGeoCountry = info.countryCode;
+          if (mounted) {
+            setState(() => _exitInfo =
+                '✅ Geo هماهنگ با سرور VPN: ${info.countryName}${info.city.isEmpty ? '' : ' / ${info.city}'} (${info.ip})');
+          }
+        }
+      }
       _injectJs = [
-        if (widget.account.blockWebRtc) _webRtcBlockJs,
+        // WebRTC leak block whenever geo spoof is ON for this
+        // app (tick on), never when off (tick off = real values).
+        if (widget.account.blockWebRtc || geo.enabled) _webRtcBlockJs,
         if (geo.enabled) geo.toJs(),
       ].join('\n');
     } catch (_) {
@@ -1176,7 +1218,6 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         final decision = evaluateUnread(_lastProbe, probe);
         final prev = _lastProbe;
         _lastProbe = probe;
-        _whatsappUnreadCount = probe.count;
         if (decision.notify && prev != null) {
           final preview = probe.unreadSignature.isEmpty
               ? ''

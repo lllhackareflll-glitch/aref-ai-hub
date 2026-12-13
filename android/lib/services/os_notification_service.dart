@@ -135,7 +135,7 @@ class OsNotificationService {
       // Settings > Notifications after its first toast is shown,
       // so fire one welcome toast on first run of this version.
       try {
-        const flag = 'turkbot_win_welcome_toast_1_1_58';
+        const flag = 'turkbot_win_welcome_toast_1_1_59';
         if (await _storage.read(key: flag) != 'done') {
           final ok = await _showWindowsToastText(
             'TurkBot',
