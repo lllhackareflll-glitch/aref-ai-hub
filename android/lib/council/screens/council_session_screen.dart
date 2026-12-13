@@ -282,7 +282,16 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
           'id': a.id,
           'name': a.name,
           'role': a.role,
-          'systemPrompt': a.systemPrompt,
+          // Structured, orderly replies (1.1.70, Aref: «منظم و
+          // نظم‌دار»): appended at send time so existing/custom
+          // members get it too, not only fresh defaults.
+          'systemPrompt': '${a.systemPrompt}\n\n'
+              'قالب نگارش پاسخ (اجباری): پاسخ را منظم و نظم‌دار بنویس؛ '
+              'با تیترهای کوتاه و شماره‌دار (۱، ۲، ۳)، هر نکته در یک '
+              'بند جدا و کوتاه، بدون متن درهم و بدون تکرار. اول نتیجه/'
+              'نظر اصلی، بعد دلیل‌ها به‌ترتیب، و در پایان جمع‌بندی یا '
+              'گام بعدی. از فهرست نقطه‌ای برای نکته‌ها استفاده کن و '
+              'بین بخش‌ها یک خط خالی بگذار.',
         });
       }
       final created = await client.createSession(
@@ -1256,6 +1265,7 @@ class _CouncilSessionScreenState extends State<CouncilSessionScreen> {
                   avatarPath: agent?.avatarPath,
                   avatarColor: agent?.avatarColor,
                   name: _agentName(m.agentId),
+                  role: agent?.role,
                   radius: 18,
                 )
               else

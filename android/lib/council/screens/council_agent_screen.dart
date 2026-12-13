@@ -158,6 +158,7 @@ class _CouncilAgentScreenState extends State<CouncilAgentScreen> {
                   onChanged: (p) => setState(() => _avatarPath = p),
                   radius: 36,
                   brandColor: widget.agent?.avatarColor,
+                  role: widget.agent?.role,
                   prefix: 'council-avatar',
                 ),
                 const SizedBox(height: 8),

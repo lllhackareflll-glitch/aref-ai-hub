@@ -53,6 +53,41 @@ AvatarDisplay resolveAvatarDisplay({
 /// Backward compatible: the original parameters ([avatarPath],
 /// [avatarColor], [name], [radius]) behave exactly as before
 /// when no brand parameters are given (council agents).
+/// Role icon for a council member (1.1.70, Aref: each member
+/// gets a picture/icon matching their job). Used as the
+/// avatar when no profile photo is set; a saved photo still
+/// wins. Unknown/custom roles fall back by name keywords,
+/// then a generic person icon.
+IconData councilRoleIcon(String? role, String name) {
+  switch ((role ?? '').toLowerCase()) {
+    case 'manager':
+      return Icons.business_center; // مدیر کل
+    case 'chief':
+      return Icons.gavel; // رئیس شورا
+    case 'supervisor':
+      return Icons.visibility; // ناظر ارشد
+    case 'researcher':
+      return Icons.science; // پژوهشگر
+    case 'analyst':
+      return Icons.analytics; // تحلیلگر
+    case 'specialist':
+      return Icons.engineering; // عضو متخصص
+  }
+  final n = name;
+  if (n.contains('مدیر')) return Icons.business_center;
+  if (n.contains('رئیس')) return Icons.gavel;
+  if (n.contains('ناظر')) return Icons.visibility;
+  if (n.contains('پژوهش')) return Icons.science;
+  if (n.contains('تحلیل')) return Icons.analytics;
+  if (n.contains('متخصص')) return Icons.engineering;
+  if (n.contains('حقوق') || n.contains('قانون')) return Icons.balance;
+  if (n.contains('مالی') || n.contains('حساب')) return Icons.account_balance;
+  if (n.contains('فنی') || n.contains('برنامه')) return Icons.code;
+  if (n.contains('پزشک') || n.contains('سلامت')) return Icons.medical_services;
+  if (n.contains('بازاریاب') || n.contains('فروش')) return Icons.campaign;
+  return Icons.person;
+}
+
 class CouncilAvatar extends StatefulWidget {
   final String? avatarPath;
 
@@ -84,6 +119,11 @@ class CouncilAvatar extends StatefulWidget {
   /// letter of [name] when given.
   final String? brandLetter;
 
+  /// Council role (manager/chief/supervisor/researcher/
+  /// analyst/specialist): shows the matching job icon as the
+  /// avatar when no photo/custom icon/brand logo is set.
+  final String? role;
+
   const CouncilAvatar({
     super.key,
     this.avatarPath,
@@ -94,6 +134,7 @@ class CouncilAvatar extends StatefulWidget {
     this.brandAsset,
     this.brandColor,
     this.brandLetter,
+    this.role,
   });
 
   @override
@@ -232,7 +273,10 @@ class _CouncilAvatarState extends State<CouncilAvatar> {
         return CircleAvatar(
           radius: widget.radius,
           backgroundColor: Color(_colorValue),
-          child: _letterText(),
+          child: widget.role != null
+              ? Icon(councilRoleIcon(widget.role, widget.name),
+                  color: Colors.white, size: widget.radius * 1.1)
+              : _letterText(),
         );
     }
   }

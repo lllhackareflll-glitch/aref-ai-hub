@@ -30,6 +30,7 @@ class EditableAvatar extends StatelessWidget {
   final String? brandAsset;
   final int? brandColor;
   final String? brandLetter;
+  final String? role;
 
   /// Prefix for the saved file name (see
   /// [AvatarService.pickAndSaveAvatar]); e.g. 'council-avatar'
@@ -53,6 +54,7 @@ class EditableAvatar extends StatelessWidget {
     this.brandAsset,
     this.brandColor,
     this.brandLetter,
+    this.role,
     this.prefix = 'avatar',
     this.showRemoveButton = true,
   });
@@ -123,6 +125,7 @@ class EditableAvatar extends StatelessWidget {
             brandAsset: brandAsset,
             brandColor: brandColor,
             brandLetter: brandLetter,
+            role: role,
           ),
           // Camera badge (bottom-right): the tap target hint.
           Positioned(
