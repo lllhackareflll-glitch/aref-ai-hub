@@ -659,14 +659,15 @@ class _LicenseKeyFormatter extends TextInputFormatter {
     var raw = newValue.text
         .toUpperCase()
         .replaceAll(RegExp(r'[^A-Z0-9]'), '');
-    String prefix = '';
+    // TB- prefix is automatic/fixed: user only types the
+    // 4-4-4 groups; pasting with or without TB- both work.
+    const prefix = 'TB';
     if (raw.startsWith('TB')) {
-      prefix = 'TB';
       raw = raw.substring(2);
     }
     if (raw.length > 12) raw = raw.substring(0, 12);
     final groups = <String>[
-      if (prefix.isNotEmpty) prefix,
+      prefix,
       for (var i = 0; i < raw.length; i += 4)
         raw.substring(i, i + 4 > raw.length ? raw.length : i + 4),
     ];
