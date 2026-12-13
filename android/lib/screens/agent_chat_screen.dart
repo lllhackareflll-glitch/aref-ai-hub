@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'home_overlay_screen.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -456,6 +457,7 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
               'اگر در فضای کاری وارد حساب شدی، «وارد شدم ✓» را بزن تا وضعیت حساب به «متصل» تغییر کند، «نیاز به ورود» از خلاصه روزت برداشته شود و ایجنت فعال حساب شود. اگر هنوز وارد نشدی، «نه، بعداً» را بزن.',
             ),
             actions: [
+              const HomeButton(),
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
                 child: const Text('نه، بعداً'),

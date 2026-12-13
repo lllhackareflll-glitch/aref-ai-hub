@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'home_overlay_screen.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -1948,6 +1949,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
               ],
             ),
             actions: [
+              const HomeButton(),
               // Finding 38: manual fallback — fill the pending
               // message into the site's chat box on tap.
               if (_pendingPrefill != null)
