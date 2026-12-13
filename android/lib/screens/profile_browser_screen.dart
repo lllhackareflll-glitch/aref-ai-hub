@@ -874,10 +874,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   Future<void> _onPermissionRequest(WebViewPermissionRequest request) async {
     bool ok = true;
     if (request.types.contains(WebViewPermissionResourceType.camera)) {
-      ok = (await Permission.camera.status).isGranted;
+      ok = (await Permission.camera.request()).isGranted;
     }
     if (ok && request.types.contains(WebViewPermissionResourceType.microphone)) {
-      ok = (await Permission.microphone.status).isGranted;
+      ok = (await Permission.microphone.request()).isGranted;
     }
     if (ok) {
       await request.grant();
@@ -1658,9 +1658,16 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         child: Scaffold(
           appBar: AppBar(
             leading: IconButton(
-              icon: const Icon(Icons.home),
-              tooltip: 'میز مدیریت',
-              onPressed: _goHome,
+              icon: const Icon(Icons.arrow_back),
+              tooltip: 'بازگشت',
+              onPressed: () async {
+                final c = _controller;
+                if (c != null && await c.canGoBack()) {
+                  await c.goBack();
+                } else if (mounted) {
+                  Navigator.of(context).maybePop();
+                }
+              },
             ),
             title: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
