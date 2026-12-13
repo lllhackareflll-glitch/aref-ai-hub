@@ -222,12 +222,14 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         }
       } catch (_) {}
     }());
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _poll());
+    // 1.1.69 heat fix: 15s poll (was 10s), views staggered
+    // below so not every hidden WebView probes at once.
+    _timer = Timer.periodic(const Duration(seconds: 15), (_) => _poll());
     await _rescan();
     // Accounts added AFTER app start must preload too (1.1.57):
     // before, _start ran once, so a WhatsApp account added in
     // the app never synced in background until a full restart.
-    Timer.periodic(const Duration(seconds: 60), (_) => _rescan());
+    Timer.periodic(const Duration(seconds: 180), (_) => _rescan());
   }
 
   void _publishStatus() {
@@ -251,7 +253,9 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
       const priority = {'whatsapp': 0, 'telegram': 1, 'instagram': 2, 'gmail': 3};
       final sorted = [...accounts]..sort((a, b) => (priority[a.providerSlug] ?? 9)
           .compareTo(priority[b.providerSlug] ?? 9));
-      for (final account in sorted.take(12)) {
+      // 1.1.69 heat fix: max 8 hidden WebViews alive (was 12),
+      // messaging priority first; rest lazy-open on entry.
+      for (final account in sorted.take(8)) {
         if (!mounted) return;
         if (_views.any((v) => v.account.id == account.id)) continue;
         final url = providerUrlFor(account);
@@ -283,7 +287,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         }
         _views.add(view);
         await _openView(view, url);
-        await Future<void>.delayed(const Duration(seconds: 3));
+        await Future<void>.delayed(const Duration(seconds: 5));
       }
       _publishStatus();
     } catch (e) {
@@ -479,6 +483,15 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         }
         final controller = view.controller!;
         view.ticks++;
+        // 1.1.69 stagger: WhatsApp/Telegram probe every tick
+        // (15s); other sections every 3rd tick (45s) offset by
+        // index — bridge notifications remain instant, probe
+        // is the backup path. Cuts simultaneous JS/DOM work.
+        const fast = {'whatsapp', 'telegram'};
+        if (!fast.contains(view.account.providerSlug) &&
+            (view.ticks + _views.indexOf(view)) % 3 != 0) {
+          continue;
+        }
         view.lastProbeAt = DateTime.now();
         try {
           final result = await controller
@@ -652,7 +665,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         // providers (rubika/gmail/outlook/slack here; whatsapp/
         // telegram/instagram via the unread probe above). AI/
         // tool sections never notify page text.
-        if (view.ticks % 3 == 0 &&
+        if (view.ticks % 4 == 0 &&
             view.state != 'error-page' &&
             !messaging.contains(view.account.providerSlug)) {
           try {
@@ -745,8 +758,10 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
             Positioned(
               left: 0,
               top: 0,
-              width: 900,
-              height: 700,
+              // 1.1.69: smaller raster (was 900x700) — hidden
+              // views still render on-screen; less GPU/CPU heat.
+              width: 360,
+              height: 640,
               child: IgnorePointer(
                 child: WebViewWidget(controller: v.controller!),
               ),

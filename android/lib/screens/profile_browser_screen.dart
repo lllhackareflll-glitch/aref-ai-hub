@@ -1336,8 +1336,11 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   void _startWhatsappUnreadWatcher() {
     final slug = widget.account.providerSlug;
     if (slug != 'whatsapp' && !_url.contains('web.whatsapp.com')) return;
+    // 1.1.69: 8s read-only probe (was 5s). Probe never
+    // clicks/types, so reply + read-receipt (تیک) flows in
+    // the web page are untouched.
     _whatsappUnreadTimer =
-        Timer.periodic(const Duration(seconds: 5), (_) async {
+        Timer.periodic(const Duration(seconds: 8), (_) async {
       final controller = _controller;
       if (controller == null || _vpnBlocked) return;
       try {

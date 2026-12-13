@@ -9,14 +9,20 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.PowerManager
 
 /**
  * Keep-alive foreground service: holds a persistent
- * low-importance notification and a partial wake lock so the
- * TurkBot process (hidden WebViews + Dart polling timers)
- * survives in background and new-message shade notifications
- * with sound can fire without opening the app.
+ * low-importance notification so the TurkBot process
+ * (hidden WebViews + Dart polling timers) survives in
+ * background and new-message shade notifications with
+ * sound can fire without opening the app.
+ *
+ * 1.1.69 heat fix: NO partial wake lock. The permanent
+ * PARTIAL_WAKE_LOCK kept the CPU awake 24/7 and heated
+ * Aref's phone (23:49 live report). The FGS alone keeps
+ * the process alive; in deep Doze probes may be deferred
+ * until the next wake window — bridge notifications from
+ * the sites themselves still fire when delivered.
  *
  * Honest limits: if the user force-stops the app or swipes it
  * away on an aggressive OEM build, Android may still kill the
@@ -24,8 +30,6 @@ import android.os.PowerManager
  * Android 15+. Reopening TurkBot restarts the service.
  */
 class TurkBotForegroundService : Service() {
-    private var wakeLock: PowerManager.WakeLock? = null
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -77,16 +81,6 @@ class TurkBotForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        try {
-            val power = getSystemService(PowerManager::class.java)
-            wakeLock = power.newWakeLock(
-                PowerManager.PARTIAL_WAKE_LOCK, "TurkBot::BackgroundSync"
-            ).apply {
-                setReferenceCounted(false)
-                acquire()
-            }
-        } catch (_: Exception) {
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -94,11 +88,6 @@ class TurkBotForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        try {
-            wakeLock?.release()
-        } catch (_: Exception) {
-        }
-        wakeLock = null
         super.onDestroy()
     }
 

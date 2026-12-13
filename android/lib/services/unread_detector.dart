@@ -299,7 +299,9 @@ const unreadProbeJs = r'''
 (function(){
   try {
     var title = document.title || '';
-    var bodyText = (document.body && document.body.innerText) || '';
+    // 1.1.69: textContent slice, NOT innerText — innerText
+    // forces full-page layout on every probe (heat/lag).
+    var bodyText = ((document.body && document.body.textContent) || '').slice(0, 8000);
     var conflict = /open in another window|در پنجره‌ای دیگر|در پنجره دیگری|use here/i.test(bodyText) &&
       /another window|پنجره/i.test(bodyText);
     // Logged-out detection must be broad (1.1.63): the old
