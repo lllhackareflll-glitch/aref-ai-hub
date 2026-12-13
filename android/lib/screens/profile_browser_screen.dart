@@ -55,11 +55,18 @@ import '../services/unread_detector.dart';
 /// the geo spoof and the user's extensions.
 const _webRtcBlockJs = '''
 (function(){
-  try {
-    window.RTCPeerConnection = undefined;
-    window.webkitRTCPeerConnection = undefined;
-    window.mozRTCPeerConnection = undefined;
-  } catch (e) {}
+  // defineProperty, not plain assignment (1.1.63): assignment
+  // silently fails on the non-writable window properties in
+  // some WebViews, leaving the real-IP leak open.
+  ['RTCPeerConnection','webkitRTCPeerConnection','mozRTCPeerConnection',
+   'RTCSessionDescription','RTCIceCandidate'].forEach(function(k){
+    try {
+      Object.defineProperty(window, k, {value: undefined, writable: false, configurable: false});
+    } catch (e) {
+      try { window[k] = undefined; } catch (e2) {}
+    }
+  });
+  window.__turkbotWebRtcBlocked = true;
 })();
 ''';
 
@@ -153,8 +160,15 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// reflected. Null until checked.
   String? _exitInfo;
   String? _autoGeoCountry;
+
+  /// Exit country via the Dart HTTP stack (auto-vpn lookup).
+  /// The header label must reflect the WEBVIEW's real exit
+  /// (in-page fetch); when the two disagree, traffic is split
+  /// (e.g. proxy override / per-app VPN) and we say so (1.1.63).
+  String? _dartExitCc;
   Timer? _geoRecheckTimer;
   bool _exitChecked = false;
+  String? _exitCheckedHost;
   bool _blocked = false;
   /// True when the page was blocked by the VPN kill switch (never
   /// got a controller). Retry must re-run [_init] (which re-checks
@@ -379,10 +393,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
             timezone: info.timezone,
           );
           _autoGeoCountry = info.countryCode;
-          if (mounted) {
-            setState(() => _exitInfo =
-                '✅ Geo هماهنگ با سرور VPN: ${info.countryName}${info.city.isEmpty ? '' : ' / ${info.city}'} (${info.ip})');
-          }
+          _dartExitCc = info.countryCode;
+          // Do NOT set _exitInfo here: that label is the
+          // WebView's own verified exit (in-page fetch in
+          // _checkExitIp), not the Dart stack's route.
         }
       }
       _injectJs = [
@@ -395,7 +409,28 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
       _injectJs = widget.account.blockWebRtc ? _webRtcBlockJs : '';
     }
     // Re-inject on the live controller when there is one.
+    await _registerDocumentStartScript(_controller);
     await _injectCustomJs();
+  }
+
+  /// Register geo/WebRTC overrides as a DOCUMENT-START user
+  /// script (1.1.63): runJavaScript on page-started/finished
+  /// races the page's own scripts — Google Flow read the real
+  /// timezone/language/WebRTC before our late injection landed.
+  /// A document-start script runs before page scripts on EVERY
+  /// navigation/redirect. Falls back silently to the
+  /// page-started/finished injection where unsupported.
+  Future<void> _registerDocumentStartScript(
+      WebViewController? controller) async {
+    if (controller == null || _injectJs.isEmpty) return;
+    try {
+      await controller.removeAllUserScripts();
+      await controller.tryAddUserScript(WebViewUserScript(
+        source: _injectJs,
+        injectionTime: WebViewUserScriptInjectionTime.documentStart,
+        forMainFrameOnly: false,
+      ));
+    } catch (_) {}
   }
 
   Future<void> _init() async {
@@ -640,6 +675,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
 
   Future<void> _configureInner(WebViewController controller) async {
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+    // Before first load: document-start geo/WebRTC overrides.
+    await _registerDocumentStartScript(controller);
     // Desktop UA (§17, WhatsApp Web): only for accounts that
     // opted into desktop mode, or whose site IS web.whatsapp.com
     // — its QR login never appears under a mobile UA. Everything
@@ -661,8 +698,26 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         _armLoadTimer();
         _injectCustomJs();
       },
-      onPageFinished: (_) {
+      onPageFinished: (url) {
         _checkExitIp();
+        // Region-lock page despite a foreign exit IP (1.1.63):
+        // Google also pins country by the signed-in account's
+        // home region + old region cookies, which no IP/JS
+        // spoof can change. Say that plainly instead of letting
+        // the user think Geo Spoof is fake.
+        if (url.contains('/unsupported')) {
+          _exitChecked = false;
+          _checkExitIp();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                duration: Duration(seconds: 8),
+                content: Text(
+                    'اگر خروجی مرورگر خارجی است ولی سایت هنوز کشور را قبول نمی‌کند، علت معمولاً منطقهٔ حساب گوگلِ واردشده یا کوکی قدیمی منطقه است؛ با یک حساب گوگل دیگر (ساخته‌شده با همان VPN) امتحان کن.'),
+              ),
+            );
+          }
+        }
         // The page is finished: hide the loader NOW. The address
         // bar + back/forward state are secondary — they used to be
         // awaited here (currentUrl, canGoBack, canGoForward, each
@@ -1155,8 +1210,13 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
 
 
   Future<void> _checkExitIp() async {
-    if (_exitChecked) return;
+    // Re-verify per host (1.1.63): redirects to another domain
+    // (e.g. flow.google.com) can route differently; the label
+    // must reflect the current page's real exit.
+    final host = Uri.tryParse(_urlFieldController.text.trim())?.host ?? '';
+    if (_exitChecked && host == _exitCheckedHost) return;
     _exitChecked = true;
+    _exitCheckedHost = host;
     final controller = _controller;
     if (controller == null) return;
     try {
@@ -1178,10 +1238,13 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         final j = jsonDecode(text) as Map<String, dynamic>;
         final cc = '${j['cc'] ?? ''}';
         if (!mounted) return;
+        final dartCc = _dartExitCc;
         setState(() {
           _exitInfo = cc == 'IR'
-              ? '⚠️ خروجی: ایران (${j['ip']}) — محدودیت منطقه‌ای دور زده نشده؛ VPN/پروکسی لازم است'
-              : 'خروجی: ${j['country']} (${j['ip']})';
+              ? '⚠️ خروجی واقعی مرورگر: ایران (${j['ip']}) — محدودیت منطقه‌ای دور زده نشده؛ VPN/پروکسی لازم است'
+              : (dartCc != null && dartCc.isNotEmpty && dartCc != cc)
+                  ? '⚠️ خروجی مرورگر: ${j['country']} (${j['ip']}) ولی خروجی برنامه: $dartCc — مسیرها یکی نیستند'
+                  : 'خروجی واقعی مرورگر: ${j['country']} (${j['ip']})';
         });
         return;
       }

@@ -42,4 +42,14 @@ void main() {
     expect(GeoSpoofSettings.presetLabels.keys,
         containsAll(['auto-vpn', 'off']));
   });
+
+  test('JS spoofs Date timezone offset + resolvedOptions (1.1.63)', () {
+    final js = GeoSpoofSettings.fromExit(
+            countryCode: 'US', timezone: 'America/New_York')
+        .toJs();
+    expect(js, contains('getTimezoneOffset'));
+    expect(js, contains('resolvedOptions'));
+    expect(js, contains('America/New_York'));
+    expect(js, contains('en-US'));
+  });
 }

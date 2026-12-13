@@ -63,6 +63,36 @@ class GeoSpoofSettings {
     };
     Intl.DateTimeFormat.prototype = OrigDTF.prototype;
     Intl.DateTimeFormat.supportedLocalesOf = OrigDTF.supportedLocalesOf;
+    // resolvedOptions().timeZone is what fingerprint/region
+    // checks actually read (1.1.63).
+    var origResolved = OrigDTF.prototype.resolvedOptions;
+    OrigDTF.prototype.resolvedOptions = function() {
+      var o = origResolved.call(this);
+      o.timeZone = tz; o.locale = lang;
+      return o;
+    };
+    // Date.getTimezoneOffset must agree with the spoofed zone
+    // (1.1.63): Intl alone left the real offset (e.g. Tehran
+    // -210) visible to any site that checks it. Compute the
+    // target zone's offset for the date in question via Intl.
+    function tzOffsetMinutes(date) {
+      try {
+        var parts = new OrigDTF('en-US', {timeZone: tz, hourCycle: 'h23',
+          year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit'})
+          .formatToParts(date);
+        var m = {};
+        parts.forEach(function(p){ m[p.type] = p.value; });
+        var asUTC = Date.UTC(+m.year, +m.month - 1, +m.day,
+          +m.hour % 24, +m.minute, +m.second);
+        return Math.round((date.getTime() - asUTC) / 60000);
+      } catch (e) { return null; }
+    }
+    var origGetOffset = Date.prototype.getTimezoneOffset;
+    Date.prototype.getTimezoneOffset = function() {
+      var v = tzOffsetMinutes(this);
+      return v === null ? origGetOffset.call(this) : v;
+    };
     Object.defineProperty(navigator, 'language', {get: function(){ return lang; }});
     Object.defineProperty(navigator, 'languages', {get: function(){ return [lang, 'en']; }});
   } catch (e) {}
