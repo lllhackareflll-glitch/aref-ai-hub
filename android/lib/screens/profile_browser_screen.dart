@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
+import '../services/file_selector_type.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_all/webview_all.dart';
@@ -762,7 +763,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
               const SnackBar(
                 duration: Duration(seconds: 8),
                 content: Text(
-                    'خروجی خارجی است ولی سایت کشور را قبول نمی‌کند: کوکی قدیمی منطقه یا منطقهٔ حساب گوگل علت است. از منوی ⋯ «پروفایل تازه» را بزن و با فیلترشکن روشن دوباره وارد شو؛ اگر باز هم نشد، حساب گوگل دیگری که با همان VPN ساخته شده لازم است.'),
+                    'خروجی خارجی است ولی سایت کشور را قبول نمی‌کند: کوکی قدیمی منطقه یا منطقهٔ حساب گوگل علت است. با فیلترشکن روشن صفحه را دوباره بارگذاری کن؛ اگر باز هم نشد، حساب گوگل دیگری که با همان VPN ساخته شده لازم است.'),
               ),
             );
           }
@@ -918,18 +919,17 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     // does nothing on Android. On Windows the engine's native file
     // dialog works by default, so the callback is only installed
     // when the engine reports it supports a custom selector.
+    // 1.1.70 attach fix: install UNCONDITIONALLY. Gating on
+    // caps.fileSelector left the WhatsApp paperclip dead on
+    // Android (capability reported false/null for profile
+    // sessions, so no selector was ever registered and the
+    // tap did nothing). The hidden sync host already installs
+    // unconditionally; do the same here. Windows WebView2
+    // either accepts the callback or throws, and its native
+    // dialog remains the fallback.
     try {
-      final caps = await controller.getBrowserCapabilities();
-      // Finding 25: null-check before use — a null caps object
-      // means "no custom selector", never a crash.
-      if (caps.fileSelector == true) {
-        await controller.setFileSelector(_onFileSelector);
-      }
-    } catch (_) {
-      // No custom file selector on this engine: the platform
-      // default applies (Windows WebView2 shows its own file
-      // dialog; an older Android WebView may ignore the tap).
-    }
+      await controller.setFileSelector(_onFileSelector);
+    } catch (_) {}
   }
 
   /// Save a downloaded file to a storage location the user picks:
@@ -988,7 +988,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         final result = await FilePicker.platform.pickFiles(
           allowMultiple:
               params.mode == WebViewFileSelectorMode.openMultiple,
-          type: _fileTypeFor(params.acceptTypes),
+          type: fileTypeForAccept(params.acceptTypes),
         );
         if (result == null) return <String>[];
         return result.files
@@ -1018,16 +1018,6 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     );
     final reason = await controller.closed;
     return reason == SnackBarClosedReason.action;
-  }
-
-  /// The page's accepted MIME types are only a hint for the picker;
-  /// the picked file itself is whatever the user chooses.
-  FileType _fileTypeFor(List<String> acceptTypes) {
-    final joined = acceptTypes.join(',').toLowerCase();
-    if (joined.contains('image/')) return FileType.image;
-    if (joined.contains('video/')) return FileType.video;
-    if (joined.contains('audio/')) return FileType.audio;
-    return FileType.any;
   }
 
   /// Web content (camera / microphone) may only use a device resource
@@ -1821,101 +1811,6 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
     }
   }
 
-  Future<void> _freshLogin() async {
-    // Shared fallback: there is no per-account store, so this
-    // logs out of EVERY account (D27). Say so explicitly and
-    // offer Cancel prominently — never silently clearCookies().
-    if (_session == null && mounted) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (context) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            title: const Text('خروج از همه حساب‌ها؟'),
-            content: const Text(
-              'این دستگاه پروفایل جدا را پشتیبانی نمی‌کند و ورود در مرورگر مشترک انجام می‌شود؛ خروج، همه حساب‌ها را خارج می‌کند.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('لغو'),
-              ),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('خروج از همه'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (ok != true) return;
-    }
-    try {
-      if (_session != null) {
-        await _session!.cookieManager
-            .clearCookies()
-            .timeout(const Duration(seconds: 10));
-        await _session!.dataManager
-            .clearAllWebsiteData()
-            .timeout(const Duration(seconds: 10));
-      } else {
-        await WebViewCookieManager()
-            .clearCookies()
-            .timeout(const Duration(seconds: 10));
-      }
-    } catch (_) {
-      // Cookies already clear, unavailable, or timed out (L11):
-      // the logout button must not hang with no feedback.
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('پاک کردن کوکی‌ها کامل انجام نشد.')),
-        );
-      }
-    }
-    _retry();
-  }
-
-  /// Deletes THIS account's whole profile store (cookies, storage,
-  /// cache) and reopens a fresh profile for it. Other accounts are
-  /// untouched. The profile must be closed before Android lets it be
-  /// deleted, so the session is closed first and the screen is
-  /// rebuilt from a fresh profile afterwards.
-  Future<void> _clearThisProfile() async {
-    final session = _session;
-    final profile = _profile;
-    setState(() {
-      _controller = null;
-      _session = null;
-      _profile = null;
-      _initializing = true;
-    });
-    String message;
-    try {
-      await session?.close().timeout(const Duration(seconds: 10));
-      await profile?.close().timeout(const Duration(seconds: 10));
-      if (profile != null) {
-        try {
-          await profile.whenReleased
-              .timeout(const Duration(seconds: 5));
-        } catch (_) {
-          // Timed out waiting for the native store to release.
-        }
-      }
-      final result = await ProfileBrowserService.deleteProfile(
-          widget.account.profileName);
-      message = result.deleted
-          ? 'داده‌های مرورگر این حساب پاک شد.'
-          : 'حذف کامل نشد (${result.status})؛ ${ProfileBrowserService.deleteFailureHint(result.status)}';
-    } catch (_) {
-      message = 'پاک کردن داده‌های این حساب ناموفق بود.';
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
-    await _init();
-  }
-
   Future<void> _openExternal() async {
     // This screen IS the in-app workspace, so "stay in-app" is a
     // valid outcome, not a failure: a false return never gets a
@@ -2028,7 +1923,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                 tooltip: 'جلو در صفحه',
                 onPressed: _canGoForward ? _goForwardInPage : null,
               ),
-              // Header-overflow fix: the logout and "open in external
+              // Header-overflow fix: the "open in external
               // browser" actions moved into the ⋯ menu below (same
               // handlers) — with the prefill icon shown there were
               // 7 icons + home (~392px) and the ⋯ menu was clipped
@@ -2042,9 +1937,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
               PopupMenuButton<String>(
                 tooltip: 'بیشتر',
                 onSelected: (value) {
-                  if (value == 'clear') {
-                    _clearThisProfile();
-                  } else if (value == 'info') {
+                  if (value == 'info') {
                     _showProfileInfo();
                   } else if (value == 'open_external') {
                     _openExternal();
@@ -2062,9 +1955,6 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                         );
                       }
                     });
-                  } else if (value == 'fresh_login') {
-                    _freshLogin();
-                  }
                 },
                 itemBuilder: (context) => [
                   PopupMenuItem(
@@ -2087,22 +1977,12 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                     child: Text('تصویر در تصویر (شناور)'),
                   ),
                   const PopupMenuItem(
-                    value: 'clear',
-                    child: Text('پروفایل تازه — پاک کردن کوکی منطقه و ورود دوباره'),
-                  ),
-                  const PopupMenuItem(
                     value: 'info',
                     child: Text('درباره پروفایل این حساب'),
                   ),
                   const PopupMenuItem(
                     value: 'open_external',
                     child: Text('باز کردن در مرورگر خارجی'),
-                  ),
-                  PopupMenuItem(
-                    value: 'fresh_login',
-                    child: Text(_profileMode
-                        ? 'خروج از این حساب'
-                        : 'خروج از همه حساب‌ها (مرورگر مشترک)'),
                   ),
                 ],
               ),

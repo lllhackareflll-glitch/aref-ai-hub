@@ -100,17 +100,6 @@ class _AccountScreenState extends State<AccountScreen> {
     }
   }
 
-  Future<void> _signOut() async {
-    setState(() => _busy = true);
-    await _accounts.signOut();
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _info = 'خارج شدید.';
-    });
-    await _refresh();
-  }
-
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -152,11 +141,6 @@ class _AccountScreenState extends State<AccountScreen> {
                                 builder: (_) => const BackupScreen()),
                           ),
                           child: const Text('پشتیبان‌گیری و بازیابی'),
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton(
-                          onPressed: _busy ? null : _signOut,
-                          child: const Text('خروج از حساب'),
                         ),
                       ],
                     ),

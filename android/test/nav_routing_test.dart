@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aref_ai_hub/services/activity_service.dart';
 import 'package:aref_ai_hub/services/nav_routing.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:aref_ai_hub/services/file_selector_type.dart';
 import 'package:aref_ai_hub/services/unread_detector.dart';
 import 'package:aref_ai_hub/widgets/loading_page.dart';
 
@@ -90,5 +92,13 @@ void main() {
         s.contains(WidgetState.selected) ? Colors.green : Colors.red;
     expect(thumb({WidgetState.selected}), Colors.green);
     expect(thumb({}), Colors.red);
+  });
+
+  test('attach picker type (1.1.70): WhatsApp mixed accept -> any', () {
+    expect(fileTypeForAccept(['image/*', 'video/*', 'application/pdf']),
+        FileType.any);
+    expect(fileTypeForAccept(['image/*']), FileType.image);
+    expect(fileTypeForAccept(['video/mp4']), FileType.video);
+    expect(fileTypeForAccept([]), FileType.any);
   });
 }
