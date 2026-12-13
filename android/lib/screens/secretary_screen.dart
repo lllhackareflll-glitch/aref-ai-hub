@@ -19,6 +19,7 @@ class SecretaryScreen extends StatefulWidget {
 class _SecretaryScreenState extends State<SecretaryScreen> {
   List<AgentAccount> _accounts = [];
   Map<String, SecretarySettings> _settings = {};
+  List<SecretaryApiProvider> _apis = [];
   bool _loading = true;
 
   @override
@@ -30,10 +31,12 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
   Future<void> _load() async {
     final accounts = await ApiClient().listAccounts();
     final settings = await SecretaryService.loadAll();
+    final apis = await SecretaryService.loadUserApis();
     if (!mounted) return;
     setState(() {
       _accounts = accounts;
       _settings = settings;
+      _apis = apis;
       _loading = false;
     });
   }
@@ -90,6 +93,52 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
     if (mounted) setState(() => _settings[a.id] = next);
   }
 
+  Future<void> _addApi() async {
+    final name = TextEditingController();
+    final base = TextEditingController();
+    final model = TextEditingController();
+    final key = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('افزودن API منشی'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: name,
+                decoration: const InputDecoration(labelText: 'نام')),
+            TextField(controller: base,
+                decoration: const InputDecoration(
+                    labelText: 'آدرس پایه (Base URL)',
+                    hintText: 'https://api.example.com/v1')),
+            TextField(controller: model,
+                decoration: const InputDecoration(labelText: 'مدل')),
+            TextField(controller: key, obscureText: true,
+                decoration: const InputDecoration(
+                    labelText: 'کلید API (اگر لازم است)')),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('لغو')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('افزودن و فعال‌کردن')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    if (base.text.trim().isEmpty || model.text.trim().isEmpty) return;
+    _apis.add(SecretaryApiProvider(
+      name: name.text.trim().isEmpty ? 'API من' : name.text.trim(),
+      baseUrl: base.text.trim(),
+      model: model.text.trim(),
+      apiKey: key.text.trim(),
+    ));
+    await SecretaryService.saveUserApis(_apis);
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -137,6 +186,55 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
                         onTap: () => _edit(a),
                       ),
                     ),
+                  const SizedBox(height: 24),
+                  const Text('APIهای منشی',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 16)),
+                  const Text(
+                      'پیش‌فرض منشی از APIهای رایگان بدون کلید استفاده '
+                      'می‌کند (Pollinations، JarvisClaw، Free.ai) با '
+                      'زنجیره پشتیبان. می‌توانی هر تعداد API خودت را '
+                      'دستی اضافه کنی؛ فعال‌ها اول زنجیره قرار می‌گیرند. '
+                      'کلیدها فقط روی همین دستگاه و امن ذخیره می‌شوند.'),
+                  for (var i = 0; i < _apis.length; i++)
+                    Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.key),
+                        title: Text(_apis[i].name),
+                        subtitle: Text(
+                            '${_apis[i].baseUrl} • ${_apis[i].model}'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Switch(
+                              value: _apis[i].enabled,
+                              onChanged: (v) async {
+                                _apis[i] =
+                                    _apis[i].copyWith(enabled: v);
+                                await SecretaryService.saveUserApis(
+                                    _apis);
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete),
+                              tooltip: 'حذف API',
+                              onPressed: () async {
+                                _apis.removeAt(i);
+                                await SecretaryService.saveUserApis(
+                                    _apis);
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ElevatedButton.icon(
+                    onPressed: _addApi,
+                    icon: const Icon(Icons.add),
+                    label: const Text('افزودن API دستی'),
+                  ),
                 ],
               ),
       ),

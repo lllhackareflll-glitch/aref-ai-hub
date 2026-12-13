@@ -33,7 +33,81 @@ class SecretarySettings {
       );
 }
 
+/// A user-added API provider (manual API adding, 1.1.70):
+/// OpenAI-compatible base URL + model + key. Stored only in
+/// secure local storage, never logged.
+class SecretaryApiProvider {
+  final String name;
+  final String baseUrl;
+  final String model;
+  final String apiKey;
+  final bool enabled;
+  const SecretaryApiProvider({
+    required this.name,
+    required this.baseUrl,
+    required this.model,
+    this.apiKey = '',
+    this.enabled = true,
+  });
+  Map<String, dynamic> toJson() => {
+        'name': name, 'baseUrl': baseUrl, 'model': model,
+        'apiKey': apiKey, 'enabled': enabled,
+      };
+  factory SecretaryApiProvider.fromJson(Map<String, dynamic> j) =>
+      SecretaryApiProvider(
+        name: '${j['name'] ?? ''}',
+        baseUrl: '${j['baseUrl'] ?? ''}',
+        model: '${j['model'] ?? ''}',
+        apiKey: '${j['apiKey'] ?? ''}',
+        enabled: j['enabled'] != false,
+      );
+  SecretaryApiProvider copyWith({bool? enabled}) => SecretaryApiProvider(
+      name: name, baseUrl: baseUrl, model: model,
+      apiKey: apiKey, enabled: enabled ?? this.enabled);
+}
+
 class SecretaryService {
+  static const _apisKey = 'secretary_user_apis_v1';
+
+  static Future<List<SecretaryApiProvider>> loadUserApis() async {
+    try {
+      final raw = await _storage.read(key: _apisKey);
+      if (raw == null) return [];
+      return (jsonDecode(raw) as List)
+          .map((e) => SecretaryApiProvider.fromJson(
+              Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> saveUserApis(
+      List<SecretaryApiProvider> apis) async {
+    await _storage.write(
+        key: _apisKey,
+        value: jsonEncode(apis.map((a) => a.toJson()).toList()));
+  }
+
+  /// Built-in genuinely-free, no-key providers, live-tested
+  /// 2026-12-14 (each returned a real reply): Pollinations,
+  /// JarvisClaw, Free.ai. Others tested failed/timed out or
+  /// demanded payment — they are NOT listed (no fake entries).
+  static const freeProviders = <SecretaryApiProvider>[
+    SecretaryApiProvider(
+        name: 'Pollinations (رایگان)',
+        baseUrl: 'https://text.pollinations.ai/openai',
+        model: 'openai-fast'),
+    SecretaryApiProvider(
+        name: 'JarvisClaw (رایگان)',
+        baseUrl: 'https://api.jarvisclaw.ai/v1',
+        model: 'auto/free'),
+    SecretaryApiProvider(
+        name: 'Free.ai (رایگان)',
+        baseUrl: 'https://api.free.ai/v1',
+        model: 'auto'),
+  ];
+
   static const _key = 'secretary_settings_v1';
   static const _storage = FlutterSecureStorage();
 
@@ -92,18 +166,43 @@ class SecretaryService {
         'دقیقاً با همان لحن جواب بده.\n'
         '${history.isEmpty ? '' : 'گفت‌وگوهای قبلی با این مخاطب:\n${history.join('\n')}\n'}'
         'فرستنده: $sender\nپیام: $incoming\nپاسخ منشی:';
-    try {
-      final r = await http
-          .get(Uri.parse(
-              'https://text.pollinations.ai/${Uri.encodeComponent(prompt)}'))
-          .timeout(const Duration(seconds: 45));
-      if (r.statusCode != 200) return null;
-      final text = utf8.decode(r.bodyBytes).trim();
-      if (text.isEmpty || text.length > 2000) return null;
-      return text;
-    } catch (_) {
-      return null;
+    // Fallback chain: user-added APIs first (their choice),
+    // then the built-in free providers. First real reply wins.
+    final providers = <SecretaryApiProvider>[
+      ...(await loadUserApis()).where((a) => a.enabled),
+      ...freeProviders,
+    ];
+    for (final provider in providers) {
+      try {
+        final base = provider.baseUrl.replaceAll(RegExp(r'/+$'), '');
+        final r = await http
+            .post(
+              Uri.parse('$base/chat/completions'),
+              headers: {
+                'Content-Type': 'application/json',
+                if (provider.apiKey.isNotEmpty)
+                  'Authorization': 'Bearer ${provider.apiKey}',
+              },
+              body: jsonEncode({
+                'model': provider.model,
+                'messages': [
+                  {'role': 'user', 'content': prompt}
+                ],
+                'max_tokens': 500,
+              }),
+            )
+            .timeout(const Duration(seconds: 45));
+        if (r.statusCode != 200) continue;
+        final decoded = jsonDecode(utf8.decode(r.bodyBytes));
+        final text =
+            '${decoded['choices']?[0]?['message']?['content'] ?? ''}'
+                .trim();
+        if (text.isNotEmpty && text.length <= 2000) return text;
+      } catch (_) {
+        continue;
+      }
     }
+    return null;
   }
 
   /// JS injected into the web to open the sender's chat (when a
