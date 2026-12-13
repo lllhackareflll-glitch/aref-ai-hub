@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/account.dart';
 import '../models/conference.dart';
 import '../services/api_client.dart';
+import '../services/provider_urls.dart';
 import 'purple_style.dart';
 
 /// Analytics screen — real numbers only, computed from the local
@@ -19,15 +20,26 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   List<AgentAccount> _accounts = [];
   List<ConferenceRoom> _conferences = [];
 
-  static const _providerLabels = {
-    'muse': 'Muse Meta',
-    'grok': 'Grok',
-    'chatgpt': 'ChatGPT',
-    'flow': 'Google Flow',
-    'gmail': 'Gmail',
-    'outlook': 'Outlook',
-    'generic': 'وب‌سایت دلخواه',
-  };
+  // ALL services (1.1.65, Aref order: «تمام سرویس ها توش
+  // باشند»): the full provider catalog — WhatsApp, Telegram,
+  // Rubika, Instagram, Slack and every other section — plus
+  // any account slug not in the catalog. The old hardcoded
+  // 7-label map hid most services from this page.
+  static List<MapEntry<String, String>> _allProviderLabels(
+      Map<String, int> byProvider) {
+    final out = <MapEntry<String, String>>[
+      for (final p in providerCatalog) MapEntry(p.slug, p.label),
+    ];
+    final known = {for (final p in providerCatalog) p.slug};
+    if (!known.contains('generic')) {
+      out.add(const MapEntry('generic', 'وب‌سایت دلخواه'));
+      known.add('generic');
+    }
+    for (final slug in byProvider.keys) {
+      if (!known.contains(slug)) out.add(MapEntry(slug, slug));
+    }
+    return out;
+  }
 
   static const _stageLabels = {
     'discussion': 'در حال گفت‌وگو',
@@ -194,7 +206,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               decoration: PurpleStyle.glass(),
               child: Column(
                 children: [
-                  for (final e in _providerLabels.entries)
+                  for (final e in _allProviderLabels(byProvider))
                     _barRow(
                       e.value,
                       byProvider[e.key] ?? 0,
