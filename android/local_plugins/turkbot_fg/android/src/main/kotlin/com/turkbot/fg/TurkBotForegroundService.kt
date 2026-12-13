@@ -35,10 +35,15 @@ class TurkBotForegroundService : Service() {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "همگام‌سازی پس‌زمینه",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_MIN
             )
             channel.description = "TurkBot پیام‌های جدید را در پس‌زمینه بررسی می‌کند"
+            channel.setShowBadge(false)
+            channel.enableVibration(false)
+            channel.enableLights(false)
+            channel.setSound(null, null)
             manager.createNotificationChannel(channel)
+            try { manager.deleteNotificationChannel("turkbot_keepalive") } catch (_: Exception) {}
         }
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         val pending = launch?.let {
@@ -58,6 +63,11 @@ class TurkBotForegroundService : Service() {
             .setContentText("پیام‌های جدید همه اپ‌ها و ایجنت‌ها در پس‌زمینه بررسی می‌شود.")
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setVisibility(Notification.VISIBILITY_SECRET)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setPriority(Notification.PRIORITY_MIN)
             .setContentIntent(pending)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -94,7 +104,7 @@ class TurkBotForegroundService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "turkbot_keepalive"
+        private const val CHANNEL_ID = "turkbot_keepalive_min"
         private const val NOTIFICATION_ID = 990002
     }
 }
