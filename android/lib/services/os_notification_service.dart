@@ -413,6 +413,8 @@ public static class TurkBotAumid {
   public static extern int SetCurrentProcessExplicitAppUserModelID(string appID);
   [DllImport("shell32.dll", CharSet=CharSet.Unicode)]
   static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr pbc, int flags, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+  [DllImport("ole32.dll")]
+  static extern int PropVariantClear(ref PROPVARIANT pv);
   [StructLayout(LayoutKind.Sequential, Pack=8)]
   struct PROPERTYKEY { public Guid fmtid; public uint pid; }
   [StructLayout(LayoutKind.Explicit)]
@@ -430,35 +432,47 @@ public static class TurkBotAumid {
   }
   public static bool StampShortcut(string lnk, string aumid, string clsid) {
     Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
-    IPropertyStore store;
-    int hr = SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 2, ref iid, out store);
-    if (hr != 0) return false;
-    Guid fmt = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
-    PROPERTYKEY kId = new PROPERTYKEY { fmtid = fmt, pid = 5 };
-    PROPVARIANT vId = new PROPVARIANT { vt = 31, ptr = Marshal.StringToCoTaskMemUni(aumid) };
-    hr = store.SetValue(ref kId, ref vId);
-    Marshal.FreeCoTaskMem(vId.ptr);
-    if (hr != 0) return false;
-    Guid g = new Guid(clsid);
-    IntPtr gp = Marshal.AllocCoTaskMem(16);
-    Marshal.StructureToPtr(g, gp, false);
-    PROPERTYKEY kCl = new PROPERTYKEY { fmtid = fmt, pid = 26 };
-    PROPVARIANT vCl = new PROPVARIANT { vt = 72, ptr = gp };
-    store.SetValue(ref kCl, ref vCl);
-    Marshal.FreeCoTaskMem(gp);
-    return store.Commit() == 0;
+    IPropertyStore store = null;
+    try {
+      int hr = SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 2, ref iid, out store);
+      if (hr != 0) return false;
+      Guid fmt = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+      PROPERTYKEY kId = new PROPERTYKEY { fmtid = fmt, pid = 5 };
+      PROPVARIANT vId = new PROPVARIANT { vt = 31, ptr = Marshal.StringToCoTaskMemUni(aumid) };
+      try { hr = store.SetValue(ref kId, ref vId); }
+      finally { PropVariantClear(ref vId); }
+      if (hr != 0) return false;
+      Guid g = new Guid(clsid);
+      IntPtr gp = Marshal.AllocCoTaskMem(16);
+      Marshal.StructureToPtr(g, gp, false);
+      PROPERTYKEY kCl = new PROPERTYKEY { fmtid = fmt, pid = 26 };
+      PROPVARIANT vCl = new PROPVARIANT { vt = 72, ptr = gp };
+      try { store.SetValue(ref kCl, ref vCl); }
+      finally { PropVariantClear(ref vCl); }
+      return store.Commit() == 0;
+    } finally {
+      // Release before any read-back: an unreleased read-write
+      // property store holds the .lnk open and the immediate
+      // read fails 0x80070020 (sharing violation) — CI f924536.
+      if (store != null) Marshal.ReleaseComObject(store);
+    }
   }
   public static string ReadAumid(string lnk) {
     Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
-    IPropertyStore store;
-    int hr = SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 0, ref iid, out store);
-    if (hr != 0) return "HR=" + hr;
-    PROPERTYKEY key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
-    PROPVARIANT pv;
-    hr = store.GetValue(ref key, out pv);
-    if (hr != 0) return "HR=" + hr;
-    if (pv.vt != 31 || pv.ptr == IntPtr.Zero) return "VT=" + pv.vt;
-    return Marshal.PtrToStringUni(pv.ptr);
+    IPropertyStore store = null;
+    PROPVARIANT pv = new PROPVARIANT();
+    try {
+      int hr = SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 0, ref iid, out store);
+      if (hr != 0) return "HR=" + hr;
+      PROPERTYKEY key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+      hr = store.GetValue(ref key, out pv);
+      if (hr != 0) return "HR=" + hr;
+      if (pv.vt != 31 || pv.ptr == IntPtr.Zero) return "VT=" + pv.vt;
+      return Marshal.PtrToStringUni(pv.ptr);
+    } finally {
+      PropVariantClear(ref pv);
+      if (store != null) Marshal.ReleaseComObject(store);
+    }
   }
 }
 "@
@@ -475,9 +489,25 @@ if ($exe -and (Test-Path $exe)) {
     $sc.IconLocation = "$exe,0"
     $sc.Description = 'TurkBot'
     $sc.Save()
-    $stamped = [TurkBotAumid]::StampShortcut($lnk, $aumid, $clsid)
+    # Release WScript COM objects before stamping/reading, or
+    # the .lnk stays locked (0x80070020 sharing violation).
+    [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($sc)
+    [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($ws)
+    $sc = $null; $ws = $null
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    $stamped = $false
+    for ($i = 0; $i -lt 20 -and -not $stamped; $i++) {
+      $stamped = [TurkBotAumid]::StampShortcut($lnk, $aumid, $clsid)
+      if (-not $stamped) { Start-Sleep -Milliseconds 250 }
+    }
     "ShortcutStamped=$stamped $lnk"
-    "ShortcutAumid=$([TurkBotAumid]::ReadAumid($lnk))"
+    $read = ''
+    for ($i = 0; $i -lt 20; $i++) {
+      $read = [TurkBotAumid]::ReadAumid($lnk)
+      if ($read -eq $aumid) { break }
+      Start-Sleep -Milliseconds 250
+    }
+    "ShortcutAumid=$read"
   }
 }
 $k2 = Get-ItemProperty $key

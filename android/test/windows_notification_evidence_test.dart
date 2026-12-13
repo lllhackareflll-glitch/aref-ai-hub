@@ -74,6 +74,8 @@ using System.Runtime.InteropServices;
 public static class TBVerify {
   [DllImport("shell32.dll", CharSet=CharSet.Unicode)]
   static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr pbc, int flags, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+  [DllImport("ole32.dll")]
+  static extern int PropVariantClear(ref PROPVARIANT pv);
   [StructLayout(LayoutKind.Sequential, Pack=8)]
   struct PROPERTYKEY { public Guid fmtid; public uint pid; }
   [StructLayout(LayoutKind.Explicit)]
@@ -88,19 +90,30 @@ public static class TBVerify {
   }
   public static string ReadAumid(string lnk) {
     Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
-    IPropertyStore store;
-    int hr = SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 0, ref iid, out store);
-    if (hr != 0) return "HR=" + hr;
-    PROPERTYKEY key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
-    PROPVARIANT pv;
-    hr = store.GetValue(ref key, out pv);
-    if (hr != 0) return "HR=" + hr;
-    if (pv.vt != 31 || pv.ptr == IntPtr.Zero) return "VT=" + pv.vt;
-    return Marshal.PtrToStringUni(pv.ptr);
+    IPropertyStore store = null;
+    PROPVARIANT pv = new PROPVARIANT();
+    try {
+      int hr = SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 0, ref iid, out store);
+      if (hr != 0) return "HR=" + hr;
+      PROPERTYKEY key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+      hr = store.GetValue(ref key, out pv);
+      if (hr != 0) return "HR=" + hr;
+      if (pv.vt != 31 || pv.ptr == IntPtr.Zero) return "VT=" + pv.vt;
+      return Marshal.PtrToStringUni(pv.ptr);
+    } finally {
+      PropVariantClear(ref pv);
+      if (store != null) Marshal.ReleaseComObject(store);
+    }
   }
 }
 "@
-"ShortcutAumid=$([TBVerify]::ReadAumid($lnk))"
+$read = ''
+for ($i = 0; $i -lt 20; $i++) {
+  $read = [TBVerify]::ReadAumid($lnk)
+  if ($read -eq $aumid) { break }
+  Start-Sleep -Milliseconds 250
+}
+"ShortcutAumid=$read"
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 try {
   $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($aumid)
