@@ -149,16 +149,6 @@ class _AppsScreenState extends State<AppsScreen> {
 
   /// Removes a provider tile's custom icon (reference + file);
   /// the tile goes back to the brand logo.
-  Future<void> _removeProviderIcon(ProviderInfo info) async {
-    await AppIconStore().removeIcon(info.slug);
-    await _load();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('آیکون «${info.label}» حذف شد.')),
-      );
-    }
-  }
 
   static String _statusText(String status) {
     switch (status) {
