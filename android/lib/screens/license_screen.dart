@@ -596,6 +596,9 @@ class _LicenseScreenState extends State<LicenseScreen> {
                               ),
                             ),
                           ),
+                          inputFormatters: [
+                            _LicenseKeyFormatter(),
+                          ],
                           onSubmitted: (_) => _activate(),
                         ),
                       ),
@@ -641,6 +644,36 @@ class _LicenseScreenState extends State<LicenseScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+
+/// License key auto-format (1.1.55): dash auto-inserted after
+/// every 4 characters while typing or pasting, both platforms.
+/// TB-XXXX-XXXX-XXXX (a bare 12-char key formats XXXX-XXXX-XXXX).
+class _LicenseKeyFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    var raw = newValue.text
+        .toUpperCase()
+        .replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    String prefix = '';
+    if (raw.startsWith('TB')) {
+      prefix = 'TB';
+      raw = raw.substring(2);
+    }
+    if (raw.length > 12) raw = raw.substring(0, 12);
+    final groups = <String>[
+      if (prefix.isNotEmpty) prefix,
+      for (var i = 0; i < raw.length; i += 4)
+        raw.substring(i, i + 4 > raw.length ? raw.length : i + 4),
+    ];
+    final text = groups.join('-');
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
     );
   }
 }
