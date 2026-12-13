@@ -248,11 +248,21 @@ try {
     }
     // Prevent the dummy WebView2 bootstrapper from ever running:
     // make the installer's IsWebView2Installed check pass.
-    await Process.run('reg', [
-      'add',
-      r'HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
-      '/f',
-    ]);
+    // Register the WebView2 client key in BOTH registry views:
+    // 32-bit Setup reads HKLM\SOFTWARE redirected to
+    // WOW6432Node, and which view reg.exe writes depends on
+    // its bitness — cover both so IsWebView2Installed() passes
+    // and the dummy bootstrapper never runs.
+    for (final view in ['/reg:32', '/reg:64']) {
+      final rr = await Process.run('reg', [
+        'add',
+        r'HKLM\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+        '/f',
+        view,
+      ]);
+      // ignore: avoid_print
+      print('REG ADD $view exit=${rr.exitCode} ${rr.stdout} ${rr.stderr}');
+    }
     final tmp = await Directory.systemTemp.createTemp('tb_install_test');
     final installDir = Directory('${tmp.path}\\TurkBot');
     Process? running;
@@ -283,7 +293,7 @@ try {
       }
 
       Future<int> installSilent(File installer, String logName) async {
-        final r = await Process.run(installer.path, [
+        final r = await Process.run(installer.absolute.path, [
           '/VERYSILENT',
           '/SUPPRESSMSGBOXES',
           '/NORESTART',
@@ -292,6 +302,16 @@ try {
         ]).timeout(const Duration(minutes: 3));
         // ignore: avoid_print
         print('INSTALL $logName exit=${r.exitCode}');
+        if (r.exitCode != 0) {
+          // Surface the Inno log tail in the failure itself:
+          // CI logs are the only evidence available afterwards.
+          final logFile = File('${tmp.path}\\$logName');
+          final logText =
+              await logFile.exists() ? await logFile.readAsString() : '(no log)';
+          // ignore: avoid_print
+          print('INSTALL $logName LOG TAIL:\n'
+              '${logText.substring(logText.length > 3000 ? logText.length - 3000 : 0)}');
+        }
         return r.exitCode;
       }
 

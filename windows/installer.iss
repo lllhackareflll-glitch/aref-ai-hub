@@ -8,12 +8,12 @@
 ; if the file is missing.
 [Setup]
 AppName=TurkBot
-AppVersion=1.1.60
+AppVersion=1.1.61
 AppId={{62C80506-4E5E-4590-A333-F227742F28CE}}
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\TurkBot
 DefaultGroupName=TurkBot
-OutputBaseFilename=TurkBot-Setup-1.1.60
+OutputBaseFilename=TurkBot-Setup-1.1.61
 Compression=lzma
 SolidCompression=yes
 LicenseFile=TERMS_FA.txt
@@ -46,7 +46,7 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Aref.TurkBot"; ValueType: d
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Aref.TurkBot"; ValueType: dword; ValueName: "Enabled"; ValueData: 1; Flags: createvalueifdoesntexist uninsdeletekey
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2 Runtime..."; Flags: waituntilterminated; Check: not IsWebView2Installed()
-Filename: "{app}\aref_ai_hub.exe"; Description: "Run TurkBot"; Flags: postinstall nowait
+Filename: "{app}\aref_ai_hub.exe"; Description: "Run TurkBot"; Flags: postinstall nowait skipifsilent
 [Code]
 var
   TermsPage: TWizardPage;
@@ -90,13 +90,19 @@ begin
   TermsCheck.Top := TermsPage.SurfaceHeight - ScaleY(32);
   TermsCheck.Width := TermsPage.SurfaceWidth;
   TermsCheck.Caption := 'قبول قوانین';
-  TermsCheck.Checked := False;
+  { Silent installs (/VERYSILENT, e.g. the CI install-over-running
+    evidence test and any future auto-update) must never be
+    blocked by the terms checkbox: there is no user to tick it.
+    Interactive installs still require the tick. }
+  TermsCheck.Checked := WizardSilent();
   TermsCheck.OnClick := @TermsCheckClick;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if (TermsPage <> nil) and (CurPageID = TermsPage.ID) then
+  if WizardSilent() then
+    WizardForm.NextButton.Enabled := True
+  else if (TermsPage <> nil) and (CurPageID = TermsPage.ID) then
     WizardForm.NextButton.Enabled := TermsCheck.Checked
   else
     WizardForm.NextButton.Enabled := True;
@@ -105,6 +111,8 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
+  if WizardSilent() then
+    Exit;
   if (TermsPage <> nil) and (CurPageID = TermsPage.ID) then
     Result := TermsCheck.Checked;
 end;
@@ -149,7 +157,15 @@ end;
 
 function IsWebView2Installed(): Boolean;
 begin
-  Result := RegKeyExists(HKEY_LOCAL_MACHINE, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
+  { 32-bit Setup: HKLM\SOFTWARE is redirected to WOW6432Node, so
+    the plain SOFTWARE\Microsoft path below already reads the
+    WOW6432Node key where EdgeUpdate registers WebView2. Check
+    the explicit WOW6432Node path and the per-user HKCU key too
+    (per-user WebView2 installs register under HKCU); missing
+    any of these made Setup run the bootstrapper needlessly. }
+  Result := RegKeyExists(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
   if not Result then
-    Result := RegKeyExists(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
+    Result := RegKeyExists(HKEY_LOCAL_MACHINE, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
+  if not Result then
+    Result := RegKeyExists(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
 end;

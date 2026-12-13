@@ -166,9 +166,9 @@ class NotificationService {
   Future<List<AppNotification>> _readAll() async {
     try {
       final raw = await _storage.read(key: _key);
-      if (raw == null || raw.isEmpty) return const [];
+      if (raw == null || raw.isEmpty) return <AppNotification>[];
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
+      if (decoded is! List) return <AppNotification>[];
       final out = <AppNotification>[];
       for (final e in decoded) {
         if (e is Map<String, dynamic>) {
@@ -182,7 +182,7 @@ class NotificationService {
       out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return out;
     } catch (_) {
-      return const [];
+      return <AppNotification>[];
     }
   }
 
@@ -225,7 +225,11 @@ class NotificationService {
     if (targetType != null || targetId != null) {
       item = n.copyWith(targetType: targetType, targetId: targetId);
     }
-    final items = await list();
+    // Copy: _readAll may hand back a const/unmodifiable list
+    // on the empty/corrupt path; inserting into it crashed
+    // add() (1.1.60 CI: 'Cannot add to an unmodifiable list')
+    // and killed the notification before the OS toast.
+    final items = List<AppNotification>.of(await list());
     final now = DateTime.now();
     final dup = items.any((e) =>
         e.accountId == item.accountId &&
