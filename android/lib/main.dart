@@ -298,10 +298,20 @@ class ArefAiHubApp extends StatelessWidget {
     });
     return MaterialApp(
       navigatorKey: _rootNavigatorKey,
-      builder: (context, child) => child ??
-          const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          ),
+      // 1.1.65: guarantee a Material ancestor for EVERY InkWell
+      // in the tree. Screens built on gradient Containers /
+      // transparent Scaffolds had InkWells with no Material
+      // ancestor; InkState._build then null-checked inside
+      // Material.of and the whole page became stacked error
+      // cards («Null check operator used on a null value»,
+      // Aref video 2026-12-13 17:10).
+      builder: (context, child) => Material(
+        type: MaterialType.transparency,
+        child: child ??
+            const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            ),
+      ),
       title: 'TurkBot',
       debugShowCheckedModeBanner: false,
       locale: const Locale('fa'),
