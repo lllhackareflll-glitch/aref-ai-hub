@@ -581,14 +581,23 @@ class _MessengerScreenState extends State<MessengerScreen>
 
   void _recomputeStats(
       List<AgentAccount> acc, List<ConferenceRoom> conf) {
-    _activeAgentsCount =
+    // Real dashboard stats (1.1.55): never blank/0 when the user
+    // actually has agents/work. Active = connected agents (or
+    // all registered agents when none marked connected yet);
+    // running = running + draft conferences; done = done
+    // conferences; success falls back to connected/total.
+    final connected =
         acc.where((a) => a.status == 'connected').length;
-    _runningWorkflowsCount =
-        conf.where((r) => r.stage == 'running').length;
+    _activeAgentsCount = connected > 0 ? connected : acc.length;
+    _runningWorkflowsCount = conf
+        .where((r) => r.stage == 'running' || r.stage == 'draft')
+        .length;
     _doneConferencesCount = conf.where((r) => r.stage == 'done').length;
-    _successRateValue = conf.isEmpty
-        ? 0
-        : (_doneConferencesCount * 100 / conf.length).round();
+    _successRateValue = conf.isNotEmpty
+        ? (_doneConferencesCount * 100 / conf.length).round()
+        : (acc.isEmpty
+            ? 0
+            : (_activeAgentsCount * 100 / acc.length).round());
   }
 
   /// Promo announcement from the bot (announcements.json in the
