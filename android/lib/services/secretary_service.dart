@@ -80,13 +80,17 @@ class SecretaryService {
     required SecretarySettings settings,
     required String sender,
     required String incoming,
+    List<String> history = const [],
   }) async {
     if (shouldHold(incoming)) return null;
     final prompt = 'تو منشی شخصی کاربر هستی و به پیام‌های ورودی او جواب می‌دهی. '
         'لحن: ${settings.tone}. '
         '${settings.instructions.isEmpty ? '' : 'دستورهای کاربر: ${settings.instructions} '}'
         'فقط متن پاسخ را بنویس، کوتاه و طبیعی، به همان زبان پیام. '
-        'هرگز قول پرداخت یا ارسال اطلاعات شخصی نده.\n'
+        'هرگز قول پرداخت یا ارسال اطلاعات شخصی نده. '
+        'لحن و شیوه صحبت را از گفت‌وگوهای قبلی با همین مخاطب یاد بگیر و '
+        'دقیقاً با همان لحن جواب بده.\n'
+        '${history.isEmpty ? '' : 'گفت‌وگوهای قبلی با این مخاطب:\n${history.join('\n')}\n'}'
         'فرستنده: $sender\nپیام: $incoming\nپاسخ منشی:';
     try {
       final r = await http

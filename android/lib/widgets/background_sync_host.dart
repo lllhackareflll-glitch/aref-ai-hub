@@ -667,11 +667,19 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                     final sec = await SecretaryService.forAccount(
                         view.account.id);
                     if (!sec.enabled) return;
+                    final history = (await ThreadStore()
+                            .messagesFor(view.account.id))
+                        .where((m) => m.text.contains(clean.title))
+                        .toList();
+                    final recent = history.length > 10
+                        ? history.sublist(history.length - 10)
+                        : history;
                     final reply =
                         await SecretaryService.generateReply(
                       settings: sec,
                       sender: clean.title,
                       incoming: clean.body,
+                      history: recent.map((m) => m.text).toList(),
                     );
                     if (reply == null) return;
                     await controller.runJavaScript(
