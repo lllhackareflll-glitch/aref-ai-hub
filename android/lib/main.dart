@@ -292,28 +292,6 @@ class ArefAiHubApp extends StatelessWidget {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startupComplete = true;
     });
-    // Black-screen guard (1.1.55): never a blank/black page —
-    // render errors show a recovery screen with restart.
-    ErrorWidget.builder = (details) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: Scaffold(
-            body: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                  const Text('در حال بارگذاری TurkBot…'),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () => runApp(const ArefAiHubApp()),
-                    child: const Text('راه‌اندازی مجدد'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
     return MaterialApp(
       navigatorKey: _rootNavigatorKey,
       builder: (context, child) => child ??
