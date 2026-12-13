@@ -16,6 +16,11 @@ void main() {
     bool loggedOut = false,
     String lastIn = '',
     String header = '',
+    bool proven = true,
+    String inSender = '',
+    String inText = '',
+    String unreadName = '',
+    String unreadText = '',
   }) =>
       UnreadProbe.fromJson({
         'title': title,
@@ -25,6 +30,11 @@ void main() {
         'loggedOut': loggedOut,
         'lastIn': lastIn,
         'header': header,
+        'inProven': proven && lastIn.isNotEmpty,
+        'inSender': inSender,
+        'inText': inText,
+        'unreadName': unreadName,
+        'unreadText': unreadText,
       });
 
   test('first probe is baseline only, never notifies', () {
@@ -240,5 +250,75 @@ void main() {
     expect(wa.titleCount, 2);
     final rnd = UnreadProbe.fromJson({'title': 'Chat (2026) notes'});
     expect(rnd.titleCount, 0);
+  });
+
+  // 1.1.69 sent-echo hard fix (Aref 23:45-23:47 live:
+  // own sent «منتظرم» notified). Outgoing-only fixture =
+  // zero notifications on every path.
+  group('1.1.69 incoming-only hard', () {
+    test('outgoing-only bubble (unproven) never notifies', () {
+      final d = evaluateUnread(
+        probe(header: 'طاها'),
+        probe(header: 'طاها', lastIn: '|منتظرم', proven: false),
+      );
+      expect(d.notify, isFalse);
+    });
+    test('outgoing-only catch-up never notifies', () {
+      final before = probe(header: 'طاها');
+      final after =
+          probe(header: 'طاها', lastIn: '|منتظرم', proven: false);
+      expect(
+          evaluateCatchUp(before.combinedSignature, after).notify, isFalse);
+    });
+    test('proven incoming bubble notifies exactly once', () {
+      final before = probe(
+          header: 'طاها',
+          lastIn: '[23:40] طاها: |سلام',
+          inSender: 'طاها',
+          inText: 'سلام');
+      final after = probe(
+          header: 'طاها',
+          lastIn: '[23:46] طاها: |منتظرم',
+          inSender: 'طاها',
+          inText: 'منتظرم');
+      expect(evaluateUnread(before, after).notify, isTrue);
+      expect(evaluateUnread(after, after).notify, isFalse);
+    });
+    test('probe JS: proven markers, no copyable fallback', () {
+      expect(unreadProbeJs, contains("indexOf('true_')"));
+      expect(unreadProbeJs, contains("indexOf('false_')"));
+      expect(unreadProbeJs, contains('tail-out'));
+      expect(unreadProbeJs, contains('tail-in'));
+      expect(unreadProbeJs, isNot(contains('data-pre-plain-text]\');\n        var keep')));
+    });
+    test('clean notification: sender title, text body only', () {
+      final c = cleanMessageNotification(probe(
+          header: 'طاها',
+          lastIn: '[23:46] طاها: |منتظرم',
+          inSender: 'طاها',
+          inText: 'منتظرم'));
+      expect(c, isNotNull);
+      expect(c!.title, 'طاها');
+      expect(c.body, 'منتظرم');
+      expect(c.body, isNot(contains('خوانده‌نشده')));
+      expect(c.title, isNot(contains('ربات روبیکا')));
+    });
+    test('clean notification: unread row name + preview', () {
+      final c = cleanMessageNotification(probe(
+          badges: 1,
+          sig: 'طاها منتظرم 23:46 1',
+          unreadName: 'طاها',
+          unreadText: 'منتظرم'));
+      expect(c!.title, 'طاها');
+      expect(c.body, 'منتظرم');
+    });
+    test('clean notification: unproven/no text = null (send nothing)', () {
+      expect(
+          cleanMessageNotification(
+              probe(header: 'طاها', lastIn: '|منتظرم', proven: false)),
+          isNull);
+      expect(cleanMessageNotification(probe(badges: 1)), isNull);
+      expect(cleanMessageNotification(probe()), isNull);
+    });
   });
 }

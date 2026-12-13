@@ -1373,27 +1373,27 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         if (decision.notify) {
           unawaited(BgSyncDiagnostics.saveSignature(
               widget.account.id, probe.combinedSignature));
-          final previewText = probe.unreadSignature.isNotEmpty
-              ? probe.unreadSignature.split(' | ').first
-              : probe.lastIncoming.replaceAll('|', ' ').trim();
-          final preview = previewText.isEmpty ? '' : '\n$previewText';
-          try {
-            await ThreadStore().addMessage(
-              agentId: widget.account.id,
-              role: 'assistant',
-              text: '📩 پیام جدید در واتساپ$preview',
-            );
-          } catch (_) {}
-          await NotificationService().add(AppNotification(
-            id: newId('notif-wa'),
-            accountId: widget.account.id,
-            accountName: widget.account.displayName.trim().isEmpty
-                ? 'واتساپ'
-                : widget.account.displayName.trim(),
-            body:
-                'پیام جدید در واتساپ (${probe.count} خوانده‌نشده)$preview',
-            createdAt: DateTime.now(),
-          ));
+          // Clean ONLY (1.1.69): sender title, text body;
+          // no proven incoming text = no notification.
+          // (23:45 live: own «منتظرم» notified with junk
+          // «پیام جدید در واتساپ (0 خوانده‌نشده)» body.)
+          final clean = cleanMessageNotification(probe);
+          if (clean != null) {
+            try {
+              await ThreadStore().addMessage(
+                agentId: widget.account.id,
+                role: 'assistant',
+                text: '${clean.title}: ${clean.body}',
+              );
+            } catch (_) {}
+            await NotificationService().add(AppNotification(
+              id: newId('notif-wa'),
+              accountId: widget.account.id,
+              accountName: clean.title,
+              body: clean.body,
+              createdAt: DateTime.now(),
+            ));
+          }
         }
       } catch (_) {}
     });

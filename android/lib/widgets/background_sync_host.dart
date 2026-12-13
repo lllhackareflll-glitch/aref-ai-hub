@@ -592,35 +592,32 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
             } else if (decision.notify) {
               unawaited(BgSyncDiagnostics.saveSignature(
                   view.account.id, probe.combinedSignature));
-              unawaited(BgSyncDiagnostics.log(
-                  '${view.account.providerSlug}: NEW MESSAGE (${decision.reason}, count=${probe.count})'));
-              // Notification must show the REAL message content
-              // (sender + text from the unread row), not a
-              // generic alert (Aref order 2026-12-13 15:13).
-              final previewText = probe.unreadSignature.isNotEmpty
-                  ? probe.unreadSignature.split(' | ').first.trim()
-                  : probe.lastIncoming.replaceAll('|', ' ').trim();
-              final preview =
-                  previewText.isEmpty ? '' : '\n$previewText';
-              try {
-                await ThreadStore().addMessage(
-                  agentId: view.account.id,
-                  role: 'assistant',
-                  text:
-                      '📩 پیام جدید در ${view.account.displayName}$preview',
-                );
-              } catch (_) {}
-              await NotificationService().add(AppNotification(
-                id: newId('notif-bg'),
-                accountId: view.account.id,
-                accountName: view.account.displayName.trim().isEmpty
-                    ? 'TurkBot'
-                    : view.account.displayName.trim(),
-                body: previewText.isEmpty
-                    ? 'پیام جدید در ${view.account.displayName} (${probe.count} خوانده‌نشده)'
-                    : '$previewText\n(${probe.count} خوانده‌نشده در ${view.account.displayName})',
-                createdAt: DateTime.now(),
-              ));
+              // Clean notification ONLY (1.1.69): title =
+              // sender/chat, body = message text. No proven
+              // incoming text = send nothing (no generic /
+              // sent-echo notification).
+              final clean = cleanMessageNotification(probe);
+              if (clean == null) {
+                unawaited(BgSyncDiagnostics.log(
+                    '${view.account.providerSlug}: notify suppressed, no proven incoming text (${decision.reason}, count=${probe.count})'));
+              } else {
+                unawaited(BgSyncDiagnostics.log(
+                    '${view.account.providerSlug}: NEW MESSAGE (${decision.reason}, count=${probe.count})'));
+                try {
+                  await ThreadStore().addMessage(
+                    agentId: view.account.id,
+                    role: 'assistant',
+                    text: '${clean.title}: ${clean.body}',
+                  );
+                } catch (_) {}
+                await NotificationService().add(AppNotification(
+                  id: newId('notif-bg'),
+                  accountId: view.account.id,
+                  accountName: clean.title,
+                  body: clean.body,
+                  createdAt: DateTime.now(),
+                ));
+              }
             }
           }
         } catch (e) {
@@ -681,8 +678,12 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
   /// is recorded into its conversation history + notification,
   /// without opening the section. First scan is baseline only.
   Future<void> _scanMedia(_BgView view, WebViewController c) async {
-    // Messenger/inbox providers only (1.1.64): AI/tool pages
-    // must not notify/record arbitrary page media either.
+    // 1.1.69: DISABLED. Page img/video scan cannot prove
+    // incoming vs own-sent media — it could record/notify
+    // Aref's own sent photo (sent-echo). No proof = no
+    // capture, no notification.
+    return;
+    // ignore: dead_code
     if (!WorkspaceCaptureService.isMessengerProvider(
         view.account.providerSlug)) {
       return;

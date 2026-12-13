@@ -161,18 +161,20 @@ class WebNotificationBridge {
             if (decoded is! Map) return;
             final title = (decoded['title'] ?? '').toString().trim();
             final body = (decoded['body'] ?? '').toString().trim();
-            final text = [title, body]
-                .where((s) => s.isNotEmpty)
-                .join('\n');
-            if (text.isEmpty) return;
-            // Never toast WhatsApp loading/banner DOM text
-            // (1.1.65, Aref PC 16:42/16:51/16:55 junk toasts).
-            if (WorkspaceCaptureService.isJunkCaptureText(text)) return;
+            // Clean ONLY (1.1.69): site Notification title
+            // is the sender/chat, body is the message text.
+            // No body = no message text = send nothing
+            // (never a generic/account-name notification).
+            if (body.isEmpty) return;
+            if (WorkspaceCaptureService.isJunkCaptureText(body) ||
+                WorkspaceCaptureService.isJunkCaptureText(title)) {
+              return;
+            }
             await NotificationService().add(AppNotification(
               id: 'web-${DateTime.now().microsecondsSinceEpoch}',
               accountId: accountId,
-              accountName: accountName,
-              body: text,
+              accountName: title.isEmpty ? accountName : title,
+              body: body,
               createdAt: DateTime.now(),
             ));
           } catch (_) {}

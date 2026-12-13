@@ -52,7 +52,10 @@ import 'unread_detector.dart';
 class WorkspaceCapture {
   final String? userText;
   final String? assistantText;
-  const WorkspaceCapture({this.userText, this.assistantText});
+
+  /// Sender/chat name for clean notification title (1.1.69).
+  final String? sender;
+  const WorkspaceCapture({this.userText, this.assistantText, this.sender});
 }
 
 class WorkspaceCaptureService {
@@ -150,7 +153,8 @@ class WorkspaceCaptureService {
       final user = text('user');
       final assistant = text('assistant');
       if (user == null && assistant == null) return null;
-      return WorkspaceCapture(userText: user, assistantText: assistant);
+      return WorkspaceCapture(
+          userText: user, assistantText: assistant, sender: text('sender'));
     } catch (_) {
       return null;
     }
@@ -250,9 +254,13 @@ class WorkspaceCaptureService {
             await NotificationService().add(AppNotification(
               id: newId('notif'),
               accountId: agentId,
-              accountName: (accountName ?? '').trim().isEmpty
-                  ? 'ایجنت'
-                  : accountName!.trim(),
+              // Clean title (1.1.69): sender/chat only,
+              // never account/provider junk name.
+              accountName: (cap.sender ?? '').trim().isNotEmpty
+                  ? cap.sender!.trim()
+                  : ((accountName ?? '').trim().isEmpty
+                      ? 'ایجنت'
+                      : accountName!.trim()),
               body: excerpt.length > 300
                   ? '${excerpt.substring(0, 300)}…'
                   : excerpt,
@@ -319,24 +327,43 @@ class WorkspaceCaptureService {
 (() => {
   try {
     var clean = function (s) { return (s || '').replace(/\s+/g, ' ').trim(); };
-    var pick = function (sel) {
-      var rows = document.querySelectorAll(sel);
-      if (!rows.length) return null;
-      var row = rows[rows.length - 1];
-      var txtEl = row.querySelector(
-        'span.selectable-text, .translatable-message, .message-text, .text-content');
-      var txt = clean((txtEl && txtEl.innerText) || '');
-      if (!txt) return null;
-      var pre = row.querySelector('[data-pre-plain-text]');
-      var meta = pre ? clean(pre.getAttribute('data-pre-plain-text') || '') : '';
-      return meta ? (meta + ' ' + txt) : txt;
-    };
-    // Incoming ONLY (1.1.67, Aref 19:27): his own sent
-    // messages were recorded/notified as new. Outgoing
-    // bubbles are never captured for messengers.
-    var assistant = pick('#main .message-in, .message.is-in, .bubble.is-in');
-    if (!assistant) return null;
-    return JSON.stringify({user: null, assistant: assistant});
+    // PROVEN incoming ONLY (1.1.69): outgoing markers
+    // (data-id true_, message-out, is-out, tail-out) always
+    // exclude; incoming requires data-id false_ /
+    // message-in / is-in / tail-in. Own sent bubbles are
+    // never captured/notified. No fallback.
+    var cands = document.querySelectorAll(
+      '#main [data-id], #main .message-in, #main .message-out, .message.is-in, .message.is-out, .bubble.is-in, .bubble.is-out');
+    var row = null;
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      var did = el.getAttribute('data-id') || '';
+      var cls = (el.className && el.className.baseVal !== undefined)
+        ? el.className.baseVal : (el.className || '');
+      var isOut = did.indexOf('true_') === 0 ||
+        /(^|\s)(message-out|is-out)(\s|$)/.test(cls) ||
+        !!el.querySelector('[data-icon="tail-out"]');
+      if (isOut) continue;
+      var isIn = did.indexOf('false_') === 0 ||
+        /(^|\s)(message-in|is-in)(\s|$)/.test(cls) ||
+        !!el.querySelector('[data-icon="tail-in"]');
+      if (isIn) row = el;
+    }
+    if (!row) return null;
+    var txtEl = row.querySelector(
+      'span.selectable-text, .translatable-message, .message-text, .text-content');
+    var txt = clean((txtEl && txtEl.innerText) || '');
+    if (!txt) return null;
+    var pre = row.querySelector('[data-pre-plain-text]');
+    var meta = pre ? clean(pre.getAttribute('data-pre-plain-text') || '') : '';
+    var sender = '';
+    var sm = meta.match(/^\[[^\]]*\]\s*([^:]+):/);
+    if (sm) sender = sm[1].trim();
+    if (!sender) {
+      var hdr = document.querySelector('#main header span[title], #main header span[dir="auto"]');
+      if (hdr) sender = clean(hdr.getAttribute('title') || hdr.innerText || '');
+    }
+    return JSON.stringify({user: null, assistant: txt, sender: sender || null});
   } catch (e) { return null; }
 })()
 ''';

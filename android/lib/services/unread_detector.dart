@@ -63,6 +63,24 @@ class UnreadProbe {
   /// notify.
   final String chatHeader;
 
+  /// 1.1.69 HARD incoming proof: true ONLY when the probe
+  /// classified the bubble incoming by data-id false_ /
+  /// message-in / is-in / tail-in AND found no outgoing
+  /// marker (data-id true_ / message-out / is-out /
+  /// tail-out). Aref 23:47 live test: his OWN sent
+  /// «منتظرم» notified — the old copyable-text fallback
+  /// could not prove direction. Unproven bubble text must
+  /// NEVER notify.
+  final bool incomingProven;
+  final String incomingSender;
+  final String incomingText;
+
+  /// First unread row's chat name + preview text (clean
+  /// notification title/body). Preview is blanked by the
+  /// probe when it is own-prefixed (You:/شما:).
+  final String unreadName;
+  final String unreadText;
+
   const UnreadProbe({
     this.title = '',
     this.titleCount = 0,
@@ -76,6 +94,11 @@ class UnreadProbe {
     this.errorPage = false,
     this.lastIncoming = '',
     this.chatHeader = '',
+    this.incomingProven = false,
+    this.incomingSender = '',
+    this.incomingText = '',
+    this.unreadName = '',
+    this.unreadText = '',
   });
 
   /// Persisted catch-up signature: unread rows + last incoming
@@ -107,6 +130,11 @@ class UnreadProbe {
           isBrowserErrorText('${j['sig'] ?? ''}'),
       lastIncoming: '${j['lastIn'] ?? ''}',
       chatHeader: '${j['header'] ?? ''}',
+      incomingProven: j['inProven'] == true,
+      incomingSender: '${j['inSender'] ?? ''}',
+      incomingText: '${j['inText'] ?? ''}',
+      unreadName: '${j['unreadName'] ?? ''}',
+      unreadText: '${j['unreadText'] ?? ''}',
     );
   }
 
@@ -163,7 +191,8 @@ UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
   // header, or matching sender in data-pre-plain-text meta.
   // A chat switch changes header AND sender, so it still
   // does not notify.
-  if (cur.lastIncoming.isNotEmpty &&
+  if (cur.incomingProven &&
+      cur.lastIncoming.isNotEmpty &&
       cur.lastIncoming != prev.lastIncoming) {
     final sameHeader = cur.chatHeader.isNotEmpty &&
         cur.chatHeader == prev.chatHeader;
@@ -221,10 +250,43 @@ UnreadDecision evaluateCatchUp(String? persistedSig, UnreadProbe cur) {
   // must not notify for whatever old message is on screen.
   if (persistedSig != null &&
       persistedSig.isNotEmpty &&
+      cur.incomingProven &&
       cur.lastIncoming.isNotEmpty) {
     return const UnreadDecision(true, 1, 'catch-up-incoming');
   }
   return UnreadDecision.none;
+}
+
+
+/// Clean message notification (1.1.69): title = sender/chat
+/// name ONLY, body = message text ONLY. No «پیام جدید در
+/// واتساپ», no «(0 خوانده‌نشده)», no account/provider junk
+/// («واتساپ ربات روبیکا»). Returns null when no proven
+/// incoming text exists — callers must then send NOTHING
+/// (no fake/generic notification).
+class CleanNotification {
+  final String title;
+  final String body;
+  const CleanNotification(this.title, this.body);
+}
+
+CleanNotification? cleanMessageNotification(UnreadProbe probe) {
+  String clean(String v) => v.replaceAll(RegExp(r'\s+'), ' ').trim();
+  // Unread-badge path: badge itself proves incoming unread;
+  // probe blanked own-prefixed previews.
+  final unreadText = clean(probe.unreadText);
+  if (probe.count > 0 && unreadText.isNotEmpty) {
+    final name = clean(probe.unreadName);
+    return CleanNotification(name.isEmpty ? 'پیام جدید' : name, unreadText);
+  }
+  // Open-chat bubble path: only with hard incoming proof.
+  final inText = clean(probe.incomingText);
+  if (probe.incomingProven && inText.isNotEmpty) {
+    var name = clean(probe.incomingSender);
+    if (name.isEmpty) name = clean(probe.chatHeader);
+    return CleanNotification(name.isEmpty ? 'پیام جدید' : name, inText);
+  }
+  return null;
 }
 
 /// JS probe run inside the account page. Returns a JSON string.
@@ -258,7 +320,7 @@ const unreadProbeJs = r'''
       !!document.querySelector('#pane-side, [data-testid="chat-list"], .chat-list, .dialogs');
     var errorPage = /^(chrome-error|about:neterror)/.test(location.href) ||
       /ERR_[A-Z_]+|checking the (connection|proxy)|proxy and the firewall|site can.t be reached|can.t reach this page|no internet|you.re offline|dns_probe|timed out|connection (was )?(reset|refused|closed)|err_internet_disconnected|err_name_not_resolved|err_connection/i.test(title + ' ' + bodyText.slice(0, 2000));
-    var badges = 0; var sigParts = [];
+    var badges = 0; var sigParts = []; var unreadName = ''; var unreadText = '';
     var els = document.querySelectorAll('span[aria-label]');
     for (var i = 0; i < els.length; i++) {
       var label = els[i].getAttribute('aria-label') || '';
@@ -272,6 +334,24 @@ const unreadProbeJs = r'''
           for (var up = 0; up < 6 && row.parentElement; up++) row = row.parentElement;
           var t = (row.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
           if (t && sigParts.indexOf(t) < 0) sigParts.push(t);
+          if (!unreadText) {
+            var lines = (row.innerText || '').split('\n')
+              .map(function(x){ return x.replace(/\s+/g,' ').trim(); })
+              .filter(function(x){ return x.length > 0; });
+            if (lines.length >= 2) {
+              var candName = lines[0].slice(0, 80);
+              var candText = lines.slice(1).join(' ')
+                .replace(/\b\d{1,2}:\d{2}\b/g, '')
+                .replace(/\s+\d{1,3}$/, '').trim().slice(0, 200);
+              // Own-prefixed preview = own sent text: never
+              // use it as notification body (1.1.69).
+              if (/^(you|شما)\s*:/i.test(candText) ||
+                  /^[✓✔]{1,2}\s/.test(candText)) {
+                candText = '';
+              }
+              if (candText) { unreadName = candName; unreadText = candText; }
+            }
+          }
         }
       }
     }
@@ -302,7 +382,7 @@ const unreadProbeJs = r'''
     // .message-in rows, data-pre-plain-text="[HH:MM, date] Name: "
     // on the copyable span; text in span.selectable-text.
     // Telegram Web: .message.is-in / .bubble.is-in.
-    var lastIn = '', header = '';
+    var lastIn = '', header = '', inProven = false, inSender = '', inText = '';
     try {
       var hdr = document.querySelector(
         '#main header span[title], #main header [data-testid="conversation-info-header-chat-title"], #main header span[dir="auto"], .chat-info .peer-title, .topbar .peer-title');
@@ -311,38 +391,50 @@ const unreadProbeJs = r'''
         var hdrEl = document.querySelector('#main header');
         if (hdrEl) header = ((hdrEl.innerText || '').split('\n')[0] || '').replace(/\s+/g, ' ').trim().slice(0, 80);
       }
-      var rows = document.querySelectorAll(
-        '#main .message-in, [data-testid="msg-container"].message-in, .message.is-in, .bubble.is-in');
-      if (!rows.length) {
-        // Fallback (1.1.66): last copyable bubble that is not
-        // an outgoing row — covers WhatsApp class renames.
-        var pres = document.querySelectorAll('#main [data-pre-plain-text]');
-        var keep = [];
-        for (var q = 0; q < pres.length; q++) {
-          var anc = pres[q];
-          var out = false;
-          for (var u = 0; u < 20 && anc; u++) {
-            if (anc.classList && (anc.classList.contains('message-out') || anc.classList.contains('is-out'))) { out = true; break; }
-            anc = anc.parentElement;
-          }
-          if (!out) keep.push(pres[q]);
-        }
-        rows = keep;
+      // PROVEN incoming only (1.1.69). Classify every
+      // candidate row: outgoing markers (data-id true_,
+      // message-out, is-out, tail-out) ALWAYS win; incoming
+      // requires data-id false_ / message-in / is-in /
+      // tail-in. The old copyable-text fallback (any bubble
+      // not under message-out) notified Aref's OWN sent
+      // «منتظرم» on 2026-12-13 23:45 — removed, no fallback.
+      var cands = document.querySelectorAll(
+        '#main [data-id], #main .message-in, #main .message-out, .message.is-in, .message.is-out, .bubble.is-in, .bubble.is-out');
+      var row = null;
+      for (var ci = 0; ci < cands.length; ci++) {
+        var el = cands[ci];
+        var did = el.getAttribute('data-id') || '';
+        var cls = (el.className && el.className.baseVal !== undefined)
+          ? el.className.baseVal : (el.className || '');
+        var isOut = did.indexOf('true_') === 0 ||
+          /(^|\s)(message-out|is-out)(\s|$)/.test(cls) ||
+          !!el.querySelector('[data-icon="tail-out"]');
+        if (isOut) continue;
+        var isIn = did.indexOf('false_') === 0 ||
+          /(^|\s)(message-in|is-in)(\s|$)/.test(cls) ||
+          !!el.querySelector('[data-icon="tail-in"]');
+        if (isIn) row = el;
       }
-      if (rows.length) {
-        var row = rows[rows.length - 1];
+      if (row) {
         var pre = row.querySelector('[data-pre-plain-text]');
         var meta = pre ? (pre.getAttribute('data-pre-plain-text') || '') : '';
         var txtEl = row.querySelector('span.selectable-text, .translatable-message, .message-text, .text-content');
-        var txt = ((txtEl && txtEl.innerText) || row.innerText || '')
+        var txt = ((txtEl && txtEl.innerText) || '')
           .replace(/\s+/g, ' ').trim().slice(0, 200);
-        if (txt) lastIn = (meta.replace(/\s+/g, ' ').trim() + '|' + txt).slice(0, 280);
+        if (txt) {
+          lastIn = (meta.replace(/\s+/g, ' ').trim() + '|' + txt).slice(0, 280);
+          inProven = true; inText = txt;
+          var sm = meta.match(/^\[[^\]]*\]\s*([^:]+):/);
+          if (sm) inSender = sm[1].trim().slice(0, 80);
+        }
       }
     } catch (e2) {}
     return JSON.stringify({title: title, badges: badges,
       sig: sigParts.slice(0, 5).join(' | '),
       conflict: conflict, loggedOut: loggedOut, loggedIn: loggedIn, errorPage: errorPage,
-      lastIn: lastIn, header: header,
+      lastIn: lastIn, header: header, inProven: inProven,
+      inSender: inSender, inText: inText,
+      unreadName: unreadName, unreadText: unreadText,
       href: location.href, vis: document.visibilityState || ''});
   } catch (e) {
     return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false, errorPage: false, lastIn: '', header: '', href: location.href, vis: ''});
