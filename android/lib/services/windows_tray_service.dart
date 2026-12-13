@@ -48,12 +48,6 @@ class WindowsTrayService with WindowListener, TrayListener {
   }
 
   @override
-  void onTrayIconDoubleMouseDown() {
-    windowManager.show();
-    windowManager.focus();
-  }
-
-  @override
   void onTrayIconRightMouseDown() {
     trayManager.popUpContextMenu();
   }
