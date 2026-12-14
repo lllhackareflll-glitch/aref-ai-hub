@@ -73,7 +73,48 @@ class BgSyncDiagnostics {
       ValueNotifier(const []);
 
   static void publish(List<BgAccountStatus> next) {
-    statuses.value = List.unmodifiable(next);
+    statuses.value = List.unmodifiable(dedupeStatuses(next));
+  }
+
+  /// 1.1.74: screenshot showed روبیکا/rubika x3 and
+  /// همه‌کاره x2 — duplicate account records for the same
+  /// real section. One monitoring entry per real
+  /// account/section: dedupe by accountId, then by
+  /// provider slug + normalized display name (fa/en
+  /// aliases collapsed), preferring a watching entry.
+  static List<BgAccountStatus> dedupeStatuses(
+      List<BgAccountStatus> input) {
+    const aliases = {
+      'rubika': 'روبیکا', 'whatsapp': 'واتساپ',
+      'telegram': 'تلگرام', 'instagram': 'اینستاگرام',
+      'gmail': 'جیمیل',
+    };
+    String norm(String v) {
+      var t = v.trim().toLowerCase()
+          .replaceAll('ي', 'ی').replaceAll('ك', 'ک')
+          .replaceAll(RegExp(r'\s+'), ' ');
+      return aliases[t] ?? t;
+    }
+    final byKey = <String, BgAccountStatus>{};
+    for (final st in input) {
+      final key = st.accountId.isNotEmpty
+          ? 'id:${st.accountId}'
+          : 'slug:${st.providerSlug}|${norm(st.accountName)}';
+      final slugKey =
+          'slug:${st.providerSlug}|${norm(st.accountName)}';
+      final existing = byKey[key] ?? byKey[slugKey];
+      if (existing == null ||
+          (existing.state != 'watching' && st.state == 'watching')) {
+        byKey[key] = st;
+        byKey[slugKey] = st;
+      }
+    }
+    final winners = byKey.values.toSet();
+    final seen = <BgAccountStatus>{};
+    return [
+      for (final st in input)
+        if (winners.contains(st) && seen.add(st)) st,
+    ];
   }
 
   /// Append one timestamped line to the persisted ring log

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aref_ai_hub/services/own_sent_registry.dart';
 import 'package:aref_ai_hub/services/unread_detector.dart';
+import 'package:aref_ai_hub/services/bg_sync_diagnostics.dart';
 import 'package:aref_ai_hub/services/secretary_service.dart';
 import 'package:aref_ai_hub/services/web_notification_bridge.dart';
 
@@ -251,6 +252,34 @@ void main() {
       expect(js.contains('mousedown'), isTrue);
       final ts = SecretaryService.typeAndSendJs('سلام', slug: 'whatsapp');
       expect(ts.contains('box.click()'), isTrue);
+    });
+  });
+
+  group('monitoring dedupe 06:24', () {
+    BgAccountStatus st(String id, String name, String slug,
+            [String state = 'watching']) =>
+        BgAccountStatus(
+            accountId: id, accountName: name,
+            providerSlug: slug, state: state);
+    test('روبیکا/rubika x3 + همه‌کاره x2 collapse', () {
+      final out = BgSyncDiagnostics.dedupeStatuses([
+        st('1', 'روبیکا', 'rubika'),
+        st('2', 'rubika', 'rubika'),
+        st('3', 'روبیکا', 'rubika', 'logged-out'),
+        st('4', 'همه‌کاره', 'chatgpt'),
+        st('5', 'همه‌کاره', 'chatgpt'),
+        st('6', 'واتساپ', 'whatsapp'),
+      ]);
+      expect(out.length, 3);
+      expect(out.where((e) => e.providerSlug == 'rubika').length, 1);
+    });
+    test('same id duplicates collapse, watching preferred', () {
+      final out = BgSyncDiagnostics.dedupeStatuses([
+        st('1', 'روبیکا', 'rubika', 'logged-out'),
+        st('1', 'روبیکا', 'rubika'),
+      ]);
+      expect(out.length, 1);
+      expect(out.single.state, 'watching');
     });
   });
 }

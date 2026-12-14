@@ -64,6 +64,47 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Map<String, AgentAccount> _accounts = {};
   bool _loading = true;
 
+  /// 1.1.74 (Aref 06:24): drawer/collapsible sections —
+  /// tap a header to expand/collapse. Unread starts open,
+  /// help/monitoring/read start closed.
+  final Set<String> _expanded = {'خوانده‌نشده'};
+
+  Widget _drawer(String key, String title, Widget child,
+      {String? trailing}) {
+    final open = _expanded.contains(key);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          onTap: () => setState(() =>
+              open ? _expanded.remove(key) : _expanded.add(key)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                Icon(open ? Icons.expand_less : Icons.expand_more,
+                    color: PurpleStyle.labelText, size: 20),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(title,
+                      style: const TextStyle(
+                          color: PurpleStyle.titleText,
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold)),
+                ),
+                if (trailing != null)
+                  Text(trailing,
+                      style: const TextStyle(
+                          color: PurpleStyle.labelText, fontSize: 12)),
+              ],
+            ),
+          ),
+        ),
+        if (open) child,
+      ],
+    );
+  }
+
   /// Item 5: Android system notifications on/off + whether the
   /// OS permission is currently denied (drives the one-line hint
   /// with the settings shortcut). Loaded in [_load].
@@ -464,11 +505,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     for (final n in items) {
       byAccount.putIfAbsent(n.accountId, () => []).add(n);
     }
-    return Column(
+    return _drawer(
+      title,
+      '$title (${items.length})',
+      Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        PurpleStyle.sectionHeader(title),
-        const SizedBox(height: 12),
         for (final entry in byAccount.entries) ...[
           Row(
             children: [
@@ -512,6 +554,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           const SizedBox(height: 8),
         ],
       ],
+      ),
     );
   }
 
@@ -633,7 +676,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ? const LoadingPage(message: 'در حال بارگذاری اعلان‌ها…')
             : Column(
                 children: [
-                  _helpCard(),
+                  _drawer('help', 'اعلان‌ها از کجا می‌آیند؟', _helpCard()),
                   // Visible monitoring status (1.1.70): if a
                   // message does not notify, this shows why
                   // (logged-out / conflict / last decision).
@@ -647,20 +690,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                         padding: const EdgeInsets.all(12),
                         decoration: PurpleStyle.glass(radius: 16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('وضعیت پایش پیام‌ها',
-                                style: TextStyle(
-                                    color: PurpleStyle.titleText,
-                                    fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 6),
-                            for (final st in statuses)
-                              Text(st.summaryFa,
-                                  style: const TextStyle(
-                                      color: PurpleStyle.labelText,
-                                      fontSize: 12)),
-                          ],
+                        child: _drawer(
+                          'monitoring',
+                          'وضعیت پایش پیام‌ها',
+                          Column(
+                            crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                            children: [
+                              for (final st in statuses)
+                                Text(st.summaryFa,
+                                    style: const TextStyle(
+                                        color: PurpleStyle.labelText,
+                                        fontSize: 12)),
+                            ],
+                          ),
+                          trailing: '${statuses.length}',
                         ),
                       );
                     },
