@@ -1003,6 +1003,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   Future<List<String>> _onFileSelector(
       WebViewFileSelectorParams params) async {
     if (params.mode == WebViewFileSelectorMode.save) return <String>[];
+    // 1.1.75: media permission first — picker silently
+    // cancelled on some OEM builds without it.
+    try { await Permission.photos.request(); } catch (_) {}
+    try { await Permission.storage.request(); } catch (_) {}
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         final result = await FilePicker.platform.pickFiles(
@@ -1013,7 +1017,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           // URIs with path==null; filtering those out made
           // attach silently cancel. Load bytes and
           // materialize a temp file the WebView can read.
-          withData: true,
+          withData: false,
         );
         if (result == null) return <String>[];
         final paths = <String>[];

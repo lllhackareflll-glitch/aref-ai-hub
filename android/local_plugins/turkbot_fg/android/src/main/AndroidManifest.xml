@@ -22,6 +22,7 @@
             android:name="com.example.aref_ai_hub.MainActivity"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             tools:replace="android:configChanges" />
         <service
