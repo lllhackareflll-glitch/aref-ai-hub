@@ -44,11 +44,19 @@ class OsNotificationTarget {
   /// for [OsNotificationKind.announcement]; null otherwise.
   final String? targetId;
 
+  /// Chat/sender title + message body (1.1.75): mark-read
+  /// tombstones by account|body even if the in-app entry is
+  /// already gone; inline reply opens THIS chat by title.
+  final String? chatTitle;
+  final String? body;
+
   const OsNotificationTarget({
     required this.kind,
     required this.notificationId,
     this.accountId,
     this.targetId,
+    this.chatTitle,
+    this.body,
   });
 
   /// Build the target from an in-app notification's routing
@@ -69,12 +77,16 @@ class OsNotificationTarget {
     required String accountId,
     String? targetType,
     String? targetId,
+    String? chatTitle,
+    String? body,
   }) {
     if (targetType == 'council') {
       return OsNotificationTarget(
         kind: OsNotificationKind.council,
         notificationId: notificationId,
         targetId: targetId,
+        chatTitle: chatTitle,
+        body: body,
       );
     }
     if (targetType == 'announcement') {
@@ -82,6 +94,8 @@ class OsNotificationTarget {
         kind: OsNotificationKind.announcement,
         notificationId: notificationId,
         targetId: targetId,
+        chatTitle: chatTitle,
+        body: body,
       );
     }
     if (targetType == 'confirmation') {
@@ -89,6 +103,8 @@ class OsNotificationTarget {
         kind: OsNotificationKind.confirmation,
         notificationId: notificationId,
         targetId: targetId,
+        chatTitle: chatTitle,
+        body: body,
       );
     }
     if (targetType == 'backup' || accountId == 'backup') {
@@ -96,6 +112,8 @@ class OsNotificationTarget {
         kind: OsNotificationKind.backup,
         notificationId: notificationId,
         targetId: targetId,
+        chatTitle: chatTitle,
+        body: body,
       );
     }
     if (targetType == 'license' || accountId == 'license') {
@@ -103,6 +121,8 @@ class OsNotificationTarget {
         kind: OsNotificationKind.license,
         notificationId: notificationId,
         targetId: targetId,
+        chatTitle: chatTitle,
+        body: body,
       );
     }
     if (accountId == 'system' || accountId.isEmpty) {
@@ -110,12 +130,16 @@ class OsNotificationTarget {
         kind: OsNotificationKind.system,
         notificationId: notificationId,
         targetId: targetId,
+        chatTitle: chatTitle,
+        body: body,
       );
     }
     return OsNotificationTarget(
       kind: OsNotificationKind.account,
       notificationId: notificationId,
       accountId: accountId,
+      chatTitle: chatTitle,
+      body: body,
     );
   }
 
@@ -145,6 +169,8 @@ class OsNotificationTarget {
         'n': notificationId,
         if (accountId != null) 'a': accountId,
         if (targetId != null) 't': targetId,
+        if (chatTitle != null) 'ct': chatTitle,
+        if (body != null) 'b': body,
       });
 
   static OsNotificationTarget? tryParse(String? payload) {
@@ -172,6 +198,8 @@ class OsNotificationTarget {
             : null,
         targetId:
             targetRaw is String && targetRaw.isNotEmpty ? targetRaw : null,
+        chatTitle: data['ct'] is String ? data['ct'] as String : null,
+        body: data['b'] is String ? data['b'] as String : null,
       );
     } catch (_) {
       return null;

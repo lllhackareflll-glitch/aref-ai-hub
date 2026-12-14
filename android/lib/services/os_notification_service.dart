@@ -1,10 +1,15 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/widgets.dart';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'notification_service.dart';
+import 'own_sent_registry.dart';
 import 'safe_decode.dart';
 import 'os_notification_target.dart';
 import 'thread_service.dart';
@@ -311,6 +316,8 @@ class OsNotificationService {
         accountId: n.accountId,
         targetType: n.targetType,
         targetId: n.targetId,
+        chatTitle: n.accountName,
+        body: n.body,
       );
       final title =
           n.accountName.trim().isEmpty ? 'TurkBot' : n.accountName.trim();
@@ -666,6 +673,11 @@ try { "NotifierSettingInt=$([int]$s)" } catch { 'NotifierSettingInt=ERR' }
       switch (action.kind) {
         case OsNotificationActionKind.markRead:
           await NotificationService().delete(action.target.notificationId);
+          final acct = action.target.accountId;
+          final body = action.target.body;
+          if (acct != null && body != null && body.isNotEmpty) {
+            await NotificationService().tombstoneBody(acct, body);
+          }
           break;
         case OsNotificationActionKind.reply:
           final text = action.replyText;
@@ -706,12 +718,61 @@ try { "NotifierSettingInt=$([int]$s)" } catch { 'NotifierSettingInt=ERR' }
           role: 'user',
           text: trimmed,
         );
-        await _storePendingWorkspaceMessage(target.accountId!, trimmed);
+        OwnSentRegistry.note(target.accountId!, trimmed);
+        await enqueuePendingReply(
+          accountId: target.accountId!,
+          chatTitle: target.chatTitle ?? '',
+          text: trimmed,
+        );
       } else if (target.kind == OsNotificationKind.council &&
           target.targetId != null) {
         await _storePendingCouncilMessage(target.targetId!, trimmed);
       }
     } catch (_) {}
+  }
+
+  /// 1.1.75 pending inline-reply queue: shade replies are
+  /// queued durably and drained by BackgroundSyncHost into
+  /// the correct web chat (open by title, verify header,
+  /// type+send). Never lost if the webview is unavailable.
+  static const _pendingRepliesKey = 'turkbot_pending_replies_v1';
+
+  static Future<void> enqueuePendingReply({
+    required String accountId,
+    required String chatTitle,
+    required String text,
+  }) async {
+    final items = await pendingReplies();
+    items.add({
+      'accountId': accountId,
+      'chatTitle': chatTitle,
+      'text': text,
+      'ts': DateTime.now().millisecondsSinceEpoch,
+    });
+    await _storage.write(
+        key: _pendingRepliesKey, value: jsonEncode(items));
+  }
+
+  static Future<List<Map<String, dynamic>>> pendingReplies() async {
+    try {
+      final raw = await _storage.read(key: _pendingRepliesKey);
+      if (raw == null || raw.isEmpty) return [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return decoded
+          .whereType<Map>()
+          .map((e) => e.map((k, v) => MapEntry('$k', v)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> removePendingReply(int ts, String text) async {
+    final items = await pendingReplies();
+    items.removeWhere((e) => e['ts'] == ts && e['text'] == text);
+    await _storage.write(
+        key: _pendingRepliesKey, value: jsonEncode(items));
   }
 
   static String _pendingWorkspaceKey(String accountId) =>
@@ -832,6 +893,14 @@ try { "NotifierSettingInt=$([int]$s)" } catch { 'NotifierSettingInt=ERR' }
 Future<void> osNotificationBackgroundResponse(
   NotificationResponse response,
 ) async {
+  // 1.1.75 ROOT CAUSE (Aref 15:36: both shade buttons dead):
+  // actions run in a background isolate where NO plugin is
+  // registered until DartPluginRegistrant runs — every
+  // FlutterSecureStorage call threw MissingPluginException,
+  // swallowed by catch(_){}. Mark-read never tombstoned
+  // (notification re-posted) and reply text was lost.
+  WidgetsFlutterBinding.ensureInitialized();
+  ui.DartPluginRegistrant.ensureInitialized();
   try {
     final action = OsNotificationService.parseResponse(response);
     if (action == null) return;

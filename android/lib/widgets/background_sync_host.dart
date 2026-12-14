@@ -14,6 +14,7 @@ import '../services/data_usage_service.dart';
 import '../services/secretary_service.dart';
 import '../services/confirmation_service.dart';
 import '../services/notification_service.dart';
+import '../services/os_notification_service.dart';
 import '../services/profile_browser_service.dart';
 import '../services/provider_urls.dart';
 import '../services/safe_decode.dart';
@@ -231,7 +232,7 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
     // delayed 4s so cold start/login UI is never competing
     // with 5 hidden WebViews loading at once. Messaging
     // views open first (priority sort in _rescan).
-    _timer = Timer.periodic(const Duration(seconds: 20), (_) => _poll());
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _poll());
     await Future<void>.delayed(const Duration(seconds: 4));
     await _rescan();
     // Accounts added AFTER app start must preload too (1.1.57):
@@ -514,6 +515,9 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
         }
         final controller = view.controller!;
         view.ticks++;
+        // 1.1.75: drain shade inline-replies into this web
+        // chat before probing (same webview, no JS race).
+        await _drainPendingReplies(view, controller);
         // 1.1.69 stagger: WhatsApp/Telegram probe every tick
         // (15s); other sections every 3rd tick (45s) offset by
         // index — bridge notifications remain instant, probe
@@ -840,6 +844,63 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
     } finally {
       _polling = false;
     }
+  }
+
+  /// Send queued shade replies for this account: open the
+  /// chat by title, verify header, register own-sent, type
+  /// + send, verify. Failure keeps the item queued for the
+  /// next poll — a reply is never lost.
+  Future<void> _drainPendingReplies(
+      _BgView view, WebViewController controller) async {
+    try {
+      final items = (await OsNotificationService.pendingReplies())
+          .where((e) => e['accountId'] == view.account.id)
+          .toList();
+      for (final item in items) {
+        final text = '${item['text'] ?? ''}'.trim();
+        final title = '${item['chatTitle'] ?? ''}'.trim();
+        if (text.isEmpty) {
+          await OsNotificationService.removePendingReply(
+              item['ts'] as int? ?? 0, '${item['text'] ?? ''}');
+          continue;
+        }
+        final slug = view.account.providerSlug;
+        if (title.isNotEmpty) {
+          final clicked = await controller
+              .runJavaScriptReturningResult(
+                  SecretaryService.sendJs(title, text, slug: slug))
+              .timeout(const Duration(seconds: 6));
+          await Future<void>.delayed(
+              const Duration(milliseconds: 1500));
+          final hdr = await controller
+              .runJavaScriptReturningResult(
+                  SecretaryService.verifyHeaderJs(title))
+              .timeout(const Duration(seconds: 6));
+          if ('$hdr'.contains('mismatch') ||
+              ('$clicked'.contains('notfound') &&
+                  !'$hdr'.contains('ok'))) {
+            unawaited(BgSyncDiagnostics.log(
+                '$slug: pending reply chat not opened ($title), kept queued'));
+            continue;
+          }
+        }
+        WebNotificationBridge.noteOwnSent(view.account.id, text);
+        await controller
+            .runJavaScriptReturningResult(
+                SecretaryService.typeAndSendJs(text, slug: slug))
+            .timeout(const Duration(seconds: 6));
+        await Future<void>.delayed(
+            const Duration(milliseconds: 1200));
+        final verify = await controller
+            .runJavaScriptReturningResult(
+                SecretaryService.verifySentJs(text, slug: slug))
+            .timeout(const Duration(seconds: 6));
+        unawaited(BgSyncDiagnostics.log(
+            '$slug: pending reply sent verify=$verify'));
+        await OsNotificationService.removePendingReply(
+            item['ts'] as int? ?? 0, '${item['text'] ?? ''}');
+      }
+    } catch (_) {}
   }
 
   /// Photo/media registration: new image/video in any app/agent

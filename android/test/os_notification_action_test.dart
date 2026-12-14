@@ -25,6 +25,16 @@ void main() {
     expect(a?.target.notificationId, 'n1');
   });
 
+  test('payload carries chat title + body for tombstone/reply', () {
+    final t = OsNotificationTarget.forNotification(
+      notificationId: 'n2', accountId: 'wa-1',
+      chatTitle: 'نگهبان ربات', body: 'سلام عارف');
+    final back = OsNotificationTarget.tryParse(t.toPayload());
+    expect(back?.chatTitle, 'نگهبان ربات');
+    expect(back?.body, 'سلام عارف');
+    expect(back?.replyable, isTrue);
+  });
+
   test('پاسخ action parses with inline text', () {
     final a =
         OsNotificationService.parseResponse(resp('reply', input: ' سلام '));

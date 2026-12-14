@@ -9,6 +9,12 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.app.AlarmManager
+import android.content.Context
+import android.os.SystemClock
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.FlutterInjector
 
 /**
  * Keep-alive foreground service: holds a persistent
@@ -84,7 +90,31 @@ class TurkBotForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 1.1.75: after swipe-away/boot the Dart engine is
+        // dead; FGS alone cannot probe. Start the background
+        // Flutter engine (backgroundSyncMain) in this service.
+        if (intent?.getBooleanExtra(EXTRA_BG, false) == true) {
+            startBackgroundEngine(applicationContext)
+        }
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiped away: restart ourselves + bg engine shortly.
+        try {
+            val restart = Intent(applicationContext, TurkBotForegroundService::class.java)
+                .putExtra(EXTRA_BG, true)
+            val pending = PendingIntent.getService(
+                applicationContext, 7, restart,
+                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val alarm = getSystemService(AlarmManager::class.java)
+            alarm.set(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + 1000, pending
+            )
+        } catch (_: Exception) {}
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -94,5 +124,25 @@ class TurkBotForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "turkbot_keepalive_min"
         private const val NOTIFICATION_ID = 990002
+        const val EXTRA_BG = "turkbot_bg_engine"
+        private var bgEngine: FlutterEngine? = null
+
+        fun startBackgroundEngine(context: Context) {
+            if (bgEngine != null) return
+            try {
+                val engine = FlutterEngine(context)
+                val bundle = FlutterInjector.instance().flutterLoader()
+                    .findAppBundlePath()
+                engine.dartExecutor.executeDartEntrypoint(
+                    DartExecutor.DartEntrypoint(bundle, "backgroundSyncMain")
+                )
+                bgEngine = engine
+            } catch (_: Exception) {}
+        }
+
+        fun stopBackgroundEngine() {
+            try { bgEngine?.destroy() } catch (_: Exception) {}
+            bgEngine = null
+        }
     }
 }

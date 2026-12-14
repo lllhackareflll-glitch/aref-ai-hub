@@ -175,7 +175,7 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
                             !SecretaryService.isSupported(
                                     a.providerSlug)
                                 ? 'منشی برای این وب پشتیبانی نمی‌شود'
-                                : '${(_settings[a.id]?.enabled ?? false) ? 'منشی فعال است — برای دستور/لحن بزن' : 'منشی خاموش است'}${_outcomes[a.id] != null ? '\nآخرین وضعیت: ${_outcomes[a.id]}' : ''}'),
+                                : '${(_settings[a.id]?.enabled ?? false) ? 'منشی فعال است — برای دستور/لحن بزن' : 'منشی خاموش است'}${_outcomes[a.id] != null ? '\nآخرین وضعیت: ${SecretaryService.humanOutcome(_outcomes[a.id]!)}' : ''}'),
                         trailing: Switch(
                           value: SecretaryService.isSupported(
                                   a.providerSlug) &&

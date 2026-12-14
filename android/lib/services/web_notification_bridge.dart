@@ -71,7 +71,7 @@ class WebNotificationBridge {
   static bool claimOnce(String key) {
     final now = DateTime.now();
     _recent.removeWhere(
-        (_, at) => now.difference(at) > const Duration(minutes: 2));
+        (_, at) => now.difference(at) > const Duration(seconds: 45));
     if (_recent.containsKey(key)) return false;
     _recent[key] = now;
     return true;

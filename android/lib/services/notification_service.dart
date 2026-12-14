@@ -304,15 +304,12 @@ class NotificationService {
     // same event, so the user gets ONE notification.
     bool sameEvent(AppNotification e) {
       if (e.accountId != item.accountId) return false;
-      // 1.1.74: 15-minute exact dedupe — re-entry/reload
-      // re-fired the same body ~1 minute later (06:18).
-      if (now.difference(e.createdAt).inMinutes >= 15) return false;
-      final a = e.body.trim();
-      final b = item.body.trim();
-      if (a == b) return true;
-      final shorter = a.length <= b.length ? a : b;
-      final longer = a.length <= b.length ? b : a;
-      return shorter.length >= 12 && longer.contains(shorter);
+      // 1.1.75 (Aref: «یک در میان میاد»): 15-min + containment
+      // dedupe swallowed alternate/rapid messages. Exact
+      // duplicate only, 90 seconds (bridge+probe double-fire
+      // window); a repeated real message after that notifies.
+      if (now.difference(e.createdAt).inSeconds >= 90) return false;
+      return e.body.trim() == item.body.trim();
     }
 
     final dup = items.any(sameEvent);
@@ -321,8 +318,13 @@ class NotificationService {
     // dismissed must never re-notify from background sync.
     if (item.accountId != 'system' && item.accountId != 'council') {
       final stones = await _tombstones();
-      if (stones.containsKey(
-          '${item.accountId}|${item.body.trim()}')) {
+      final stoneAt =
+          stones['${item.accountId}|${item.body.trim()}'];
+      // Tombstone blocks re-post of the SAME unread message
+      // for 10 min only — a genuinely new identical message
+      // later must notify (1.1.75 intermittent fix).
+      if (stoneAt != null &&
+          now.millisecondsSinceEpoch - stoneAt < 10 * 60 * 1000) {
         return;
       }
     }
@@ -335,6 +337,17 @@ class NotificationService {
     // OS notification never fires twice for the same event).
     try {
       await osNotifier?.call(item);
+    } catch (_) {}
+  }
+
+  /// 1.1.75: tombstone by account|body directly (mark-read
+  /// from the shade when the entry is already gone).
+  Future<void> tombstoneBody(String accountId, String body) async {
+    try {
+      final map = await _tombstones();
+      map['$accountId|${body.trim()}'] =
+          DateTime.now().millisecondsSinceEpoch;
+      await _storage.write(key: _tombstoneKey, value: jsonEncode(map));
     } catch (_) {}
   }
 

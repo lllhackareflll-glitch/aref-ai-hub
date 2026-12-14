@@ -36,6 +36,7 @@ import 'widgets/auto_update_host.dart';
 import 'widgets/email_auth_gate.dart';
 import 'widgets/terms_gate.dart';
 import 'widgets/monthly_usage_bar.dart';
+import 'package:turkbot_fg/turkbot_fg.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
 /// silent black window: widget errors render a readable error view,
@@ -77,8 +78,32 @@ class _EnvProxyOverrides extends HttpOverrides {
   }
 }
 
+/// 1.1.75 background-sync engine entrypoint: started by the
+/// foreground service after the app is swiped away / on boot,
+/// so hidden webviews + probes + shade notifications survive
+/// app close. Force-stop still kills everything (Android rule).
+@pragma('vm:entry-point')
+Future<void> backgroundSyncMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    NotificationService.osNotifier =
+        OsNotificationService.showForNotification;
+    NotificationService.osCanceller = OsNotificationService.cancelFor;
+    await OsNotificationService.init(
+      onAction: _handleOsNotificationAction,
+    );
+  } catch (_) {}
+  runApp(const MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: BackgroundSyncHost(child: SizedBox.expand()),
+  ));
+}
+
 Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Foreground engine owns sync now; stop any background
+  // engine the service started after swipe/boot (no doubles).
+  unawaited(TurkbotFg.stopBackgroundEngine());
   if (Platform.environment.keys.any(
       (k) => k.toLowerCase().endsWith('_proxy'))) {
     HttpOverrides.global = _EnvProxyOverrides();

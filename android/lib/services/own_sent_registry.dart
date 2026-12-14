@@ -52,11 +52,18 @@ class OwnSentRegistry {
       if (decoded is! Map) return;
       decoded.forEach((account, entries) {
         if (entries is List) {
-          _mem['$account'] = entries
-              .whereType<List>()
-              .where((e) => e.length == 2)
-              .map((e) => ('${e[0]}', (e[1] as num).toInt()))
-              .toList();
+          // 1.1.75: MERGE, never overwrite — note() may have
+          // added an entry before this async load finished;
+          // overwriting wiped it and his own message then
+          // notified (Aref 15:41).
+          final existing = _mem.putIfAbsent('$account', () => []);
+          for (final e in entries.whereType<List>()) {
+            if (e.length != 2) continue;
+            final entry = ('${e[0]}', (e[1] as num).toInt());
+            if (!existing.any((x) => x.$1 == entry.$1)) {
+              existing.add(entry);
+            }
+          }
         }
       });
     } catch (_) {}
@@ -102,13 +109,22 @@ class OwnSentRegistry {
     if (t.isEmpty) return false;
     final now = DateTime.now().millisecondsSinceEpoch;
     _prune(accountId, now);
-    return (_mem[accountId] ?? const []).any((e) => e.$1 == t);
+    final bare = t.replaceAll(RegExp(r'[.…]+$'), '').trim();
+    return (_mem[accountId] ?? const []).any((e) {
+      if (e.$1 == t || e.$1 == bare) return true;
+      // Truncated chat-list preview of his own long message,
+      // or body carrying extra suffix lines (signature).
+      if (bare.length >= 8 && e.$1.startsWith(bare)) return true;
+      if (e.$1.length >= 8 && bare.startsWith(e.$1)) return true;
+      return false;
+    });
   }
 
   /// Async variant that first restores persisted entries
   /// (app restart / view recreation before any probe ran).
   static Future<bool> isOwnPersisted(
       String accountId, String body) async {
+    _loaded = false;
     await _load();
     return isOwn(accountId, body);
   }

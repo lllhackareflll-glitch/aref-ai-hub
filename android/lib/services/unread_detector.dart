@@ -241,6 +241,24 @@ UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
           signatureKey(prev.unreadSignature)) {
     return const UnreadDecision(true, 1, 'unread-signature-change');
   }
+  // 1.1.75: new message in an already-unread row (badge
+  // count unchanged) — preview text changed to a non-own
+  // body. Preview alone never proves direction, so require
+  // it differs from every own text and row identity same.
+  if (cur.count > 0 &&
+      cur.unreadText.trim().isNotEmpty &&
+      cur.unreadText.trim() != prev.unreadText.trim() &&
+      cur.unreadName.trim() == prev.unreadName.trim() &&
+      cur.unreadName.trim().isNotEmpty) {
+    final own = <String>{
+      cur.lastOwnText.trim(),
+      cur.ownPreviewText.trim(),
+      ...cur.ownTexts.map((e) => e.trim()),
+    }..remove('');
+    if (!own.contains(cur.unreadText.trim())) {
+      return const UnreadDecision(true, 1, 'unread-preview-change');
+    }
+  }
   // Open-chat instant-read (1.1.65, loosened 1.1.66 after the
   // 18:14 live failure): same chat stayed open and a NEW
   // incoming bubble appeared, even though unread stayed 0.

@@ -5,7 +5,7 @@
   "packages": [
     {
       "name": "aref_ai_hub",
-      "version": "1.1.74+75",
+      "version": "1.1.75+76",
       "dependencies": [
         "android_intent_plus",
         "connectivity_plus",
@@ -370,6 +370,11 @@
         "matcher",
         "meta"
       ]
+    },
+    {
+      "name": "vector_math",
+      "version": "2.4.4",
+      "dependencies": []
     },
     {
       "name": "stack_trace",
@@ -1134,11 +1139,6 @@
     {
       "name": "args",
       "version": "2.7.0",
-      "dependencies": []
-    },
-    {
-      "name": "vector_math",
-      "version": "2.4.4",
       "dependencies": []
     }
   ],

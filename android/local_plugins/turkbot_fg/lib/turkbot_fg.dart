@@ -78,6 +78,17 @@ class TurkbotFg {
     }
   }
 
+  static Future<bool> stopBackgroundEngine() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel
+              .invokeMethod<bool>('stopBackgroundEngine') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> stop() async {
     if (!Platform.isAndroid) return false;
     try {

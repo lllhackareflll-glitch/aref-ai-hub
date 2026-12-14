@@ -591,6 +591,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               'محدودیت: از Muse و ChatGPT و Grok اعلان زنده نمی‌رسد — آن‌ها راهی برای خبر دادن پیام جدید ندارند و برنامه هم در پس‌زمینه سایت‌ها را زیر نظر نمی‌گیرد. اعلان سیستم فقط برای رویدادهایی می‌آید که خود برنامه موقع اجرا می‌سازد.',
               style: TextStyle(color: PurpleStyle.labelText, fontSize: 12),
             ),
+            const SizedBox(height: 6),
+            const Text(
+              'برای آمدن اعلان وقتی برنامه بسته است: در تنظیمات گوشی، TurkBot را از بهینه‌سازی باتری معاف کنید و «شروع خودکار» (Autostart) آن را روشن کنید (شیائومی/هواوی/سامسونگ). توقف اجباری (Force Stop) اعلان‌ها را تا باز کردن دوباره برنامه قطع می‌کند.',
+              style: TextStyle(color: PurpleStyle.labelText, fontSize: 12),
+            ),
             const SizedBox(height: 8),
             Row(
               children: [

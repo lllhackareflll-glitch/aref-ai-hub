@@ -85,8 +85,12 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: LoadingPage()));
     expect(find.text('T U R K   B O T'), findsOneWidget);
     expect(find.text('(aref)'), findsOneWidget);
-    expect(find.text('Loading ...'), findsOneWidget);
+    expect(find.textContaining('Loading'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+    final center = tester.getCenter(find.text('T U R K   B O T'));
+    expect(center.dx, closeTo(400, 1)); // exact horizontal centre
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('Loading.'), findsOneWidget);
   });
 
   testWidgets('switch theme colors: green on, red off', (tester) async {

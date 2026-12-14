@@ -295,21 +295,35 @@ class SecretaryService {
     return '''
 (() => {
   const sender = $s;
+  const norm = v => (v || '').replace(/[ي]/g,'ی').replace(/[ك]/g,'ک')
+    .replace(/[^\p{L}\p{N}]+/gu,' ').trim().toLowerCase();
+  const ns = norm(sender);
   const rows = document.querySelectorAll($rows);
-  let fallback = null;
+  const fuzzy = [];
   for (const row of rows) {
     const titled = row.querySelector('span[title]');
     const first = ((row.innerText || '').split('\\n')[0] || '').trim();
     const name = titled ? (titled.getAttribute('title') || '').trim() : first;
-    if (name === sender) {
+    const nn = norm(name);
+    if (nn === ns) {
       row.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
       row.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
       row.click();
       return 'clicked';
     }
-    if (!fallback && first === sender) fallback = row;
+    // 1.1.75: notification title vs chat name can differ
+    // («نگهبان ربات» vs «نگهبان VPN5G») — unique token-overlap
+    // match only; ambiguous = never open a wrong chat.
+    const toks = ns.split(' ').filter(t => t.length > 2);
+    if (toks.length && toks.some(t => nn.split(' ').includes(t))) {
+      fuzzy.push(row);
+    }
   }
-  if (fallback) { fallback.click(); return 'clicked'; }
+  if (fuzzy.length === 1) {
+    fuzzy[0].dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+    fuzzy[0].click();
+    return 'clicked';
+  }
   return 'notfound';
 })()
 ''';
@@ -323,7 +337,13 @@ class SecretaryService {
   const hdr = document.querySelector('#main header span[title], #main header span[dir="auto"], .chat-info .peer-title, .topbar .peer-title, header [class*="title" i]');
   const t = hdr ? ((hdr.getAttribute && hdr.getAttribute('title')) || hdr.innerText || '').trim() : '';
   if (!t) return 'unknown';
-  return t.includes(sender) || sender.includes(t) ? 'ok' : 'mismatch:' + t;
+  const norm = v => (v || '').replace(/[ي]/g,'ی').replace(/[ك]/g,'ک')
+    .replace(/[^\p{L}\p{N}]+/gu,' ').trim().toLowerCase();
+  const nt = norm(t), ns = norm(sender);
+  if (nt.includes(ns) || ns.includes(nt)) return 'ok';
+  const toks = ns.split(' ').filter(x => x.length > 2);
+  if (toks.some(x => nt.split(' ').includes(x))) return 'ok';
+  return 'mismatch:' + t;
 })()
 ''';
   }
@@ -399,6 +419,37 @@ class SecretaryService {
       m[accountId] = '${DateTime.now().toIso8601String()} $outcome';
       await _storage.write(key: _diagKey, value: jsonEncode(m));
     } catch (_) {}
+  }
+
+  /// Human Persian status for UI: «۱۵:۴۵ — پاسخ ارسال شد»,
+  /// no ISO timestamps or debug parentheticals (1.1.75).
+  static String humanOutcome(String raw) {
+    var text = raw.trim();
+    var time = '';
+    final m = RegExp(r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})[^ ]*\s+')
+        .firstMatch(text);
+    if (m != null) {
+      final dt = DateTime.tryParse(m.group(1)!);
+      if (dt != null) {
+        String fa(int v) => v.toString().padLeft(2, '0')
+            .replaceAllMapped(RegExp(r'\d'),
+                (x) => '۰۱۲۳۴۵۶۷۸۹'[int.parse(x.group(0)!)]);
+        time = '${fa(dt.hour)}:${fa(dt.minute)} — ';
+      }
+      text = text.substring(m.end);
+    }
+    text = text
+        .replaceAll(RegExp(r'\s*\([^)]*(clicked|mismatch|res=|verify)[^)]*\)'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (text.contains('ارسال:') || text.contains('sent')) {
+      text = 'پاسخ منشی ارسال شد';
+    } else if (text.contains('باز/تأیید نشد')) {
+      text = 'چت مخاطب پیدا نشد، پاسخی ارسال نشد';
+    } else if (text.contains('فعال نشد')) {
+      text = 'پیام جدیدی برای پاسخ نبود';
+    }
+    return '$time$text';
   }
 
   static Future<Map<String, String>> outcomes() async {
