@@ -5,6 +5,7 @@ import 'package:aref_ai_hub/widgets/responsive_grid.dart';
 import 'package:flutter/material.dart';
 import 'package:aref_ai_hub/screens/home_overlay_screen.dart';
 import 'package:aref_ai_hub/widgets/main_menu_nav.dart';
+import 'package:aref_ai_hub/services/secretary_service.dart';
 
 /// 1.1.72: notification direction (Aref device video
 /// 2026-12-14 04:45 — own «چیزی برام نیومده» notified,
@@ -205,6 +206,54 @@ void main() {
       expect(find.text('منوی اصلی'), findsOneWidget);
       expect(find.byIcon(Icons.home), findsNothing);
       expect(reset, isTrue);
+    });
+
+    test('secretary triggers on real incoming, never on own', () {
+      // Real incoming: badge rise, sender != own, clean set.
+      const incoming = UnreadProbe(
+        badgeCount: 1,
+        unreadName: 'نگهبان VPN5G',
+        unreadText: 'سلام، تست منشی',
+        lastOwnText: 'چیزی برام نیومده',
+        ownPreviewText: 'چیزی برام نیومده',
+      );
+      final cleanIn = cleanMessageNotification(incoming);
+      for (final slug in ['whatsapp', 'telegram', 'rubika', 'instagram']) {
+        expect(
+            SecretaryService.shouldTrigger(
+                slug: slug, enabled: true, clean: cleanIn),
+            isTrue,
+            reason: slug);
+      }
+      // Own outgoing: clean is null -> never triggers.
+      const own = UnreadProbe(
+        badgeCount: 1,
+        unreadName: 'ai Meta Face Or Insta',
+        unreadText: 'چیزی برام نیومده',
+        lastOwnText: 'چیزی برام نیومده',
+        ownPreviewText: 'چیزی برام نیومده',
+      );
+      expect(cleanMessageNotification(own), isNull);
+      expect(
+          SecretaryService.shouldTrigger(
+              slug: 'whatsapp',
+              enabled: true,
+              clean: cleanMessageNotification(own)),
+          isFalse);
+      // Held / off / unsupported never trigger.
+      const held = CleanNotification('طاها', 'شماره کارت را بفرست');
+      expect(
+          SecretaryService.triggerReason(
+              slug: 'whatsapp', enabled: true, clean: held),
+          'held-sensitive');
+      expect(
+          SecretaryService.triggerReason(
+              slug: 'whatsapp', enabled: false, clean: cleanIn),
+          'secretary-off');
+      expect(
+          SecretaryService.triggerReason(
+              slug: 'gmail', enabled: true, clean: cleanIn),
+          'unsupported-web');
     });
 
     test('signature fallback parses name|preview|badge', () {

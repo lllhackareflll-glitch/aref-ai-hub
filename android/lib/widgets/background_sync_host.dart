@@ -668,21 +668,16 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                 // fires on proven incoming), held topics skip.
                 unawaited(() async {
                   try {
-                    if (!SecretaryService.isSupported(
-                        view.account.providerSlug)) {
-                      return;
-                    }
                     final sec = await SecretaryService.forAccount(
                         view.account.id);
-                    if (!sec.enabled) {
+                    final trigger = SecretaryService.triggerReason(
+                      slug: view.account.providerSlug,
+                      enabled: sec.enabled,
+                      clean: clean,
+                    );
+                    if (trigger != 'incoming') {
                       await SecretaryService.logOutcome(
-                          view.account.id, 'منشی خاموش است');
-                      return;
-                    }
-                    if (SecretaryService.shouldHold(clean.body)) {
-                      await SecretaryService.logOutcome(
-                          view.account.id,
-                          'پیام حساس نگه داشته شد، پاسخ داده نشد');
+                          view.account.id, 'منشی فعال نشد: $trigger');
                       return;
                     }
                     final history = (await ThreadStore()
@@ -716,10 +711,12 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                         .runJavaScriptReturningResult(
                             SecretaryService.verifyHeaderJs(
                                 clean.title));
-                    if ('$hdr'.contains('mismatch')) {
+                    if ('$hdr'.contains('mismatch') ||
+                        ('$clicked'.contains('notfound') &&
+                            !'$hdr'.contains('ok'))) {
                       await SecretaryService.logOutcome(
                           view.account.id,
-                          'چت اشتباه باز شد، ارسال نشد ($hdr)');
+                          'چت فرستنده باز/تأیید نشد، ارسال نشد (clicked=$clicked hdr=$hdr)');
                       return;
                     }
                     // Register BEFORE sending: secretary reply

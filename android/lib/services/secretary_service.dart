@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import 'unread_detector.dart';
+
 /// Per-web secretary (منشی, 1.1.70, Aref confirmed): when the
 /// user enables it for a web/account, incoming messages in
 /// that web are auto-answered per the user's own instructions
@@ -204,6 +206,34 @@ class SecretaryService {
     }
     return null;
   }
+
+  /// Secretary trigger decision (1.1.72): reply ONLY to a
+  /// proven incoming message (clean notification from the
+  /// direction-fixed probe: badge rise / proven incoming
+  /// bubble, sender != own account, body != own-sent text).
+  /// Own outgoing never triggers (clean is null for own),
+  /// held topics never trigger, unsupported webs and a
+  /// disabled secretary never trigger. Returns the reason
+  /// for diagnostics; trigger == (reason == 'incoming').
+  static String triggerReason({
+    required String slug,
+    required bool enabled,
+    required CleanNotification? clean,
+  }) {
+    if (!isSupported(slug)) return 'unsupported-web';
+    if (!enabled) return 'secretary-off';
+    if (clean == null) return 'not-proven-incoming';
+    if (shouldHold(clean.body)) return 'held-sensitive';
+    return 'incoming';
+  }
+
+  static bool shouldTrigger({
+    required String slug,
+    required bool enabled,
+    required CleanNotification? clean,
+  }) =>
+      triggerReason(slug: slug, enabled: enabled, clean: clean) ==
+      'incoming';
 
   /// Webs where secretary DOM send is implemented (1.1.71).
   /// Gmail excluded honestly: email reply flow is different

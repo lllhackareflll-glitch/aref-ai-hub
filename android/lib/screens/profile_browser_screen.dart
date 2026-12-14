@@ -1437,11 +1437,16 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
             // Secretary in foreground too (1.1.71).
             unawaited(() async {
               try {
-                if (!SecretaryService.isSupported(slug)) return;
                 final sec = await SecretaryService.forAccount(
                     widget.account.id);
-                if (!sec.enabled ||
-                    SecretaryService.shouldHold(clean.body)) {
+                final trigger = SecretaryService.triggerReason(
+                  slug: slug,
+                  enabled: sec.enabled,
+                  clean: clean,
+                );
+                if (trigger != 'incoming') {
+                  await SecretaryService.logOutcome(
+                      widget.account.id, 'منشی فعال نشد: $trigger');
                   return;
                 }
                 final reply = await SecretaryService.generateReply(
@@ -1457,6 +1462,14 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                         slug: slug));
                 await Future<void>.delayed(
                     const Duration(milliseconds: 1500));
+                final hdr = await controller
+                    .runJavaScriptReturningResult(
+                        SecretaryService.verifyHeaderJs(clean.title));
+                if ('$hdr'.contains('mismatch')) {
+                  await SecretaryService.logOutcome(widget.account.id,
+                      'چت اشتباه باز شد، ارسال نشد ($hdr)');
+                  return;
+                }
                 final res = await controller
                     .runJavaScriptReturningResult(
                         SecretaryService.typeAndSendJs(reply,
