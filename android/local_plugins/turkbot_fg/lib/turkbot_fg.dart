@@ -89,6 +89,18 @@ class TurkbotFg {
     }
   }
 
+  /// Minimize to background (moveTaskToBack): process, FGS
+  /// and background sync stay alive. Back at home must never
+  /// kill the app (Aref 15:46).
+  static Future<bool> moveToBack() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('moveToBack') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> stop() async {
     if (!Platform.isAndroid) return false;
     try {

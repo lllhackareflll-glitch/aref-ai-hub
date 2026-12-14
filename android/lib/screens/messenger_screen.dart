@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:turkbot_fg/turkbot_fg.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -1049,7 +1050,9 @@ class _MessengerScreenState extends State<MessengerScreen>
                   _showHome = prev == NarrowView.dashboard;
                 });
               } else if (!await Navigator.of(context).maybePop()) {
-                await SystemNavigator.pop();
+                // 1.1.75: back at home minimizes, never kills
+                // (sync/notifications stay alive).
+                await TurkbotFg.moveToBack();
               }
             },
             child: const Padding(
@@ -4236,7 +4239,21 @@ class _MessengerScreenState extends State<MessengerScreen>
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 700;
-    return Directionality(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final prev = _navHistory.back();
+        if (prev != null) {
+          setState(() {
+            _showChats = prev == NarrowView.chats;
+            _showHome = prev == NarrowView.dashboard;
+          });
+        } else {
+          await TurkbotFg.moveToBack();
+        }
+      },
+      child: Directionality(
       textDirection: TextDirection.rtl,
       child: MediaQuery(
         data: MediaQuery.of(context).copyWith(
@@ -4292,6 +4309,7 @@ class _MessengerScreenState extends State<MessengerScreen>
             ),
           ),
         ),
+      ),
       ),
     );
   }

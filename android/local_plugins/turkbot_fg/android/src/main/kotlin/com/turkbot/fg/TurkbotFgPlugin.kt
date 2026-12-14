@@ -75,6 +75,9 @@ class TurkbotFgPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Activity
                 TurkBotForegroundService.stopBackgroundEngine()
                 result.success(true)
             }
+            "moveToBack" -> {
+                result.success(activity?.moveTaskToBack(true) ?: false)
+            }
             "stop" -> {
                 try {
                     context.stopService(Intent(context, TurkBotForegroundService::class.java))
