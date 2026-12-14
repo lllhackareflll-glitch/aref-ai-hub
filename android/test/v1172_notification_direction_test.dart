@@ -1,0 +1,142 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:aref_ai_hub/services/unread_detector.dart';
+
+/// 1.1.72: notification direction (Aref device video
+/// 2026-12-14 04:45 — own «چیزی برام نیومده» notified,
+/// incoming silent). Probe JS now scopes badge rows to the
+/// chat-list pane (nav/filter badges + row-climbing grabbed
+/// the top row's own preview), signature carries verified
+/// non-own unread rows only, and lastOwn/ownPreview texts
+/// suppress any own-sent candidate body.
+void main() {
+  group('1.1.72 notification direction', () {
+    test('own-send preview change, no badge rise -> no notify', () {
+      // Before own send: 1 unread elsewhere, signature is
+      // that verified unread row. After own send: top-row
+      // preview changed to own text, but signature/count
+      // are unchanged (own row never enters signature).
+      const prev = UnreadProbe(
+        badgeCount: 1,
+        unreadSignature: 'نگهبان VPN5G|تست قبلی|1',
+        unreadName: 'نگهبان VPN5G',
+        unreadText: 'تست قبلی',
+      );
+      const cur = UnreadProbe(
+        badgeCount: 1,
+        unreadSignature: 'نگهبان VPN5G|تست قبلی|1',
+        unreadName: 'نگهبان VPN5G',
+        unreadText: 'تست قبلی',
+        lastOwnText: 'چیزی برام نیومده',
+        ownPreviewText: 'چیزی برام نیومده',
+      );
+      expect(evaluateUnread(prev, cur).notify, isFalse);
+    });
+
+    test('own send with zero unread -> no notify, no clean body', () {
+      const prev = UnreadProbe();
+      const cur = UnreadProbe(
+        lastOwnText: 'چیزی برام نیومده',
+        ownPreviewText: 'چیزی برام نیومده',
+      );
+      expect(evaluateUnread(prev, cur).notify, isFalse);
+      expect(cleanMessageNotification(cur), isNull);
+    });
+
+    test('badge rise + new incoming preview -> notify sender+text', () {
+      const prev = UnreadProbe(
+        lastOwnText: 'چیزی برام نیومده',
+        ownPreviewText: 'چیزی برام نیومده',
+      );
+      const cur = UnreadProbe(
+        badgeCount: 1,
+        unreadSignature: 'نگهبان VPN5G|تست پیام ورودی|1',
+        unreadName: 'نگهبان VPN5G',
+        unreadText: 'تست پیام ورودی',
+        lastOwnText: 'چیزی برام نیومده',
+        ownPreviewText: 'چیزی برام نیومده',
+      );
+      final d = evaluateUnread(prev, cur);
+      expect(d.notify, isTrue);
+      expect(d.reason, 'count-increase');
+      final clean = cleanMessageNotification(cur);
+      expect(clean!.title, 'نگهبان VPN5G');
+      expect(clean.body, 'تست پیام ورودی');
+    });
+
+    test('badge rise + own-marked preview -> no notification body', () {
+      // Preview extraction landed on own text (no شما:
+      // prefix in Persian 1:1 list): suppressed by
+      // lastOwn/ownPreview equality, never notified.
+      const cur = UnreadProbe(
+        badgeCount: 1,
+        unreadName: 'ai Meta Face Or Insta',
+        unreadText: 'چیزی برام نیومده',
+        lastOwnText: 'چیزی برام نیومده',
+        ownPreviewText: 'چیزی برام نیومده',
+      );
+      expect(cleanMessageNotification(cur), isNull);
+      const prefixed = UnreadProbe(
+        badgeCount: 1,
+        unreadName: 'ai Meta Face Or Insta',
+        unreadText: 'شما: چیزی برام نیومده',
+      );
+      expect(cleanMessageNotification(prefixed), isNull);
+    });
+
+    test('incoming while chat open (instant-read) -> notify', () {
+      const prev = UnreadProbe(
+        chatHeader: 'نگهبان VPN5G',
+        incomingProven: true,
+        lastIncoming: '[04:40, 14/12/2026] نگهبان VPN5G: |سلام',
+        incomingSender: 'نگهبان VPN5G',
+        incomingText: 'سلام',
+        lastOwnText: 'چیزی برام نیومده',
+      );
+      const cur = UnreadProbe(
+        chatHeader: 'نگهبان VPN5G',
+        incomingProven: true,
+        lastIncoming: '[04:46, 14/12/2026] نگهبان VPN5G: |پیام جدید تست',
+        incomingSender: 'نگهبان VPN5G',
+        incomingText: 'پیام جدید تست',
+        lastOwnText: 'چیزی برام نیومده',
+      );
+      final d = evaluateUnread(prev, cur);
+      expect(d.notify, isTrue);
+      expect(d.reason, 'incoming-bubble-change');
+      final clean = cleanMessageNotification(cur);
+      expect(clean!.title, 'نگهبان VPN5G');
+      expect(clean.body, 'پیام جدید تست');
+    });
+
+    test('own bubble misread as incoming text -> suppressed', () {
+      const cur = UnreadProbe(
+        chatHeader: 'ai Meta Face Or Insta',
+        incomingProven: true,
+        lastIncoming: '[04:44, 14/12/2026] عارف: |چیزی برام نیومده',
+        incomingSender: 'عارف',
+        incomingText: 'چیزی برام نیومده',
+        lastOwnText: 'چیزی برام نیومده',
+      );
+      expect(cleanMessageNotification(cur), isNull);
+    });
+
+    test('probe JS: pane-scoped badges, no row climbing', () {
+      expect(unreadProbeJs, contains('badgeScope'));
+      expect(unreadProbeJs, contains('pane.contains(row)'));
+      expect(unreadProbeJs, contains('status-dblcheck'));
+      expect(unreadProbeJs, contains('ownPreview'));
+      expect(unreadProbeJs, isNot(contains('up < 8')));
+    });
+
+    test('signature fallback parses name|preview|badge', () {
+      const cur = UnreadProbe(
+        badgeCount: 2,
+        unreadSignature: 'طاها|سلام خوبی|2',
+        lastOwnText: 'چیزی برام نیومده',
+      );
+      final clean = cleanMessageNotification(cur);
+      expect(clean!.title, 'طاها');
+      expect(clean.body, 'سلام خوبی');
+    });
+  });
+}

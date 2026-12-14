@@ -81,6 +81,17 @@ class UnreadProbe {
   final String unreadName;
   final String unreadText;
 
+  /// Last PROVEN outgoing bubble text in the open chat and
+  /// the top chat-list row's preview when that preview is
+  /// own-sent (1.1.72). Aref 04:45 live: notification body
+  /// was his OWN «چیزی برام نیومده». Persian WhatsApp Web
+  /// list preview for an own message has NO «شما:» prefix
+  /// in 1:1 chats — only a check icon — so text alone
+  /// cannot prove direction. Any candidate body equal to
+  /// a known own-sent text is suppressed, never notified.
+  final String lastOwnText;
+  final String ownPreviewText;
+
   const UnreadProbe({
     this.title = '',
     this.titleCount = 0,
@@ -99,6 +110,8 @@ class UnreadProbe {
     this.incomingText = '',
     this.unreadName = '',
     this.unreadText = '',
+    this.lastOwnText = '',
+    this.ownPreviewText = '',
   });
 
   /// Persisted catch-up signature: unread rows + last incoming
@@ -135,6 +148,8 @@ class UnreadProbe {
       incomingText: '${j['inText'] ?? ''}',
       unreadName: '${j['unreadName'] ?? ''}',
       unreadText: '${j['unreadText'] ?? ''}',
+      lastOwnText: '${j['lastOwn'] ?? ''}',
+      ownPreviewText: '${j['ownPreview'] ?? ''}',
     );
   }
 
@@ -280,6 +295,12 @@ class CleanNotification {
 
 CleanNotification? cleanMessageNotification(UnreadProbe probe) {
   String clean(String v) => v.replaceAll(RegExp(r'\s+'), ' ').trim();
+  // 1.1.72 own-sent suppression: a candidate body identical
+  // to the last proven outgoing bubble / own list preview
+  // is Aref's own message, whatever path produced it.
+  final ownTexts = {clean(probe.lastOwnText), clean(probe.ownPreviewText)}
+    ..remove('');
+  bool isOwn(String v) => ownTexts.contains(clean(v));
   // Unread-badge path: badge itself proves incoming unread;
   // probe blanked own-prefixed previews.
   var unreadText = clean(probe.unreadText);
@@ -287,7 +308,7 @@ CleanNotification? cleanMessageNotification(UnreadProbe probe) {
       RegExp(r'^[✓✔]{1,2}\s').hasMatch(unreadText)) {
     unreadText = '';
   }
-  if (probe.count > 0 && unreadText.isNotEmpty) {
+  if (probe.count > 0 && unreadText.isNotEmpty && !isOwn(unreadText)) {
     final name = clean(probe.unreadName);
     return CleanNotification(name.isEmpty ? 'پیام جدید' : name, unreadText);
   }
@@ -297,6 +318,19 @@ CleanNotification? cleanMessageNotification(UnreadProbe probe) {
   // suppressing the notification entirely (00:39 failure:
   // count rose, clean==null, signature saved, lost forever).
   if (probe.count > 0 && probe.unreadSignature.isNotEmpty) {
+    // 1.1.72 signature format: name|preview|badge per row
+    // (verified non-own unread rows only, no time).
+    final parts = probe.unreadSignature.split(' | ').first.split('|');
+    if (parts.length >= 2) {
+      final name = clean(parts[0]);
+      var text = clean(parts[1]);
+      if (RegExp(r'^(you|شما)\s*:', caseSensitive: false).hasMatch(text)) {
+        text = '';
+      }
+      if (text.isNotEmpty && !isOwn(text)) {
+        return CleanNotification(name.isEmpty ? 'پیام جدید' : name, text);
+      }
+    }
     final sig = clean(probe.unreadSignature.split('|').first);
     final m = RegExp(r'^(.+?)\s+\d{1,2}:\d{2}\s+(.+?)(?:\s+\d{1,3})?$')
         .firstMatch(sig);
@@ -304,14 +338,14 @@ CleanNotification? cleanMessageNotification(UnreadProbe probe) {
       final name = clean(m.group(1)!);
       var text = clean(m.group(2)!);
       if (RegExp(r'^(you|شما)\s*:', caseSensitive: false).hasMatch(text)) text = '';
-      if (text.isNotEmpty) {
+      if (text.isNotEmpty && !isOwn(text)) {
         return CleanNotification(name.isEmpty ? 'پیام جدید' : name, text);
       }
     }
   }
   // Open-chat bubble path: only with hard incoming proof.
   final inText = clean(probe.incomingText);
-  if (probe.incomingProven && inText.isNotEmpty) {
+  if (probe.incomingProven && inText.isNotEmpty && !isOwn(inText)) {
     var name = clean(probe.incomingSender);
     if (name.isEmpty) name = clean(probe.chatHeader);
     return CleanNotification(name.isEmpty ? 'پیام جدید' : name, inText);
@@ -357,7 +391,93 @@ const unreadProbeJs = r'''
     var errorPage = /^(chrome-error|about:neterror)/.test(location.href) ||
       /ERR_[A-Z_]+|checking the (connection|proxy)|proxy and the firewall|site can.t be reached|can.t reach this page|no internet|you.re offline|dns_probe|err_internet_disconnected|err_name_not_resolved|err_connection/i.test(title + ' ' + bodyText.slice(0, 400));
     var badges = 0; var sigParts = []; var unreadName = ''; var unreadText = '';
-    var els = document.querySelectorAll('span[aria-label]');
+    var ownPreviewText = '';
+    // 1.1.72 ROOT FIX (Aref 04:45: own «چیزی برام نیومده»
+    // notified, incoming silent). Two defects combined:
+    // (a) badge spans were searched document-wide, so nav
+    // rail / filter-chip unread badges matched, and the
+    // row-climb (up to 8 parents) landed on a container
+    // whose first lines are the TOP chat row — name +
+    // Aref's own preview. That container text also entered
+    // the signature, so his own send changed the signature
+    // and fired 'unread-signature-change' with his own text
+    // as body, while the real unread row was never parsed
+    // (unreadText already set from the wrong row).
+    // (b) Persian WhatsApp Web 1:1 list preview for an own
+    // message has NO «شما:» prefix — only a check icon,
+    // whose data-icon name varies by build.
+    // Fix: badge rows ONLY inside the chat-list pane, row
+    // = the cell itself (never climb), signature only from
+    // verified non-own unread rows (name|preview|badge, no
+    // time), expanded own-icon detection, and lastOwn /
+    // ownPreview texts returned for Dart-side suppression.
+    var pane = document.querySelector(
+      '#pane-side, [data-testid="chat-list"], .chat-list, .dialogs, .chatlist');
+    function isOwnPreviewRow(row) {
+      if (row.querySelector(
+        '[data-icon="msg-check"], [data-icon="msg-dblcheck"], [data-icon="msg-time"],' +
+        '[data-testid="msg-check"], [data-testid="msg-dblcheck"],' +
+        '[data-icon="status-check"], [data-icon="status-dblcheck"], [data-icon="status-time"],' +
+        '[data-icon="dblcheck"], [data-icon="check"], [data-icon="time"]')) return true;
+      var labelled = row.querySelectorAll('[aria-label]');
+      for (var li = 0; li < labelled.length; li++) {
+        var al = (labelled[li].getAttribute('aria-label') || '').trim();
+        if (/^(read|delivered|sent|خوانده شد|تحویل داده شد|ارسال شد)$/i.test(al)) return true;
+      }
+      return false;
+    }
+    function rowNamePreview(row) {
+      var lines = (row.innerText || '').split('\n')
+        .map(function(x){ return x.replace(/\s+/g,' ').trim(); })
+        .filter(function(x){ return x.length > 0; });
+      if (lines.length < 2) return null;
+      var titled = row.querySelectorAll('span[title]');
+      var name = (titled.length > 0
+          ? (titled[0].getAttribute('title') || lines[0])
+          : lines[0]).slice(0, 80);
+      var text = (titled.length > 1
+          ? (titled[1].getAttribute('title') || '')
+          : '').replace(/\s+/g, ' ').trim();
+      if (!text || /^\d{1,2}:\d{2}$/.test(text)) {
+        text = lines.slice(1)
+          .filter(function(x){ return !/^\d{1,2}:\d{2}$/.test(x) && !/^\d{1,3}$/.test(x); })
+          .join(' ').trim();
+      }
+      text = text.replace(/\b\d{1,2}:\d{2}\b/g, '')
+        .replace(/\s+\d{1,3}$/, '').trim().slice(0, 200);
+      return {name: name, text: text};
+    }
+    function noteBadgeRow(row, n) {
+      if (!row) return;
+      var np = rowNamePreview(row);
+      if (!np) return;
+      if (isOwnPreviewRow(row) ||
+          /^(you|شما)\s*:/i.test(np.text) ||
+          /^[✓✔]{1,2}\s/.test(np.text)) {
+        // Own-sent preview: record for suppression, NEVER
+        // signature / notification body.
+        if (np.text && !ownPreviewText) {
+          ownPreviewText = np.text.replace(/^(you|شما)\s*:\s*/i, '');
+        }
+        return;
+      }
+      if (np.text) {
+        var part = np.name + '|' + np.text + '|' + n;
+        if (sigParts.indexOf(part) < 0) sigParts.push(part);
+        if (!unreadText) { unreadName = np.name; unreadText = np.text; }
+      }
+    }
+    function badgeRowOf(el) {
+      var row = el.closest('[data-testid="cell-frame-container"]');
+      if (row) return row;
+      row = el.closest('[role="listitem"], [role="row"]');
+      // A listitem outside the chat pane is nav/filter UI,
+      // never a chat row — reject it (1.1.72 root cause).
+      if (row && pane && !pane.contains(row)) return null;
+      return row;
+    }
+    var badgeScope = pane || document;
+    var els = badgeScope.querySelectorAll('span[aria-label]');
     for (var i = 0; i < els.length; i++) {
       var label = (els[i].getAttribute('aria-label') || '')
         .replace(/[۰-۹]/g, function(d){ return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d); })
@@ -366,95 +486,29 @@ const unreadProbeJs = r'''
               label.match(/(unread|خوانده‌نشده)[^\d]*(\d+)/i);
       if (m) {
         var n = parseInt(m[1].match(/\d+/) ? m[1] : m[2], 10);
-        if (!isNaN(n)) {
+        if (!isNaN(n) && n > 0) {
           badges += n;
-          var row = els[i].closest('[role="listitem"], [role="row"], [data-testid="cell-frame-container"]') || els[i];
-          if (row === els[i]) {
-            for (var up = 0; up < 8 && row.parentElement; up++) {
-              row = row.parentElement;
-              var rl = (row.innerText || '').split('\n').filter(function(x){ return x.trim(); });
-              if (rl.length >= 2 && rl.length <= 6) break;
-            }
-          }
-          var ownRow = !!row.querySelector('[data-icon="msg-check"], [data-icon="msg-dblcheck"], [data-icon="msg-time"], [data-testid="msg-check"], [data-testid="msg-dblcheck"], [data-icon="status-check"], [data-icon="status-dblcheck"]');
-          var t = (row.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
-          if (t && !ownRow && sigParts.indexOf(t) < 0) sigParts.push(t);
-          if (!unreadText) {
-            var lines = (row.innerText || '').split('\n')
-              .map(function(x){ return x.replace(/\s+/g,' ').trim(); })
-              .filter(function(x){ return x.length > 0; });
-            if (lines.length >= 2) {
-              // Real name/preview from titled spans when present
-              // (WhatsApp chat row: name span[title], preview
-              // span[title] in second line) — line order alone
-              // mis-parsed on RTL/Persian UI (1.1.70).
-              var titled = row.querySelectorAll('span[title]');
-              var candName = (titled.length > 0
-                  ? (titled[0].getAttribute('title') || lines[0])
-                  : lines[0]).slice(0, 80);
-              var candText = (titled.length > 1
-                  ? (titled[1].getAttribute('title') || '')
-                  : '')
-                .replace(/\s+/g, ' ').trim();
-              // 1.1.71: titled[1] is often empty/time-only on
-              // RTL UI — fall back to row lines (skipping the
-              // name line and pure time/badge lines).
-              if (!candText || /^\d{1,2}:\d{2}$/.test(candText)) {
-                candText = lines.slice(1)
-                  .filter(function(x){ return !/^\d{1,2}:\d{2}$/.test(x) && !/^\d{1,3}$/.test(x); })
-                  .join(' ').trim();
-              }
-              candText = candText
-                .replace(/\b\d{1,2}:\d{2}\b/g, '')
-                .replace(/\s+\d{1,3}$/, '').trim().slice(0, 200);
-              if (ownRow) candText = '';
-              // Own-prefixed preview = own sent text: never
-              // use it as notification body (1.1.69).
-              if (/^(you|شما)\s*:/i.test(candText) ||
-                  /^[✓✔]{1,2}\s/.test(candText)) {
-                candText = '';
-              }
-              if (candText) { unreadName = candName; unreadText = candText; }
-            }
-          }
+          noteBadgeRow(badgeRowOf(els[i]), n);
         }
       }
     }
-    // Broader badge pass: WhatsApp also renders unread counts
-    // in dedicated icon spans without the aria-label wording.
+    // Icon-only unread counts (no aria-label wording).
     if (badges === 0) {
-      var icons = document.querySelectorAll(
+      var icons = badgeScope.querySelectorAll(
         '[data-testid="icon-unread-count"], [data-icon="unread-count"]');
       for (var k = 0; k < icons.length; k++) {
         var num = parseInt((icons[k].innerText || '').trim(), 10);
         if (!isNaN(num) && num > 0) {
           badges += num;
-          // 1.1.70: icon-only badge must still yield name +
-          // preview, else clean notification is null and the
-          // message is suppressed (00:39 failure).
-          if (!unreadText) {
-            var irow = icons[k].closest('[role="listitem"], [role="row"], [data-testid="cell-frame-container"]');
-            if (irow) {
-              var it = (irow.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
-              if (it && sigParts.indexOf(it) < 0) sigParts.push(it);
-              var ititled = irow.querySelectorAll('span[title]');
-              if (ititled.length > 0) {
-                unreadName = (ititled[0].getAttribute('title') || '').slice(0, 80);
-              }
-              if (ititled.length > 1) {
-                var ip = (ititled[1].getAttribute('title') || '')
-                  .replace(/\s+/g, ' ').trim().slice(0, 200);
-                if (!/^(you|شما)\s*:/i.test(ip)) unreadText = ip;
-              }
-            }
-          }
+          noteBadgeRow(badgeRowOf(icons[k]), num);
         }
       }
     }
-    // Generic badge fallback (Rubika/Slack/etc.): numeric
-    // elements whose class mentions unread/badge.
+    // Generic badge fallback (Rubika/Telegram/IG): numeric
+    // unread/badge elements, row = nearest list item only,
+    // never a climbed container.
     if (badges === 0) {
-      var gen = document.querySelectorAll(
+      var gen = badgeScope.querySelectorAll(
         '[class*="unread" i], [class*="badge" i]');
       for (var g = 0; g < gen.length && g < 40; g++) {
         var gt = (gen[g].innerText || '').trim();
@@ -462,31 +516,21 @@ const unreadProbeJs = r'''
           var gn = parseInt(gt, 10);
           if (!isNaN(gn) && gn > 0) {
             badges += gn;
-            // 1.1.71: generic rows (Rubika/Telegram/IG) must
-            // also yield name+preview+signature, else clean
-            // is null and notification/secretary retry forever.
-            var grow = gen[g];
-            for (var gu = 0; gu < 8 && grow.parentElement; gu++) {
-              grow = grow.parentElement;
-              var gl = (grow.innerText || '').split('\n')
-                .map(function(x){ return x.replace(/\s+/g,' ').trim(); })
-                .filter(function(x){ return x.length > 0; });
-              if (gl.length >= 2 && gl.length <= 8) {
-                var gt2 = gl.join(' ').slice(0, 160);
-                if (sigParts.indexOf(gt2) < 0) sigParts.push(gt2);
-                if (!unreadText) {
-                  var gtext = gl.slice(1)
-                    .filter(function(x){ return !/^\d{1,2}:\d{2}$/.test(x) && !/^\d{1,3}$/.test(x); })
-                    .join(' ').trim().slice(0, 200);
-                  if (gtext && !/^(you|شما)\s*:/i.test(gtext)) {
-                    unreadName = gl[0].slice(0, 80);
-                    unreadText = gtext;
-                  }
-                }
-                break;
-              }
-            }
+            noteBadgeRow(
+              gen[g].closest('[role="listitem"], [role="row"], li, [data-testid="cell-frame-container"]'),
+              gn);
           }
+        }
+      }
+    }
+    // Top chat row own preview (suppression evidence even
+    // when that chat has no badge — the usual own-send case).
+    if (pane && !ownPreviewText) {
+      var topRow = pane.querySelector('[data-testid="cell-frame-container"]');
+      if (topRow && isOwnPreviewRow(topRow)) {
+        var tnp = rowNamePreview(topRow);
+        if (tnp && tnp.text) {
+          ownPreviewText = tnp.text.replace(/^(you|شما)\s*:\s*/i, '');
         }
       }
     }
@@ -512,7 +556,7 @@ const unreadProbeJs = r'''
       // «منتظرم» on 2026-12-13 23:45 — removed, no fallback.
       var cands = document.querySelectorAll(
         '#main [data-id], #main .message-in, #main .message-out, .message.is-in, .message.is-out, .bubble.is-in, .bubble.is-out');
-      var row = null;
+      var row = null; var ownRowEl = null;
       for (var ci = 0; ci < cands.length; ci++) {
         var el = cands[ci];
         var did = el.getAttribute('data-id') || '';
@@ -521,7 +565,7 @@ const unreadProbeJs = r'''
         var isOut = did.indexOf('true_') === 0 ||
           /(^|\s)(message-out|is-out)(\s|$)/.test(cls) ||
           !!el.querySelector('[data-icon="tail-out"]');
-        if (isOut) continue;
+        if (isOut) { ownRowEl = el; continue; }
         var isIn = did.indexOf('false_') === 0 ||
           /(^|\s)(message-in|is-in)(\s|$)/.test(cls) ||
           !!el.querySelector('[data-icon="tail-in"]');
@@ -541,12 +585,21 @@ const unreadProbeJs = r'''
         }
       }
     } catch (e2) {}
+    var lastOwn = '';
+    try {
+      if (typeof ownRowEl !== 'undefined' && ownRowEl) {
+        var ownTxtEl = ownRowEl.querySelector('span.selectable-text, .translatable-message, .message-text, .text-content');
+        lastOwn = ((ownTxtEl && ownTxtEl.innerText) || '')
+          .replace(/\s+/g, ' ').trim().slice(0, 200);
+      }
+    } catch (e3) {}
     return JSON.stringify({title: title, badges: badges,
       sig: sigParts.slice(0, 5).join(' | '),
       conflict: conflict, loggedOut: loggedOut, loggedIn: loggedIn, errorPage: errorPage,
       lastIn: lastIn, header: header, inProven: inProven,
       inSender: inSender, inText: inText,
       unreadName: unreadName, unreadText: unreadText,
+      lastOwn: lastOwn, ownPreview: ownPreviewText,
       href: location.href, vis: document.visibilityState || ''});
   } catch (e) {
     return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false, errorPage: false, lastIn: '', header: '', href: location.href, vis: ''});
