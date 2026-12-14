@@ -405,12 +405,21 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
           final result = await FilePicker.platform.pickFiles(
             allowMultiple:
                 params.mode == WebViewFileSelectorMode.openMultiple,
+            withData: true,
           );
           if (result == null) return <String>[];
-          return result.files
-              .where((f) => f.path != null)
-              .map((f) => f.path!)
-              .toList();
+          final paths = <String>[];
+          for (final f in result.files) {
+            if (f.path != null) {
+              paths.add(f.path!);
+            } else if (f.bytes != null) {
+              final tmp = File(
+                  '${Directory.systemTemp.path}/turkbot_attach_${DateTime.now().microsecondsSinceEpoch}_${f.name}');
+              await tmp.writeAsBytes(f.bytes!);
+              paths.add(tmp.path);
+            }
+          }
+          return paths;
         });
       } catch (_) {}
       if (AgentAccount.needsDesktopUserAgent(

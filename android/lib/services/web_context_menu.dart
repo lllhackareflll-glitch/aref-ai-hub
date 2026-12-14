@@ -27,6 +27,13 @@ class WebContextMenu {
   document.addEventListener('contextmenu', function (e) {
     try {
       var el = e.target;
+      // 1.1.74: never suppress the native menu inside a
+      // compose field — long-press there is paste/select
+      // (clipboard + keyboard attach were dead).
+      var editable = el && el.closest
+        ? el.closest('[contenteditable="true"], textarea, input')
+        : null;
+      if (editable) return;
       var link = '';
       var img = '';
       var node = el;

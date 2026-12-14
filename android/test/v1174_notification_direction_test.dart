@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:aref_ai_hub/services/own_sent_registry.dart';
 import 'package:aref_ai_hub/services/unread_detector.dart';
 import 'package:aref_ai_hub/services/bg_sync_diagnostics.dart';
+import 'package:aref_ai_hub/services/nav_routing.dart';
+import 'package:aref_ai_hub/services/web_context_menu.dart';
 import 'package:aref_ai_hub/services/secretary_service.dart';
 import 'package:aref_ai_hub/services/web_notification_bridge.dart';
 
@@ -280,6 +282,32 @@ void main() {
       ]);
       expect(out.length, 1);
       expect(out.single.state, 'watching');
+    });
+  });
+
+  group('back history 06:27 x10', () {
+    for (var i = 0; i < 10; i++) {
+      test('run $i walks back, never loops, ends home/exit', () {
+        final h = NavHistory();
+        expect(h.current, NarrowView.dashboard);
+        expect(h.back(), isNull, reason: 'home back = exit, not chats');
+        h.visit(NarrowView.chats);
+        expect(h.back(), NarrowView.dashboard);
+        expect(h.back(), isNull, reason: 'no dashboard<->chats loop');
+        h.visit(NarrowView.chats);
+        h.visit(NarrowView.dashboard);
+        h.visit(NarrowView.chats);
+        // bounce entries collapse: depth stays small
+        expect(h.depth, lessThanOrEqualTo(3));
+        var steps = 0;
+        while (h.back() != null) { steps++; }
+        expect(steps, lessThanOrEqualTo(2));
+        expect(h.current, NarrowView.dashboard);
+      });
+    }
+    test('context menu never blocks paste in compose', () {
+      expect(WebContextMenu.js.contains('contenteditable'), isTrue);
+      expect(WebContextMenu.js.contains('if (editable) return'), isTrue);
     });
   });
 }

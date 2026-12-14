@@ -5,6 +5,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 1.1.74 voice/attach in webs: getUserMedia needs
+         MODIFY_AUDIO_SETTINGS; media pickers need these. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <!-- In-app auto-update (1.1.65): install the downloaded APK
          via the system package installer (one user tap). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

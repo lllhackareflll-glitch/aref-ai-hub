@@ -1009,12 +1009,25 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           allowMultiple:
               params.mode == WebViewFileSelectorMode.openMultiple,
           type: fileTypeForAccept(params.acceptTypes),
+          // 1.1.74: Android photo picker returns content
+          // URIs with path==null; filtering those out made
+          // attach silently cancel. Load bytes and
+          // materialize a temp file the WebView can read.
+          withData: true,
         );
         if (result == null) return <String>[];
-        return result.files
-            .where((f) => f.path != null)
-            .map((f) => f.path!)
-            .toList();
+        final paths = <String>[];
+        for (final f in result.files) {
+          if (f.path != null) {
+            paths.add(f.path!);
+          } else if (f.bytes != null) {
+            final tmp = File(
+                '${Directory.systemTemp.path}/turkbot_attach_${DateTime.now().microsecondsSinceEpoch}_${f.name}');
+            await tmp.writeAsBytes(f.bytes!);
+            paths.add(tmp.path);
+          }
+        }
+        return paths;
       } catch (_) {
         if (!mounted) return <String>[];
         final retry = await _showFilePickerError();

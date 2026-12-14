@@ -44,3 +44,35 @@ StatDestination statDestinationFor(String label) {
       return StatDestination.success;
   }
 }
+
+/// Back-history stack (1.1.74, Aref 06:27 video): back
+/// toggled dashboard <-> chats forever because the bottom
+/// «برگشت» at home (nothing to pop) switched TO chats and
+/// back at chats switched home. Now back walks the actual
+/// visited views one step at a time, never loops, and at
+/// home with empty history it exits (null).
+class NavHistory {
+  final List<NarrowView> _stack = [NarrowView.dashboard];
+  NarrowView get current => _stack.last;
+  int get depth => _stack.length;
+
+  /// Record a user navigation to [view]. Consecutive
+  /// duplicates and A->B->A bounce entries collapse.
+  void visit(NarrowView view) {
+    if (view == current) return;
+    if (_stack.length >= 2 && _stack[_stack.length - 2] == view) {
+      _stack.removeLast();
+      return;
+    }
+    _stack.add(view);
+    if (_stack.length > 20) _stack.removeAt(1);
+  }
+
+  /// One step back. Returns the view to show, or null at
+  /// home with nothing behind it (caller exits/pops route).
+  NarrowView? back() {
+    if (_stack.length <= 1) return null;
+    _stack.removeLast();
+    return current;
+  }
+}

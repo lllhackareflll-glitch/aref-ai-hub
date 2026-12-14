@@ -157,6 +157,7 @@ class _MessengerScreenState extends State<MessengerScreen>
   // build rendered _sidebar() — the OLD dashboard (Aref
   // 2026-12-14 00:18). See nav_routing.dart.
   bool _showChats = false;
+  final _navHistory = NavHistory();
   bool _initialLoading = true;
   bool _showHiddenAgents = false;
   final Set<String> _expandedSections = {
@@ -1018,6 +1019,7 @@ class _MessengerScreenState extends State<MessengerScreen>
         _showHome = true;
         _showChats = false;
       });
+      _navHistory.visit(NarrowView.dashboard);
     }
   }
 
@@ -1038,10 +1040,16 @@ class _MessengerScreenState extends State<MessengerScreen>
         children: [
           InkWell(
             onTap: () async {
-              if (_showChats) {
-                setState(() { _showChats = false; _showHome = true; });
+              // 1.1.74: walk visited history one step back,
+              // never dashboard<->chats loop; at home exit.
+              final prev = _navHistory.back();
+              if (prev != null) {
+                setState(() {
+                  _showChats = prev == NarrowView.chats;
+                  _showHome = prev == NarrowView.dashboard;
+                });
               } else if (!await Navigator.of(context).maybePop()) {
-                setState(() { _showChats = true; _showHome = false; });
+                await SystemNavigator.pop();
               }
             },
             child: const Padding(
@@ -1079,7 +1087,22 @@ class _MessengerScreenState extends State<MessengerScreen>
   /// / right-click shows all info/options (pin, lock, hide,
   /// edit, duplicate, copy id, delete).
   Widget _chatsView() {
-    final list = accounts.where((a) => !a.hidden && a.status != 'paused').toList();
+    _navHistory.visit(NarrowView.chats);
+    // 1.1.74: dedupe chat entries (روبیکا x3 in video) —
+    // one tile per real section (slug + normalized name),
+    // connected record wins.
+    final seen = <String, AgentAccount>{};
+    for (final a in accounts
+        .where((a) => !a.hidden && a.status != 'paused')) {
+      final key =
+          '${a.providerSlug}|${a.displayName.trim().toLowerCase()}';
+      final prev = seen[key];
+      if (prev == null ||
+          (prev.status != 'connected' && a.status == 'connected')) {
+        seen[key] = a;
+      }
+    }
+    final list = seen.values.toList();
     return Column(
       children: [
         Expanded(

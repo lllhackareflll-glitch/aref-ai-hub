@@ -197,8 +197,12 @@ class NotificationService {
     // entries forever (6-7 in the 06:17 video). Message
     // entries older than 24h are history, not new.
     final cutoff = DateTime.now().subtract(const Duration(hours: 24));
-    final kept =
-        items.where((n) => n.createdAt.isAfter(cutoff)).toList();
+    final seenKeys = <String>{};
+    final kept = items
+        .where((n) => n.createdAt.isAfter(cutoff))
+        .where((n) =>
+            seenKeys.add('${n.accountId}|${n.body.trim()}'))
+        .toList();
     if (kept.length != items.length) await _save(kept);
     return kept;
   }
