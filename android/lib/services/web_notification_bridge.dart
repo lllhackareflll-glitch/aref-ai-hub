@@ -43,6 +43,27 @@ class WebNotificationBridge {
   static bool isOwnSent(String accountId, String body) =>
       OwnSentRegistry.isOwn(accountId, body);
 
+  /// Rule 1 (06:21): chat Aref is currently looking at,
+  /// per account. Set by the foreground probe each tick,
+  /// cleared on dispose / app pause. Site notifications
+  /// for that exact chat are dropped while he is in it.
+  static final Map<String, String> _openChat = {};
+  static void setOpenChat(String accountId, String header) {
+    final h = header.trim();
+    if (h.isEmpty) {
+      _openChat.remove(accountId);
+    } else {
+      _openChat[accountId] = h;
+    }
+  }
+
+  static void clearOpenChat(String accountId) =>
+      _openChat.remove(accountId);
+
+  static bool isOpenChat(String accountId, String title) =>
+      (_openChat[accountId] ?? '') == title.trim() &&
+      title.trim().isNotEmpty;
+
   /// Bridge-level dedupe: same account+tag/title+body
   /// inside 2 minutes is one event (site may fire twice,
   /// foreground+background views of one session, etc.).
@@ -237,6 +258,8 @@ class WebNotificationBridge {
             // No body = no message text = send nothing
             // (never a generic/account-name notification).
             if (body.isEmpty) return;
+            // Rule 1: he is inside this chat looking at it.
+            if (isOpenChat(accountId, title)) return;
             // Own-sent never returns as incoming (1.1.72).
             // 1.1.74 grace recheck: the own registration
             // (compose capture / foreground probe) can land

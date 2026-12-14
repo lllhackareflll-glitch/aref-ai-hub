@@ -346,8 +346,15 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   /// Finding 39: geo/WebRTC settings changed while the browser is
   /// open (e.g. in Settings) must apply without reopening the
   /// browser. Re-reads the settings and re-injects on resume.
+  bool _appResumed = true;
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    if (!_appResumed) {
+      // Rule 3: background = incoming must notify; the
+      // open-chat suppression ends when he leaves the app.
+      WebNotificationBridge.clearOpenChat(widget.account.id);
+    }
     if (state == AppLifecycleState.resumed) {
       _applyRuntimeSettings();
     }
@@ -356,6 +363,7 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
   @override
   void dispose() {
     BackgroundSyncHost.foregroundClosed(widget.account.id);
+    WebNotificationBridge.clearOpenChat(widget.account.id);
     WidgetsBinding.instance.removeObserver(this);
     _clearLoadTimer();
     _vpnRecheckTimer?.cancel();
@@ -1400,6 +1408,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         for (final t in probe.ownTexts) {
           WebNotificationBridge.noteOwnSent(widget.account.id, t);
         }
+        if (_appResumed) {
+          WebNotificationBridge.setOpenChat(
+              widget.account.id, probe.chatHeader);
+        }
         var decision = evaluateUnread(_lastProbe, probe);
         final prev = _lastProbe;
         if (!decision.notify && prev == null) {
@@ -1432,6 +1444,18 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
             // 1.1.70: retry next probe; never save signature
             // for a notification that was not sent.
             _lastProbe = prev;
+          } else if (suppressForOpenChat(
+            appResumed: _appResumed,
+            sectionOpen: true,
+            openChatHeader: probe.chatHeader,
+            notificationTitle: clean.title,
+          )) {
+            // Rule 1 (06:21): he is inside this chat
+            // looking at it — no notification, no secretary.
+            // Persist signature so leaving/re-entering does
+            // not catch-up notify it later.
+            unawaited(BgSyncDiagnostics.saveSignature(
+                widget.account.id, probe.combinedSignature));
           } else {
             unawaited(BgSyncDiagnostics.saveSignature(
                 widget.account.id, probe.combinedSignature));

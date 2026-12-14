@@ -166,4 +166,49 @@ void main() {
       expect(clean!.body, inText);
     });
   });
+
+  group("Aref 3 rules 06:21 + transitions", () {
+    bool sup(bool resumed, bool open, String header, String title) =>
+        suppressForOpenChat(
+            appResumed: resumed,
+            sectionOpen: open,
+            openChatHeader: header,
+            notificationTitle: title);
+    test('rule1 inside chat: silent (incoming and own)', () {
+      expect(sup(true, true, 'نگهبان ربات', 'نگهبان ربات'), isTrue);
+    });
+    test('rule2 outside chat page: notify', () {
+      // Dashboard / other section: section closed.
+      expect(sup(true, false, 'نگهبان ربات', 'نگهبان ربات'), isFalse);
+      // Inside WhatsApp but a DIFFERENT chat open.
+      expect(sup(true, true, 'چت دیگر', 'نگهبان ربات'), isFalse);
+      // Chat list (no chat open).
+      expect(sup(true, true, '', 'نگهبان ربات'), isFalse);
+    });
+    test('rule3 background: notify', () {
+      expect(sup(false, true, 'نگهبان ربات', 'نگهبان ربات'), isFalse);
+      expect(sup(false, false, 'نگهبان ربات', 'نگهبان ربات'), isFalse);
+    });
+    test('transition open -> background -> incoming notifies', () {
+      var resumed = true;
+      expect(sup(resumed, true, 'نگهبان ربات', 'نگهبان ربات'), isTrue);
+      resumed = false; // app backgrounded, chat still open in web
+      expect(sup(resumed, true, 'نگهبان ربات', 'نگهبان ربات'), isFalse);
+    });
+    test('transition background -> open same chat -> silent', () {
+      var resumed = false;
+      expect(sup(resumed, true, 'نگهبان ربات', 'نگهبان ربات'), isFalse);
+      resumed = true; // back inside the same chat
+      expect(sup(resumed, true, 'نگهبان ربات', 'نگهبان ربات'), isTrue);
+    });
+    test('bridge open-chat registry follows the same rules', () {
+      WebNotificationBridge.setOpenChat('wa1', 'نگهبان ربات');
+      expect(WebNotificationBridge.isOpenChat('wa1', 'نگهبان ربات'),
+          isTrue);
+      expect(WebNotificationBridge.isOpenChat('wa1', 'دیگری'), isFalse);
+      WebNotificationBridge.clearOpenChat('wa1'); // background/dispose
+      expect(WebNotificationBridge.isOpenChat('wa1', 'نگهبان ربات'),
+          isFalse);
+    });
+  });
 }

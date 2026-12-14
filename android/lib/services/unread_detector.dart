@@ -771,3 +771,23 @@ bool isBrowserErrorText(String text) {
     caseSensitive: false,
   ).hasMatch(text);
 }
+
+/// Aref's 3 notification rules (2026-12-14 06:21):
+/// 1. Inside the chat page looking at it: NO notification
+///    for that chat (own or incoming).
+/// 2. Outside that chat page: incoming must notify.
+/// 3. App/web in background: incoming must notify.
+/// Own sent never notifies anywhere (registry gate).
+/// Pure helper so simulations cover all three states and
+/// their transitions.
+bool suppressForOpenChat({
+  required bool appResumed,
+  required bool sectionOpen,
+  required String openChatHeader,
+  required String notificationTitle,
+}) {
+  if (!appResumed || !sectionOpen) return false;
+  final header = openChatHeader.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final title = notificationTitle.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return header.isNotEmpty && title.isNotEmpty && header == title;
+}
