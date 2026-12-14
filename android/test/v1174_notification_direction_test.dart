@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aref_ai_hub/services/own_sent_registry.dart';
 import 'package:aref_ai_hub/services/unread_detector.dart';
+import 'package:aref_ai_hub/services/secretary_service.dart';
 import 'package:aref_ai_hub/services/web_notification_bridge.dart';
 
 /// 1.1.74: Aref live video 2026-12-14 06:17-06:18.
@@ -209,6 +210,47 @@ void main() {
       WebNotificationBridge.clearOpenChat('wa1'); // background/dispose
       expect(WebNotificationBridge.isOpenChat('wa1', 'نگهبان ربات'),
           isFalse);
+    });
+  });
+
+  group('secretary 06:23 x10', () {
+    for (var i = 0; i < 10; i++) {
+      test('run $i trigger only proven incoming, claim once', () {
+        const clean = CleanNotification('نگهبان ربات', 'سلام خوبی؟');
+        for (final slug in ['whatsapp','telegram','rubika','instagram']) {
+          expect(SecretaryService.triggerReason(
+              slug: slug, enabled: true, clean: clean), 'incoming');
+        }
+        expect(SecretaryService.triggerReason(
+            slug: 'whatsapp', enabled: false, clean: clean),
+            'secretary-off');
+        expect(SecretaryService.triggerReason(
+            slug: 'whatsapp', enabled: true, clean: null),
+            'not-proven-incoming',
+            reason: 'own sent never triggers');
+        expect(SecretaryService.triggerReason(
+            slug: 'gmail', enabled: true, clean: clean),
+            'unsupported-web');
+        expect(SecretaryService.triggerReason(
+            slug: 'whatsapp', enabled: true,
+            clean: const CleanNotification('x', 'شماره کارت رو بفرست')),
+            'held-sensitive');
+        final body = 'پیام $i';
+        expect(SecretaryService.claimIncoming('wa1', 'نگهبان ربات', body),
+            isTrue);
+        expect(SecretaryService.claimIncoming('wa1', 'نگهبان ربات', body),
+            isFalse, reason: 'fg+bg double reply prevented');
+      });
+    }
+    test('3 free providers present, no fake entries', () {
+      expect(SecretaryService.freeProviders.length, 3);
+    });
+    test('send JS robust click + composer focus', () {
+      final js = SecretaryService.sendJs('نگهبان ربات', 'سلام',
+          slug: 'whatsapp');
+      expect(js.contains('mousedown'), isTrue);
+      final ts = SecretaryService.typeAndSendJs('سلام', slug: 'whatsapp');
+      expect(ts.contains('box.click()'), isTrue);
     });
   });
 }

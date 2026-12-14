@@ -227,6 +227,21 @@ class SecretaryService {
     return 'incoming';
   }
 
+  /// 1.1.74: one secretary reply per incoming message —
+  /// foreground + background views (or re-probes) must not
+  /// double-reply. Claim key = account|sender|body, 10 min.
+  static final Map<String, DateTime> _claimed = {};
+  static bool claimIncoming(
+      String accountId, String sender, String body) {
+    final now = DateTime.now();
+    _claimed.removeWhere(
+        (_, at) => now.difference(at) > const Duration(minutes: 10));
+    final key = '$accountId|$sender|$body';
+    if (_claimed.containsKey(key)) return false;
+    _claimed[key] = now;
+    return true;
+  }
+
   static bool shouldTrigger({
     required String slug,
     required bool enabled,
@@ -286,7 +301,12 @@ class SecretaryService {
     const titled = row.querySelector('span[title]');
     const first = ((row.innerText || '').split('\\n')[0] || '').trim();
     const name = titled ? (titled.getAttribute('title') || '').trim() : first;
-    if (name === sender) { row.click(); return 'clicked'; }
+    if (name === sender) {
+      row.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+      row.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+      row.click();
+      return 'clicked';
+    }
     if (!fallback && first === sender) fallback = row;
   }
   if (fallback) { fallback.click(); return 'clicked'; }
@@ -317,6 +337,7 @@ class SecretaryService {
   const reply = $r;
   const box = document.querySelector($boxSel);
   if (!box) return 'notfound';
+  box.click();
   box.focus();
   const existing = (box.innerText || box.value || '').trim();
   if (box.tagName === 'TEXTAREA' || box.tagName === 'INPUT') {

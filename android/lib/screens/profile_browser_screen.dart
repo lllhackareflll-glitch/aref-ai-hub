@@ -1444,19 +1444,17 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
             // 1.1.70: retry next probe; never save signature
             // for a notification that was not sent.
             _lastProbe = prev;
-          } else if (suppressForOpenChat(
-            appResumed: _appResumed,
-            sectionOpen: true,
-            openChatHeader: probe.chatHeader,
-            notificationTitle: clean.title,
-          )) {
-            // Rule 1 (06:21): he is inside this chat
-            // looking at it — no notification, no secretary.
-            // Persist signature so leaving/re-entering does
-            // not catch-up notify it later.
-            unawaited(BgSyncDiagnostics.saveSignature(
-                widget.account.id, probe.combinedSignature));
           } else {
+            // Rule 1 (06:21): inside this chat = no
+            // NOTIFICATION for it. Secretary is auto-reply,
+            // not a notification: it still triggers on
+            // proven incoming regardless (06:23 order).
+            final suppressNotif = suppressForOpenChat(
+              appResumed: _appResumed,
+              sectionOpen: true,
+              openChatHeader: probe.chatHeader,
+              notificationTitle: clean.title,
+            );
             unawaited(BgSyncDiagnostics.saveSignature(
                 widget.account.id, probe.combinedSignature));
             try {
@@ -1466,13 +1464,15 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                 text: '${clean.title}: ${clean.body}',
               );
             } catch (_) {}
-            await NotificationService().add(AppNotification(
+            if (!suppressNotif) {
+              await NotificationService().add(AppNotification(
               id: newId('notif-wa'),
               accountId: widget.account.id,
               accountName: clean.title,
               body: clean.body,
               createdAt: DateTime.now(),
-            ));
+              ));
+            }
             // Secretary in foreground too (1.1.71).
             unawaited(() async {
               try {
@@ -1486,6 +1486,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                 if (trigger != 'incoming') {
                   await SecretaryService.logOutcome(
                       widget.account.id, 'منشی فعال نشد: $trigger');
+                  return;
+                }
+                if (!SecretaryService.claimIncoming(
+                    widget.account.id, clean.title, clean.body)) {
                   return;
                 }
                 final reply = await SecretaryService.generateReply(

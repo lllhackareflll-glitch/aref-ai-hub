@@ -702,6 +702,10 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                           view.account.id, 'منشی فعال نشد: $trigger');
                       return;
                     }
+                    if (!SecretaryService.claimIncoming(
+                        view.account.id, clean.title, clean.body)) {
+                      return;
+                    }
                     final history = (await ThreadStore()
                             .messagesFor(view.account.id))
                         .where((m) => m.text.contains(clean.title))
