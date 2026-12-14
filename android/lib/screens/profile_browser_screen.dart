@@ -1450,6 +1450,8 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                   incoming: clean.body,
                 );
                 if (reply == null) return;
+                WebNotificationBridge.noteOwnSent(
+                    widget.account.id, reply);
                 await controller.runJavaScript(
                     SecretaryService.sendJs(clean.title, reply,
                         slug: slug));

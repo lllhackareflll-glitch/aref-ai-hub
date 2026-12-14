@@ -28,6 +28,37 @@ import 'workspace_capture_service.dart';
 class WebNotificationBridge {
   static const channelName = 'TurkBotNotify';
 
+  /// Own-sent texts per account (1.1.72): secretary replies
+  /// (and any app-sent message) registered here can never
+  /// come back through the site-Notification bridge as an
+  /// incoming notification — no self-send loop, any web.
+  static final Map<String, List<String>> _ownSent = {};
+  static void noteOwnSent(String accountId, String text) {
+    final t = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (t.isEmpty) return;
+    final list = _ownSent.putIfAbsent(accountId, () => []);
+    list.add(t);
+    if (list.length > 20) list.removeRange(0, list.length - 20);
+  }
+
+  static bool isOwnSent(String accountId, String body) {
+    final t = body.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return (_ownSent[accountId] ?? const []).contains(t);
+  }
+
+  /// Bridge-level dedupe: same account+tag/title+body
+  /// inside 2 minutes is one event (site may fire twice,
+  /// foreground+background views of one session, etc.).
+  static final Map<String, DateTime> _recent = {};
+  static bool claimOnce(String key) {
+    final now = DateTime.now();
+    _recent.removeWhere(
+        (_, at) => now.difference(at) > const Duration(minutes: 2));
+    if (_recent.containsKey(key)) return false;
+    _recent[key] = now;
+    return true;
+  }
+
   /// Document-start JS. Idempotent: safe to inject repeatedly.
   static const String js = r'''
 (function () {
@@ -166,6 +197,12 @@ class WebNotificationBridge {
             // No body = no message text = send nothing
             // (never a generic/account-name notification).
             if (body.isEmpty) return;
+            // Own-sent never returns as incoming (1.1.72).
+            if (isOwnSent(accountId, body)) return;
+            final tag = (decoded['tag'] ?? '').toString().trim();
+            if (!claimOnce('$accountId|${tag.isEmpty ? title : tag}|$body')) {
+              return;
+            }
             if (WorkspaceCaptureService.isJunkCaptureText(body) ||
                 WorkspaceCaptureService.isJunkCaptureText(title)) {
               return;

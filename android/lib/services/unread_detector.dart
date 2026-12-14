@@ -92,6 +92,18 @@ class UnreadProbe {
   final String lastOwnText;
   final String ownPreviewText;
 
+  /// Real sender identity (1.1.72 spec: identify sender by
+  /// REAL account ID, not message text alone). WhatsApp
+  /// bubble data-id is false_<jid>_… for incoming and
+  /// true_<jid>_… for own; <jid> is the chat's account id
+  /// (…@c.us / …@g.us / …@lid). incomingId == ownId means
+  /// the "incoming" bubble is in the self-chat / from the
+  /// user's own account — never notify. unreadId is the
+  /// unread row's chat id when the row exposes one.
+  final String incomingId;
+  final String ownId;
+  final String unreadId;
+
   const UnreadProbe({
     this.title = '',
     this.titleCount = 0,
@@ -112,6 +124,9 @@ class UnreadProbe {
     this.unreadText = '',
     this.lastOwnText = '',
     this.ownPreviewText = '',
+    this.incomingId = '',
+    this.ownId = '',
+    this.unreadId = '',
   });
 
   /// Persisted catch-up signature: unread rows + last incoming
@@ -150,6 +165,9 @@ class UnreadProbe {
       unreadText: '${j['unreadText'] ?? ''}',
       lastOwnText: '${j['lastOwn'] ?? ''}',
       ownPreviewText: '${j['ownPreview'] ?? ''}',
+      incomingId: '${j['inId'] ?? ''}',
+      ownId: '${j['ownId'] ?? ''}',
+      unreadId: '${j['unreadId'] ?? ''}',
     );
   }
 
@@ -301,6 +319,11 @@ CleanNotification? cleanMessageNotification(UnreadProbe probe) {
   final ownTexts = {clean(probe.lastOwnText), clean(probe.ownPreviewText)}
     ..remove('');
   bool isOwn(String v) => ownTexts.contains(clean(v));
+  // Sender is the user's own account id -> self message.
+  final selfSender = probe.incomingId.isNotEmpty &&
+      probe.ownId.isNotEmpty &&
+      probe.incomingId == probe.ownId;
+  if (selfSender) return null;
   // Unread-badge path: badge itself proves incoming unread;
   // probe blanked own-prefixed previews.
   var unreadText = clean(probe.unreadText);
@@ -391,7 +414,7 @@ const unreadProbeJs = r'''
     var errorPage = /^(chrome-error|about:neterror)/.test(location.href) ||
       /ERR_[A-Z_]+|checking the (connection|proxy)|proxy and the firewall|site can.t be reached|can.t reach this page|no internet|you.re offline|dns_probe|err_internet_disconnected|err_name_not_resolved|err_connection/i.test(title + ' ' + bodyText.slice(0, 400));
     var badges = 0; var sigParts = []; var unreadName = ''; var unreadText = '';
-    var ownPreviewText = '';
+    var ownPreviewText = ''; var unreadId = '';
     // 1.1.72 ROOT FIX (Aref 04:45: own «چیزی برام نیومده»
     // notified, incoming silent). Two defects combined:
     // (a) badge spans were searched document-wide, so nav
@@ -462,9 +485,17 @@ const unreadProbeJs = r'''
         return;
       }
       if (np.text) {
-        var part = np.name + '|' + np.text + '|' + n;
+        var rid = row.getAttribute('data-id') || '';
+        if (!rid) {
+          var idEl = row.querySelector('[data-id*="@"]');
+          if (idEl) rid = idEl.getAttribute('data-id') || '';
+        }
+        var part = np.name + '|' + np.text + '|' + n + '|' + rid;
         if (sigParts.indexOf(part) < 0) sigParts.push(part);
-        if (!unreadText) { unreadName = np.name; unreadText = np.text; }
+        if (!unreadText) {
+          unreadName = np.name; unreadText = np.text;
+          unreadId = rid;
+        }
       }
     }
     function badgeRowOf(el) {
@@ -557,6 +588,11 @@ const unreadProbeJs = r'''
       var cands = document.querySelectorAll(
         '#main [data-id], #main .message-in, #main .message-out, .message.is-in, .message.is-out, .bubble.is-in, .bubble.is-out');
       var row = null; var ownRowEl = null;
+      var inId = '', ownId = '';
+      function jidOf(did) {
+        var mm = did.match(/^(?:true|false)_(.+?@(?:c\.us|g\.us|lid|broadcast))_/);
+        return mm ? mm[1] : '';
+      }
       for (var ci = 0; ci < cands.length; ci++) {
         var el = cands[ci];
         var did = el.getAttribute('data-id') || '';
@@ -565,11 +601,11 @@ const unreadProbeJs = r'''
         var isOut = did.indexOf('true_') === 0 ||
           /(^|\s)(message-out|is-out)(\s|$)/.test(cls) ||
           !!el.querySelector('[data-icon="tail-out"]');
-        if (isOut) { ownRowEl = el; continue; }
+        if (isOut) { ownRowEl = el; var oj = jidOf(did); if (oj) ownId = oj; continue; }
         var isIn = did.indexOf('false_') === 0 ||
           /(^|\s)(message-in|is-in)(\s|$)/.test(cls) ||
           !!el.querySelector('[data-icon="tail-in"]');
-        if (isIn) row = el;
+        if (isIn) { row = el; var ij = jidOf(did); if (ij) inId = ij; }
       }
       if (row) {
         var pre = row.querySelector('[data-pre-plain-text]');
@@ -600,6 +636,9 @@ const unreadProbeJs = r'''
       inSender: inSender, inText: inText,
       unreadName: unreadName, unreadText: unreadText,
       lastOwn: lastOwn, ownPreview: ownPreviewText,
+      inId: (typeof inId !== 'undefined' ? inId : ''),
+      ownId: (typeof ownId !== 'undefined' ? ownId : ''),
+      unreadId: unreadId,
       href: location.href, vis: document.visibilityState || ''});
   } catch (e) {
     return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false, errorPage: false, lastIn: '', header: '', href: location.href, vis: ''});

@@ -722,6 +722,10 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
                           'چت اشتباه باز شد، ارسال نشد ($hdr)');
                       return;
                     }
+                    // Register BEFORE sending: secretary reply
+                    // must never echo back as incoming.
+                    WebNotificationBridge.noteOwnSent(
+                        view.account.id, reply);
                     final res = await controller
                         .runJavaScriptReturningResult(
                             SecretaryService.typeAndSendJs(reply,

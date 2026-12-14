@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aref_ai_hub/services/unread_detector.dart';
+import 'package:aref_ai_hub/services/web_notification_bridge.dart';
 
 /// 1.1.72: notification direction (Aref device video
 /// 2026-12-14 04:45 — own «چیزی برام نیومده» notified,
@@ -126,6 +127,38 @@ void main() {
       expect(unreadProbeJs, contains('status-dblcheck'));
       expect(unreadProbeJs, contains('ownPreview'));
       expect(unreadProbeJs, isNot(contains('up < 8')));
+    });
+
+    test('sender id == own account id (self-chat) -> suppressed', () {
+      const cur = UnreadProbe(
+        chatHeader: 'عارف',
+        incomingProven: true,
+        lastIncoming: '[04:44] عارف: |یادداشت خودم',
+        incomingSender: 'عارف',
+        incomingText: 'یادداشت خودم',
+        incomingId: '989120000000@c.us',
+        ownId: '989120000000@c.us',
+      );
+      expect(cleanMessageNotification(cur), isNull);
+      const other = UnreadProbe(
+        chatHeader: 'نگهبان VPN5G',
+        incomingProven: true,
+        lastIncoming: '[04:46] نگهبان: |تست',
+        incomingSender: 'نگهبان VPN5G',
+        incomingText: 'تست',
+        incomingId: '989130000000@c.us',
+        ownId: '989120000000@c.us',
+      );
+      expect(cleanMessageNotification(other)!.body, 'تست');
+    });
+
+    test('bridge own-sent registry + dedupe claim', () {
+      WebNotificationBridge.noteOwnSent('wa-1', 'پاسخ منشی');
+      expect(WebNotificationBridge.isOwnSent('wa-1', 'پاسخ منشی'), isTrue);
+      expect(WebNotificationBridge.isOwnSent('wa-1', 'پیام طرف مقابل'),
+          isFalse);
+      expect(WebNotificationBridge.claimOnce('wa-1|t|متن'), isTrue);
+      expect(WebNotificationBridge.claimOnce('wa-1|t|متن'), isFalse);
     });
 
     test('signature fallback parses name|preview|badge', () {

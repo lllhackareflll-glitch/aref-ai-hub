@@ -334,7 +334,7 @@ class WorkspaceCaptureService {
     // never captured/notified. No fallback.
     var cands = document.querySelectorAll(
       '#main [data-id], #main .message-in, #main .message-out, .message.is-in, .message.is-out, .bubble.is-in, .bubble.is-out');
-    var row = null;
+    var row = null; var ownRow = null;
     for (var i = 0; i < cands.length; i++) {
       var el = cands[i];
       var did = el.getAttribute('data-id') || '';
@@ -343,7 +343,7 @@ class WorkspaceCaptureService {
       var isOut = did.indexOf('true_') === 0 ||
         /(^|\s)(message-out|is-out)(\s|$)/.test(cls) ||
         !!el.querySelector('[data-icon="tail-out"]');
-      if (isOut) continue;
+      if (isOut) { ownRow = el; continue; }
       var isIn = did.indexOf('false_') === 0 ||
         /(^|\s)(message-in|is-in)(\s|$)/.test(cls) ||
         !!el.querySelector('[data-icon="tail-in"]');
@@ -354,6 +354,15 @@ class WorkspaceCaptureService {
       'span.selectable-text, .translatable-message, .message-text, .text-content');
     var txt = clean((txtEl && txtEl.innerText) || '');
     if (!txt) return null;
+    // 1.1.72: captured "incoming" identical to last own
+    // bubble is the user's own message — never capture /
+    // notify it as a reply (all messenger webs).
+    if (ownRow) {
+      var ownEl = ownRow.querySelector(
+        'span.selectable-text, .translatable-message, .message-text, .text-content');
+      var ownTxt = clean((ownEl && ownEl.innerText) || '');
+      if (ownTxt && ownTxt === txt) return null;
+    }
     var pre = row.querySelector('[data-pre-plain-text]');
     var meta = pre ? clean(pre.getAttribute('data-pre-plain-text') || '') : '';
     var sender = '';
