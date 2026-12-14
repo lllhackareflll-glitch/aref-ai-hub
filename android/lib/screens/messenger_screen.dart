@@ -59,6 +59,7 @@ import 'extensions_screen.dart';
 import 'geo_settings_screen.dart';
 import 'guide_screen.dart';
 import 'home_overlay_screen.dart';
+import '../widgets/main_menu_nav.dart';
 import 'license_screen.dart';
 import 'notes_screen.dart';
 import 'notifications_screen.dart';
@@ -304,6 +305,11 @@ class _MessengerScreenState extends State<MessengerScreen>
   @override
   void initState() {
     super.initState();
+    // Root main menu registers its reset so Home icons in
+    // any section land directly here (1.1.72).
+    MainMenuNav.resetToMainMenu = () {
+      if (mounted) _goHome();
+    };
     _menuAnimController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),

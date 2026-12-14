@@ -2,6 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:aref_ai_hub/services/unread_detector.dart';
 import 'package:aref_ai_hub/services/web_notification_bridge.dart';
 import 'package:aref_ai_hub/widgets/responsive_grid.dart';
+import 'package:flutter/material.dart';
+import 'package:aref_ai_hub/screens/home_overlay_screen.dart';
+import 'package:aref_ai_hub/widgets/main_menu_nav.dart';
 
 /// 1.1.72: notification direction (Aref device video
 /// 2026-12-14 04:45 — own «چیزی برام نیومده» notified,
@@ -169,6 +172,39 @@ void main() {
       expect(gridColumnsForWidth(1000), 8);
       expect(gridColumnsForWidth(1400), 10);
       expect(gridColumnsForWidth(1920), 12);
+    });
+
+    testWidgets('Home icon lands directly on main menu', (tester) async {
+      var reset = false;
+      MainMenuNav.resetToMainMenu = () => reset = true;
+      addTearDown(() => MainMenuNav.resetToMainMenu = null);
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const Scaffold(
+                      body: Center(child: HomeButton()),
+                    ),
+                  ),
+                ),
+                child: const Text('منوی اصلی'),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('منوی اصلی'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.home), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.home));
+      await tester.pumpAndSettle();
+      // Back on root main menu, reset called, no overlay.
+      expect(find.text('منوی اصلی'), findsOneWidget);
+      expect(find.byIcon(Icons.home), findsNothing);
+      expect(reset, isTrue);
     });
 
     test('signature fallback parses name|preview|badge', () {

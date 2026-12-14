@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../widgets/responsive_grid.dart';
+import '../widgets/main_menu_nav.dart';
 
 import '../models/account.dart';
 import '../services/api_client.dart';
@@ -22,12 +23,11 @@ import 'support_screen.dart';
 import 'purple_style.dart';
 import '../services/license_service.dart';
 
-/// Home button (1.1.65, Aref order 2026-12-13 17:04): a home
-/// icon at the top of every section. Tapping it opens this
-/// home page ON TOP of the current section — the section
-/// underneath stays alive with its state (WebView, chat,
-/// scroll) untouched; back returns to exactly where the user
-/// was. From home the user can switch to another app/section.
+/// Home button: a home icon at the top of every section.
+/// 1.1.72 (Aref video 04:56): tapping Home goes DIRECTLY
+/// to the MAIN MENU (منوی اصلی), phone and computer — not
+/// this overlay. Background-sync keeps account sessions
+/// alive while on the main menu.
 /// Home also lists currently active apps: sections open in
 /// the foreground + background-syncing accounts with their
 /// live status (watching / logged-out / unread count).
@@ -38,10 +38,8 @@ class HomeButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       icon: const Icon(Icons.home),
-      tooltip: 'خانه (بدون بستن این بخش)',
-      onPressed: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const HomeOverlayScreen()),
-      ),
+      tooltip: 'منوی اصلی',
+      onPressed: () => MainMenuNav.goMainMenu(context),
     );
   }
 }
