@@ -368,6 +368,8 @@ UnreadDecision evaluateCatchUp(String? persistedSig, UnreadProbe cur) {
   if (cur.errorPage || cur.conflictScreen || cur.loggedOut) {
     return UnreadDecision.none;
   }
+  // Own-sent last bubble + no unread = already answered/read.
+  if (cur.count == 0) return UnreadDecision.none;
   final combined = cur.combinedSignature;
   if (persistedSig != null && persistedSig == combined) {
     return UnreadDecision.none;
@@ -384,16 +386,12 @@ UnreadDecision evaluateCatchUp(String? persistedSig, UnreadProbe cur) {
   if (cur.count > 0 && cur.unreadSignature.isNotEmpty) {
     return UnreadDecision(true, cur.count, 'catch-up-unread');
   }
-  // Instant-read catch-up: unread is 0 but the open chat's last
-  // incoming bubble differs from the last one we notified.
-  // Only when we HAVE a persisted baseline — a fresh install
-  // must not notify for whatever old message is on screen.
-  if (persistedSig != null &&
-      persistedSig.isNotEmpty &&
-      cur.incomingProven &&
-      cur.lastIncoming.isNotEmpty) {
-    return const UnreadDecision(true, 1, 'catch-up-incoming');
-  }
+  // 1.1.75 (Aref 16:04 rules): re-entry catch-up NEVER
+  // notifies own-sent or already-read messages. Unread 0 =
+  // read in the web/other app = suppress, even if the last
+  // incoming bubble differs from baseline. Only genuinely
+  // unread (badge/divider present) counterpart messages
+  // catch up — handled by catch-up-unread above.
   return UnreadDecision.none;
 }
 

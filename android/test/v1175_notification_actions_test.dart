@@ -30,6 +30,16 @@ void main() {
     expect(notified, 10);
   });
 
+  test('re-entry catch-up: read/own silent, unread notifies', () {
+    final read = probe(count: 0, unreadText: 'خوانده شده');
+    expect(evaluateCatchUp('old', read).notify, isFalse);
+    final unread = probe(count: 2, unreadText: 'جدید');
+    expect(evaluateCatchUp('old', unread).notify, isTrue);
+    expect(
+        evaluateCatchUp(unread.combinedSignature, unread).notify,
+        isFalse);
+  });
+
   test('own preview flip does not notify', () {
     final prev = probe(unreadText: 'سلام');
     final cur = UnreadProbe(

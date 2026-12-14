@@ -178,11 +178,11 @@ void main() {
     expect(d.notify, isTrue);
   });
 
-  test('catch-up: instant-read message while closed notifies once', () {
+  test('catch-up: already-read (unread 0) never re-notifies (1.1.75)', () {
     final before = probe(lastIn: '[16:40] نگهبان: سلام', header: 'نگهبان');
     final after =
         probe(lastIn: '[16:51] نگهبان: تست', header: 'نگهبان');
-    expect(evaluateCatchUp(before.combinedSignature, after).notify, isTrue);
+    expect(evaluateCatchUp(before.combinedSignature, after).notify, isFalse);
     expect(evaluateCatchUp(after.combinedSignature, after).notify, isFalse);
     // Fresh install (no persisted baseline): never notify old bubble.
     expect(evaluateCatchUp(null, after).notify, isFalse);
