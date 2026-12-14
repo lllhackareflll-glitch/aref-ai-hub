@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/responsive_grid.dart';
 
 import '../models/account.dart';
 import '../services/api_client.dart';
@@ -191,14 +192,15 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
                   ),
                 ),
               ),
-              body: ListView(
+              body: MaxContentWidth(
+                child: ListView(
               children: [                const ListTile(
                   title: Text('منوی خانه — همه بخش‌ها',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text('هر بخش با یک ضربه باز می‌شود.'),
                 ),
                 GridView.count(
-                  crossAxisCount: 4,
+                  crossAxisCount: gridColumns(context),
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -331,6 +333,7 @@ class _HomeOverlayScreenState extends State<HomeOverlayScreen> {
                     ],
                   ),
               ],
+                ),
               ),
             );
           },

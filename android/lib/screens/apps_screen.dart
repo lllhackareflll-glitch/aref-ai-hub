@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/responsive_grid.dart';
 import '../widgets/loading_page.dart';
 
 import '../council/avatar_service.dart';
@@ -586,7 +587,8 @@ class _AppsScreenState extends State<AppsScreen> {
               Expanded(
                 child: _loading
                     ? const Center(child: TurkLoading())
-                    : ListView(
+                    : MaxContentWidth(
+                        child: ListView(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                         children: [
                           PurpleStyle.sectionHeader('متصل‌شده‌ها'),
@@ -621,7 +623,7 @@ class _AppsScreenState extends State<AppsScreen> {
                               PurpleStyle.sectionHeader('🌍 $country'),
                               const SizedBox(height: 8),
                               GridView.count(
-                                crossAxisCount: 4,
+                                crossAxisCount: gridColumns(context),
                                 shrinkWrap: true,
                                 physics:
                                     const NeverScrollableScrollPhysics(),
@@ -659,7 +661,7 @@ class _AppsScreenState extends State<AppsScreen> {
                             )
                           else
                             GridView.count(
-                              crossAxisCount: 4,
+                              crossAxisCount: gridColumns(context),
                               shrinkWrap: true,
                               physics:
                                   const NeverScrollableScrollPhysics(),
@@ -673,6 +675,7 @@ class _AppsScreenState extends State<AppsScreen> {
                             ),
                           PurpleStyle.developerCredit(),
                         ],
+                        ),
                       ),
               ),
             ],

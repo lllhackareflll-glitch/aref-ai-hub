@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:aref_ai_hub/services/unread_detector.dart';
 import 'package:aref_ai_hub/services/web_notification_bridge.dart';
+import 'package:aref_ai_hub/widgets/responsive_grid.dart';
 
 /// 1.1.72: notification direction (Aref device video
 /// 2026-12-14 04:45 — own «چیزی برام نیومده» notified,
@@ -159,6 +160,15 @@ void main() {
           isFalse);
       expect(WebNotificationBridge.claimOnce('wa-1|t|متن'), isTrue);
       expect(WebNotificationBridge.claimOnce('wa-1|t|متن'), isFalse);
+    });
+
+    test('responsive grid: phone 4, desktop many compact columns', () {
+      expect(gridColumnsForWidth(360), 4);
+      expect(gridColumnsForWidth(480), 4);
+      expect(gridColumnsForWidth(700), 6);
+      expect(gridColumnsForWidth(1000), 8);
+      expect(gridColumnsForWidth(1400), 10);
+      expect(gridColumnsForWidth(1920), 12);
     });
 
     test('signature fallback parses name|preview|badge', () {
