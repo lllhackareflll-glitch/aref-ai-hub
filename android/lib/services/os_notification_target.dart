@@ -105,6 +105,13 @@ class OsNotificationTarget {
         targetId: targetId,
       );
     }
+    if (accountId == 'system' || accountId.isEmpty) {
+      return OsNotificationTarget(
+        kind: OsNotificationKind.system,
+        notificationId: notificationId,
+        targetId: targetId,
+      );
+    }
     return OsNotificationTarget(
       kind: OsNotificationKind.account,
       notificationId: notificationId,
