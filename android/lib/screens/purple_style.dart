@@ -5,15 +5,34 @@ import 'package:flutter/material.dart';
 /// design: deep purple/navy gradient, glass cards, lavender
 /// accent, white bold numbers, grey-lavender labels).
 class PurpleStyle {
-  // Page background gradient: deep purple → near-black navy.
-  static const bgTop = Color(0xFF2B1752);
-  static const bgMid = Color(0xFF1A0B2E);
-  static const bgBottom = Color(0xFF0A0618);
+  // 1.1.74 (Aref 06:30): two-tone page — bright light at
+  // top fading into deep shadow at bottom, with violet /
+  // teal accent glow. Text stays white/lavender on the
+  // darker half where content sits; top light is behind
+  // headers only.
+  static const bgTop = Color(0xFF7C5CD6);
+  static const bgMid = Color(0xFF3B2566);
+  static const bgBottom = Color(0xFF07040F);
 
   static const LinearGradient pageGradient = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
-    colors: [bgTop, bgMid, bgBottom],
+    colors: [
+      Color(0xFF9D7BEB),
+      bgTop,
+      Color(0xFF4C3482),
+      bgMid,
+      bgBottom,
+    ],
+    stops: [0.0, 0.18, 0.42, 0.68, 1.0],
+  );
+
+  /// Accent glow gradient for hero/stat cards (light ->
+  /// shadow with colour), phone + computer.
+  static const LinearGradient accentGradient = LinearGradient(
+    begin: Alignment.topRight,
+    end: Alignment.bottomLeft,
+    colors: [Color(0xFF8B5CF6), Color(0xFF5B3FA8), Color(0xFF1E1238)],
   );
 
   // Glass card: semi-transparent purple with a subtle light border.
