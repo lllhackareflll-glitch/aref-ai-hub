@@ -557,7 +557,7 @@ $n2 = Get-ItemProperty $nkey
     try {
       if (Platform.isWindows) {
         await registerWindows();
-        return _showWindowsToastText(
+        return await _showWindowsToastText(
           'TurkBot',
           'اعلان آزمایشی — صدا و اعلان ویندوز فعال است.',
         );
@@ -780,22 +780,6 @@ try { "NotifierSettingInt=$([int]$s)" } catch { 'NotifierSettingInt=ERR' }
 
   static String _pendingCouncilKey(String sessionId) =>
       'turkbot_pending_council_msg_$sessionId';
-
-  static Future<void> _storePendingWorkspaceMessage(
-    String accountId,
-    String text,
-  ) async {
-    try {
-      final key = _pendingWorkspaceKey(accountId);
-      final existing = await _storage.read(key: key);
-      await _storage.write(
-        key: key,
-        value: existing == null || existing.trim().isEmpty
-            ? text
-            : '$existing\n$text',
-      );
-    } catch (_) {}
-  }
 
   /// Read + delete the staged workspace message for an account
   /// (consumed by AgentChatScreen on open). Null when none.

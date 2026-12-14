@@ -35,7 +35,6 @@ import 'widgets/loading_page.dart';
 import 'widgets/auto_update_host.dart';
 import 'widgets/email_auth_gate.dart';
 import 'widgets/terms_gate.dart';
-import 'widgets/monthly_usage_bar.dart';
 import 'package:turkbot_fg/turkbot_fg.dart';
 
 /// Startup is wrapped so a failure never leaves the user with a
@@ -357,14 +356,9 @@ class ArefAiHubApp extends StatelessWidget {
       // Aref video 2026-12-13 17:10).
       builder: (context, child) => Material(
         type: MaterialType.transparency,
-        child: Column(
-          children: [
-            const MonthlyUsageBar(),
-            Expanded(
-              child: child ?? const Scaffold(body: LoadingPage()),
-            ),
-          ],
-        ),
+        // 1.1.75: usage bar only inside app pages
+        // (dashboard/settings), never over web sections.
+        child: child ?? const Scaffold(body: LoadingPage()),
       ),
       title: 'TurkBot',
       debugShowCheckedModeBanner: false,

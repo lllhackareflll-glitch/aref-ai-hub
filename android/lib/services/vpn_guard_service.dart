@@ -290,7 +290,7 @@ class VpnGuardService {
         const Duration(seconds: 5),
       );
       if (!proxy.enabled) return false;
-      return ProxyService.testProxy(proxy.host, proxy.port);
+      return await ProxyService.testProxy(proxy.host, proxy.port);
     } catch (_) {
       return false;
     }

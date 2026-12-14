@@ -125,7 +125,7 @@ class ProxyService {
         await TurkbotFg.clearWebViewProxy();
         return false;
       }
-      return TurkbotFg.setWebViewProxy(settings.proxyServerArg);
+      return await TurkbotFg.setWebViewProxy(settings.proxyServerArg);
     } catch (_) {
       return false;
     }

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:turkbot_fg/turkbot_fg.dart';
+import '../widgets/monthly_usage_bar.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -3457,6 +3458,7 @@ class _MessengerScreenState extends State<MessengerScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       children: [
+        const MonthlyUsageBar(),
         // Plan status FIRST, at the top of the home page: which
         // plan the user is on and how much time is left.
         if (settings.dashboardStyleNew) _dashboardGreeting(),

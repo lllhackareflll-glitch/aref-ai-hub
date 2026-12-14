@@ -2197,8 +2197,6 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                     ],
                   ),
                 ),
-              if (_loading && !_blocked)
-                TurkLoading(),
               if (!_profileMode && !_initializing)
                 Container(
                   width: double.infinity,
@@ -2228,10 +2226,11 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
                     // never goes away when a load stalls. The load
                     // watchdog (30s) also guarantees _loading can
                     // never stay true forever.
-                    if (_initializing && !_blocked)
-                      const IgnorePointer(
-                        child:
-                            LoadingPage(message: 'در حال باز شدن فضای کاری…'),
+                    if ((_initializing || _loading) && !_blocked)
+                      const Positioned.fill(
+                        child: IgnorePointer(
+                          child: LoadingOnly(),
+                        ),
                       ),
                     if (_blocked)
                       _BlockedView(

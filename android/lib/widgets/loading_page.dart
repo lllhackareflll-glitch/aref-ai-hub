@@ -102,6 +102,52 @@ class _LoadingPageState extends State<LoadingPage> {
   }
 }
 
+/// Web-section overlay (Aref 15:50): ONLY animated
+/// «Loading ...» centred mid-screen, no branding lines.
+class LoadingOnly extends StatefulWidget {
+  const LoadingOnly({super.key});
+  @override
+  State<LoadingOnly> createState() => _LoadingOnlyState();
+}
+
+class _LoadingOnlyState extends State<LoadingOnly> {
+  int _dots = 0;
+  Timer? _timer;
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 450), (_) {
+      if (mounted) setState(() => _dots = (_dots + 1) % 4);
+    });
+  }
+  @override
+  void dispose() { _timer?.cancel(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: Container(
+          width: double.infinity,
+          height: double.infinity,
+          color: const Color(0xCC05070F),
+          child: Center(
+            child: SizedBox(
+              width: 160,
+              child: Text(
+                'Loading${'.' * _dots}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  shadows: _LoadingPageState._depth,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
 /// Inline loading (buttons/rows): same branding, no spinner.
 class TurkLoading extends StatelessWidget {
   const TurkLoading({super.key});
