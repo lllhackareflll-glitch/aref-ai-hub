@@ -70,7 +70,7 @@ void main() {
     await NotificationService().add(msg('n2', 'پیام دوم'));
     expect(notified, ['n1', 'n2']);
     expect((await NotificationService().list()).map((e) => e.id),
-        ['n2', 'n1']);
+        ['n2']);
   });
 
   test('add survives corrupt stored blob', () async {

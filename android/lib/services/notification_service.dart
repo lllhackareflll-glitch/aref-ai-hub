@@ -328,6 +328,15 @@ class NotificationService {
         return;
       }
     }
+    // 1.1.75 cap: one live notification per account/chat —
+    // bulk catch-up stacked dozens in the shade (16:07).
+    if (item.accountId != 'system' && item.accountId != 'council') {
+      for (final old in items.where(
+          (e) => e.accountId == item.accountId).toList()) {
+        items.remove(old);
+        await _cancelOs(old.id);
+      }
+    }
     items.insert(0, item);
     if (items.length > _maxKept) items.removeRange(_maxKept, items.length);
     await _save(items);
