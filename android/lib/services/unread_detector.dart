@@ -115,6 +115,16 @@ class UnreadProbe {
   /// this set is own, whatever path produced it.
   final List<String> ownTexts;
 
+  /// 1.1.74: the LAST bubble in the open chat is own-sent
+  /// (Aref already replied). 06:17 video: incoming 06:16
+  /// in open chat, Aref replied 06:17, notification body
+  /// was HIS text ~5s later and again on re-entry. When
+  /// the last bubble is own, an unread-preview candidate
+  /// for that chat is his reply, never a new message;
+  /// the only legitimate body is the proven incoming
+  /// bubble that preceded it.
+  final bool lastBubbleOwn;
+
   const UnreadProbe({
     this.title = '',
     this.titleCount = 0,
@@ -139,6 +149,7 @@ class UnreadProbe {
     this.ownId = '',
     this.unreadId = '',
     this.ownTexts = const [],
+    this.lastBubbleOwn = false,
   });
 
   /// Persisted catch-up signature: unread rows + last incoming
@@ -183,6 +194,7 @@ class UnreadProbe {
       ownTexts: (j['ownTexts'] is List)
           ? (j['ownTexts'] as List).map((e) => '$e').toList()
           : const [],
+      lastBubbleOwn: j['lastOwnBubble'] == true,
     );
   }
 
@@ -299,7 +311,17 @@ bool isOwnExplained(UnreadProbe probe) {
     ...probe.ownTexts.map(clean),
   }..remove('');
   final unread = clean(probe.unreadText);
-  return unread.isNotEmpty && own.contains(unread);
+  if (unread.isNotEmpty && own.contains(unread)) return true;
+  // 1.1.74: last bubble own + unread row is the open chat
+  // (or unknown row) = already answered, preview is his
+  // reply even when text extraction variants differ.
+  if (probe.lastBubbleOwn &&
+      probe.count > 0 &&
+      (probe.unreadName.isEmpty ||
+          clean(probe.unreadName) == clean(probe.chatHeader))) {
+    return !probe.incomingProven;
+  }
+  return false;
 }
 
 /// Sender name from a lastIncoming signature
@@ -365,7 +387,8 @@ class CleanNotification {
   const CleanNotification(this.title, this.body);
 }
 
-CleanNotification? cleanMessageNotification(UnreadProbe probe) {
+CleanNotification? cleanMessageNotification(UnreadProbe probe,
+    {bool preferIncoming = false}) {
   String clean(String v) => v.replaceAll(RegExp(r'\s+'), ' ').trim();
   // 1.1.72 own-sent suppression: a candidate body identical
   // to the last proven outgoing bubble / own list preview
@@ -390,6 +413,21 @@ CleanNotification? cleanMessageNotification(UnreadProbe probe) {
   if (RegExp(r'^(you|شما)\s*:', caseSensitive: false).hasMatch(unreadText) ||
       RegExp(r'^[✓✔]{1,2}\s').hasMatch(unreadText)) {
     unreadText = '';
+  }
+  // 1.1.74 answered-chat guard: last bubble own means the
+  // unread preview for the open chat is Aref's reply.
+  final answeredOpenChat = probe.lastBubbleOwn &&
+      (probe.unreadName.isEmpty ||
+          clean(probe.unreadName) == clean(probe.chatHeader));
+  if (preferIncoming || answeredOpenChat) {
+    final t = clean(probe.incomingText);
+    if (probe.incomingProven && t.isNotEmpty && !isOwn(t)) {
+      var n = clean(probe.incomingSender);
+      if (n.isEmpty) n = clean(probe.chatHeader);
+      if (n.isEmpty) n = clean(probe.unreadName);
+      return CleanNotification(n.isEmpty ? 'پیام جدید' : n, t);
+    }
+    if (answeredOpenChat) return null;
   }
   if (probe.count > 0 && unreadText.isNotEmpty && !isOwn(unreadText)) {
     final name = clean(probe.unreadName);
@@ -486,7 +524,7 @@ const unreadProbeJs = r'''
     }
     // --- open-chat bubbles first (own evidence) ---
     var lastIn = '', header = '', inProven = false, inSender = '', inText = '';
-    var inId = '', ownId = '', lastOwn = '';
+    var inId = '', ownId = '', lastOwn = '', lastOwnBubble = false;
     try {
       var hdr = document.querySelector(
         '#main header span[title], #main header [data-testid="conversation-info-header-chat-title"], #main header span[dir="auto"], .chat-info .peer-title, .topbar .peer-title');
@@ -524,6 +562,7 @@ const unreadProbeJs = r'''
           /(^|\s)(message-out|is-out)(\s|$)/.test(cls) ||
           !!el.querySelector('[data-icon="tail-out"]');
         if (isOut) {
+          lastOwnBubble = true;
           var oj = jidOf(did); if (oj) ownId = oj;
           var ot = bubbleText(el);
           if (ot) { noteOwn(ot); lastOwn = ot; }
@@ -532,7 +571,7 @@ const unreadProbeJs = r'''
         var isIn = did.indexOf('false_') === 0 ||
           /(^|\s)(message-in|is-in)(\s|$)/.test(cls) ||
           !!el.querySelector('[data-icon="tail-in"]');
-        if (isIn) { row = el; var ij = jidOf(did); if (ij) inId = ij; }
+        if (isIn) { lastOwnBubble = false; row = el; var ij = jidOf(did); if (ij) inId = ij; }
       }
       if (row) {
         var pre = row.querySelector('[data-pre-plain-text]');
@@ -631,7 +670,7 @@ const unreadProbeJs = r'''
       var label = (els[i].getAttribute('aria-label') || '')
         .replace(/[۰-۹]/g, function(d){ return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d); })
         .replace(/[٠-٩]/g, function(d){ return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
-      var m = label.match(/(\d+)\s*(unread|خوانده‌نشده|خوانده نشده)/i) ||
+      var m = label.match(/(\d+)[^0-9]{0,20}(unread|خوانده‌نشده|خوانده نشده)/i) ||
               label.match(/(unread|خوانده‌نشده)[^\d]*(\d+)/i);
       if (m) {
         var n = parseInt(m[1].match(/\d+/) ? m[1] : m[2], 10);
@@ -690,7 +729,7 @@ const unreadProbeJs = r'''
       inSender: inSender, inText: inText,
       unreadName: unreadName, unreadText: unreadText,
       lastOwn: lastOwn, ownPreview: ownPreviewText,
-      ownTexts: ownTexts,
+      ownTexts: ownTexts, lastOwnBubble: lastOwnBubble,
       inId: inId, ownId: ownId, unreadId: unreadId,
       href: location.href, vis: document.visibilityState || ''});
   } catch (e) {

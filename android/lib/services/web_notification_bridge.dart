@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:webview_all/webview_all.dart';
 
 import 'notification_service.dart';
+import 'own_sent_registry.dart';
 import 'workspace_capture_service.dart';
 
 /// Web Notification bridge (1.1.64).
@@ -32,19 +33,15 @@ class WebNotificationBridge {
   /// (and any app-sent message) registered here can never
   /// come back through the site-Notification bridge as an
   /// incoming notification — no self-send loop, any web.
-  static final Map<String, List<String>> _ownSent = {};
-  static void noteOwnSent(String accountId, String text) {
-    final t = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (t.isEmpty) return;
-    final list = _ownSent.putIfAbsent(accountId, () => []);
-    list.add(t);
-    if (list.length > 20) list.removeRange(0, list.length - 20);
-  }
+  // 1.1.74: single shared persisted registry (see
+  // OwnSentRegistry) — the old in-memory map here was
+  // invisible to the probe paths and to
+  // NotificationService.add, and died on view recreation.
+  static void noteOwnSent(String accountId, String text) =>
+      OwnSentRegistry.note(accountId, text);
 
-  static bool isOwnSent(String accountId, String body) {
-    final t = body.replaceAll(RegExp(r'\s+'), ' ').trim();
-    return (_ownSent[accountId] ?? const []).contains(t);
-  }
+  static bool isOwnSent(String accountId, String body) =>
+      OwnSentRegistry.isOwn(accountId, body);
 
   /// Bridge-level dedupe: same account+tag/title+body
   /// inside 2 minutes is one event (site may fire twice,
@@ -130,6 +127,44 @@ class WebNotificationBridge {
       }).catch(function () {});
     }
   } catch (e) {}
+  // 1.1.74 compose-time own-send capture: register the
+  // typed text the moment Aref sends (Enter / send button),
+  // BEFORE it syncs to the background view and can fire
+  // there as a fake incoming (06:17 video, ~5s later).
+  function composeText() {
+    var el = document.activeElement;
+    var box = null;
+    if (el && (el.isContentEditable || el.tagName === 'TEXTAREA')) box = el;
+    if (!box) {
+      box = document.querySelector(
+        '#main footer [contenteditable="true"], footer [contenteditable="true"], [data-testid="conversation-compose-box-input"]');
+    }
+    if (!box) return '';
+    return String(box.innerText || box.value || '').trim();
+  }
+  function noteOwn() {
+    var t = composeText();
+    if (!t) return;
+    try {
+      if (window.TurkBotNotify && window.TurkBotNotify.postMessage) {
+        window.TurkBotNotify.postMessage(
+          JSON.stringify({type: 'own', body: t}));
+      }
+    } catch (e) {}
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) noteOwn();
+  }, true);
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest
+      ? e.target.closest('button, [role="button"], [data-testid="send"], [data-icon="send"]')
+      : null;
+    if (!b) return;
+    var label = String(b.getAttribute('aria-label') || '') + ' ' +
+      String(b.getAttribute('data-testid') || '') + ' ' +
+      String(b.getAttribute('data-icon') || '');
+    if (/send|ارسال/i.test(label)) noteOwn();
+  }, true);
   // Permissions API: report notifications as granted.
   try {
     if (navigator.permissions && navigator.permissions.query) {
@@ -190,6 +225,11 @@ class WebNotificationBridge {
           try {
             final decoded = jsonDecode(message.message);
             if (decoded is! Map) return;
+            if (decoded['type'] == 'own') {
+              noteOwnSent(
+                  accountId, (decoded['body'] ?? '').toString());
+              return;
+            }
             final title = (decoded['title'] ?? '').toString().trim();
             final body = (decoded['body'] ?? '').toString().trim();
             // Clean ONLY (1.1.69): site Notification title
@@ -198,6 +238,15 @@ class WebNotificationBridge {
             // (never a generic/account-name notification).
             if (body.isEmpty) return;
             // Own-sent never returns as incoming (1.1.72).
+            // 1.1.74 grace recheck: the own registration
+            // (compose capture / foreground probe) can land
+            // a beat after the background view fires.
+            if (await OwnSentRegistry.isOwnPersisted(
+                accountId, body)) {
+              return;
+            }
+            await Future<void>.delayed(
+                const Duration(milliseconds: 1500));
             if (isOwnSent(accountId, body)) return;
             final tag = (decoded['tag'] ?? '').toString().trim();
             if (!claimOnce('$accountId|${tag.isEmpty ? title : tag}|$body')) {

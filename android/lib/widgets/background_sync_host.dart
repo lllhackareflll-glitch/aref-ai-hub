@@ -643,12 +643,20 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
               // sender/chat, body = message text. No proven
               // incoming text = send nothing (no generic /
               // sent-echo notification).
-              final clean = cleanMessageNotification(probe);
+              final clean = cleanMessageNotification(probe,
+                  preferIncoming: decision.reason ==
+                          'incoming-bubble-change' ||
+                      decision.reason == 'catch-up-incoming');
               if (clean == null && isOwnExplained(probe)) {
                 // 1.1.73: incoming already answered before
                 // this probe; row preview is Aref's own
                 // reply. Advance baseline, send NOTHING
                 // (05:32 video own-text notifications).
+                // 1.1.74: persist signature too — without
+                // this, re-entry catch-up re-fired the same
+                // own text (06:18 video).
+                unawaited(BgSyncDiagnostics.saveSignature(
+                    view.account.id, probe.combinedSignature));
                 view.detail = 'پاسخ داده شده — اعلان ارسال نشد';
                 unawaited(BgSyncDiagnostics.log(
                     '${view.account.providerSlug}: own-preview explained, baseline advanced (${decision.reason})'));

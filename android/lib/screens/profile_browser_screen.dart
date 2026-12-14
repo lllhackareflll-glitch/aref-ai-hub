@@ -1370,11 +1370,13 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
         !_url.contains('web.whatsapp.com')) {
       return;
     }
-    // 1.1.69: 8s read-only probe (was 5s). Probe never
+    // 1.1.74: 4s read-only probe — 8s missed incoming
+    // that Aref answered within the interval (06:16
+    // video: incoming silent, own reply notified). Probe never
     // clicks/types, so reply + read-receipt (تیک) flows in
     // the web page are untouched.
     _whatsappUnreadTimer =
-        Timer.periodic(const Duration(seconds: 8), (_) async {
+        Timer.periodic(const Duration(seconds: 4), (_) async {
       final controller = _controller;
       if (controller == null || _vpnBlocked) return;
       try {
@@ -1415,10 +1417,17 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           // no proven incoming text = no notification.
           // (23:45 live: own «منتظرم» notified with junk
           // «پیام جدید در واتساپ (0 خوانده‌نشده)» body.)
-          final clean = cleanMessageNotification(probe);
+          final clean = cleanMessageNotification(probe,
+              preferIncoming:
+                  decision.reason == 'incoming-bubble-change' ||
+                      decision.reason == 'catch-up-incoming');
           if (clean == null && isOwnExplained(probe)) {
             // 1.1.73: already answered; preview is own
             // reply. Baseline already advanced above.
+            // 1.1.74: persist signature so re-entry
+            // catch-up cannot re-fire own text (06:18).
+            unawaited(BgSyncDiagnostics.saveSignature(
+                widget.account.id, probe.combinedSignature));
           } else if (clean == null) {
             // 1.1.70: retry next probe; never save signature
             // for a notification that was not sent.

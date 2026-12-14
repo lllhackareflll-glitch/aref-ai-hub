@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'own_sent_registry.dart';
 import 'safe_decode.dart';
 
 /// One message notification: a new reply from a connected app
@@ -191,7 +192,15 @@ class NotificationService {
   /// already have vanished.
   Future<List<AppNotification>> list() async {
     await purgeExpiredSystem();
-    return _readAll();
+    final items = await _readAll();
+    // 1.1.74: dashboard «پیام‌های جدید» counted stale
+    // entries forever (6-7 in the 06:17 video). Message
+    // entries older than 24h are history, not new.
+    final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+    final kept =
+        items.where((n) => n.createdAt.isAfter(cutoff)).toList();
+    if (kept.length != items.length) await _save(kept);
+    return kept;
   }
 
   Future<void> _save(List<AppNotification> items) async {
@@ -221,6 +230,17 @@ class NotificationService {
     String? targetId,
   }) async {
     await purgeExpiredSystem();
+    // 1.1.74 CENTRAL own-sent gate: every notification
+    // path (probe foreground/background, site bridge,
+    // capture) funnels through add(). A body Aref himself
+    // sent in the last 30 minutes is NEVER a new message,
+    // whatever path produced it (06:17 video). System /
+    // council entries are exempt (not chat messages).
+    if (n.accountId != 'system' &&
+        n.accountId != 'council' &&
+        await OwnSentRegistry.isOwnPersisted(n.accountId, n.body)) {
+      return;
+    }
     var item = n;
     if (targetType != null || targetId != null) {
       item = n.copyWith(targetType: targetType, targetId: targetId);
@@ -238,7 +258,9 @@ class NotificationService {
     // same event, so the user gets ONE notification.
     bool sameEvent(AppNotification e) {
       if (e.accountId != item.accountId) return false;
-      if (now.difference(e.createdAt).inMinutes >= 2) return false;
+      // 1.1.74: 15-minute exact dedupe — re-entry/reload
+      // re-fired the same body ~1 minute later (06:18).
+      if (now.difference(e.createdAt).inMinutes >= 15) return false;
       final a = e.body.trim();
       final b = item.body.trim();
       if (a == b) return true;
