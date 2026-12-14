@@ -310,6 +310,11 @@ bool isOwnExplained(UnreadProbe probe) {
     clean(probe.ownPreviewText),
     ...probe.ownTexts.map(clean),
   }..remove('');
+  // Proven incoming exists: notify THAT once, never
+  // own-explain it away (1.1.74 local test catch).
+  if (probe.incomingProven && probe.incomingText.trim().isNotEmpty) {
+    return false;
+  }
   final unread = clean(probe.unreadText);
   if (unread.isNotEmpty && own.contains(unread)) return true;
   // 1.1.74: last bubble own + unread row is the open chat
