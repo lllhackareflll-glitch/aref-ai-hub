@@ -134,8 +134,12 @@ Future<void> main([List<String> args = const []]) async {
         return;
       }
       debugPrint('Uncaught async error: $error\n$stack');
+      // 1.1.73: never toast raw internal errors (Aref
+      // 05:32 dashboard: «Null check operator used on a
+      // null value»). Log only; the app keeps running.
       final context = _rootNavigatorKey.currentContext;
-      if (context != null) {
+      if (context != null &&
+          !error.toString().contains('Null check operator')) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('خطایی رخ داد: $error')),
         );

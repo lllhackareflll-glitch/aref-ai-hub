@@ -594,6 +594,12 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
               unawaited(ApiClient()
                   .saveAccount(view.account.copyWith(status: 'connected')));
             }
+            // 1.1.73: every proven own text from this probe
+            // joins the bridge registry, so the site
+            // Notification path can never echo own sends.
+            for (final t in probe.ownTexts) {
+              WebNotificationBridge.noteOwnSent(view.account.id, t);
+            }
             final prev = view.lastProbe;
             var decision = evaluateUnread(prev, probe);
             if (!decision.notify && prev == null && !view.catchUpDone) {
@@ -638,7 +644,15 @@ class _BackgroundSyncHostState extends State<BackgroundSyncHost>
               // incoming text = send nothing (no generic /
               // sent-echo notification).
               final clean = cleanMessageNotification(probe);
-              if (clean == null) {
+              if (clean == null && isOwnExplained(probe)) {
+                // 1.1.73: incoming already answered before
+                // this probe; row preview is Aref's own
+                // reply. Advance baseline, send NOTHING
+                // (05:32 video own-text notifications).
+                view.detail = 'پاسخ داده شده — اعلان ارسال نشد';
+                unawaited(BgSyncDiagnostics.log(
+                    '${view.account.providerSlug}: own-preview explained, baseline advanced (${decision.reason})'));
+              } else if (clean == null) {
                 // 1.1.70 ROOT FIX: do NOT save signature and
                 // do NOT advance baseline — retry next poll
                 // until preview/bubble text is extractable.

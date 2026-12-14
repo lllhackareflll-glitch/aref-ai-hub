@@ -8,12 +8,12 @@
 ; if the file is missing.
 [Setup]
 AppName=TurkBot
-AppVersion=1.1.72
+AppVersion=1.1.73
 AppId={{62C80506-4E5E-4590-A333-F227742F28CE}}
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\TurkBot
 DefaultGroupName=TurkBot
-OutputBaseFilename=TurkBot-Setup-1.1.72+73
+OutputBaseFilename=TurkBot-Setup-1.1.73+74
 Compression=lzma
 SolidCompression=yes
 LicenseFile=TERMS_FA.txt

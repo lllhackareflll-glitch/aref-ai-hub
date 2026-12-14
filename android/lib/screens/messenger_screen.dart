@@ -750,7 +750,7 @@ class _MessengerScreenState extends State<MessengerScreen>
       Map<String, List<Widget>> parts) {
     final out = <Widget>[];
     for (final id in _sections.orderedIds(parts.keys)) {
-      out.addAll(parts[id]!);
+      out.addAll(parts[id] ?? const <Widget>[]);
     }
     return out;
   }

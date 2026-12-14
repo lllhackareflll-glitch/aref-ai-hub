@@ -104,6 +104,17 @@ class UnreadProbe {
   final String ownId;
   final String unreadId;
 
+  /// EVERY proven own-sent text visible to the probe
+  /// (1.1.73): all own bubbles in the open chat + all
+  /// own-preview chat-list rows. 1.1.72 only carried the
+  /// LAST own bubble / top-row preview; in the background
+  /// view (chat list only, no open chat) both were empty,
+  /// so when the unread row's preview flipped to Aref's
+  /// just-sent reply, nothing recognised it as own and it
+  /// notified (05:32 video, twice). Any candidate body in
+  /// this set is own, whatever path produced it.
+  final List<String> ownTexts;
+
   const UnreadProbe({
     this.title = '',
     this.titleCount = 0,
@@ -127,6 +138,7 @@ class UnreadProbe {
     this.incomingId = '',
     this.ownId = '',
     this.unreadId = '',
+    this.ownTexts = const [],
   });
 
   /// Persisted catch-up signature: unread rows + last incoming
@@ -168,6 +180,9 @@ class UnreadProbe {
       incomingId: '${j['inId'] ?? ''}',
       ownId: '${j['ownId'] ?? ''}',
       unreadId: '${j['unreadId'] ?? ''}',
+      ownTexts: (j['ownTexts'] is List)
+          ? (j['ownTexts'] as List).map((e) => '$e').toList()
+          : const [],
     );
   }
 
@@ -210,7 +225,8 @@ UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
   if (cur.count > 0 &&
       cur.unreadSignature.isNotEmpty &&
       prev.unreadSignature.isNotEmpty &&
-      cur.unreadSignature != prev.unreadSignature) {
+      signatureKey(cur.unreadSignature) !=
+          signatureKey(prev.unreadSignature)) {
     return const UnreadDecision(true, 1, 'unread-signature-change');
   }
   // Open-chat instant-read (1.1.65, loosened 1.1.66 after the
@@ -246,6 +262,44 @@ UnreadDecision evaluateUnread(UnreadProbe? prev, UnreadProbe cur) {
     }
   }
   return UnreadDecision.none;
+}
+
+/// Signature identity WITHOUT preview text (1.1.73 root
+/// fix). The unread row's preview is simply the chat's
+/// LATEST message: when Aref replies in a chat that still
+/// carries an unread badge in the background view, the
+/// preview flips from the incoming text to his own reply.
+/// With preview inside the signature, his own send changed
+/// the signature and fired 'unread-signature-change' with
+/// his own text as the body (05:32 video). Row identity is
+/// name + badge count + chat id; a genuinely new message
+/// changes the badge count (count-increase) or arrives in
+/// a different row (identity change) — preview text is
+/// never needed and never trusted for direction.
+String signatureKey(String signature) {
+  return signature.split(' | ').map((row) {
+    final parts = row.split('|');
+    if (parts.length >= 4) return '${parts[0]}|${parts[2]}|${parts[3]}';
+    if (parts.length == 3) return '${parts[0]}|${parts[2]}';
+    return row;
+  }).join(' | ');
+}
+
+/// True when a notify decision's only candidate body is
+/// Aref's own sent text (1.1.73): the incoming message was
+/// already answered before the probe ran, so the row
+/// preview is his reply. Callers must advance the baseline
+/// and send NOTHING — the old retry-forever loop kept the
+/// stale decision alive until it fired with own text.
+bool isOwnExplained(UnreadProbe probe) {
+  String clean(String v) => v.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final own = <String>{
+    clean(probe.lastOwnText),
+    clean(probe.ownPreviewText),
+    ...probe.ownTexts.map(clean),
+  }..remove('');
+  final unread = clean(probe.unreadText);
+  return unread.isNotEmpty && own.contains(unread);
 }
 
 /// Sender name from a lastIncoming signature
@@ -316,14 +370,20 @@ CleanNotification? cleanMessageNotification(UnreadProbe probe) {
   // 1.1.72 own-sent suppression: a candidate body identical
   // to the last proven outgoing bubble / own list preview
   // is Aref's own message, whatever path produced it.
-  final ownTexts = {clean(probe.lastOwnText), clean(probe.ownPreviewText)}
-    ..remove('');
+  final ownTexts = {
+    clean(probe.lastOwnText),
+    clean(probe.ownPreviewText),
+    ...probe.ownTexts.map(clean),
+  }..remove('');
   bool isOwn(String v) => ownTexts.contains(clean(v));
-  // Sender is the user's own account id -> self message.
-  final selfSender = probe.incomingId.isNotEmpty &&
-      probe.ownId.isNotEmpty &&
-      probe.incomingId == probe.ownId;
-  if (selfSender) return null;
+  // NOTE (1.1.73): incomingId == ownId does NOT mean self
+  // message. WhatsApp data-id is true_<chatJid>_… /
+  // false_<chatJid>_… — the jid is the CHAT's id for both
+  // directions in a 1:1 chat. 1.1.72 treated equality as
+  // self-sender and suppressed every proven incoming
+  // bubble notification (05:32 video: incoming silent).
+  // Direction proof is the true_/false_ prefix itself,
+  // already enforced by the probe.
   // Unread-badge path: badge itself proves incoming unread;
   // probe blanked own-prefixed previews.
   var unreadText = clean(probe.unreadText);
@@ -386,26 +446,12 @@ const unreadProbeJs = r'''
 (function(){
   try {
     var title = document.title || '';
-    // 1.1.69: textContent slice, NOT innerText — innerText
-    // forces full-page layout on every probe (heat/lag).
     var bodyText = ((document.body && document.body.textContent) || '').slice(0, 8000);
     var conflict = /open in another window|در پنجره‌ای دیگر|در پنجره دیگری|use here/i.test(bodyText) &&
       /another window|پنجره/i.test(bodyText);
-    // Logged-out detection must be broad (1.1.63): the old
-    // selector ([data-testid="qrcode"]) silently missed the
-    // current WhatsApp Web login page, so a never-logged-in /
-    // expired session looked like "0 unread" forever. Match
-    // the QR canvas, the landing/login copy (EN + FA), and
-    // the phone-number link alternative.
     var loggedIn = /mail\.google\.com\/mail\/u\//.test(location.href) ||
       /^(inbox|صندوق ورودی)/i.test(title) ||
       !!document.querySelector('#pane-side, [data-testid="chat-list"], [data-testid="cell-frame-container"], [data-testid="chat-list-search"], .chat-list, .dialogs, .chatlist, [class*="chat-list" i], [class*="ChatList" i]');
-    // 1.1.71: logged-out ONLY when a QR/login element is
-    // actually VISIBLE and no logged-in chat UI exists.
-    // WhatsApp Web keeps login copy in the DOM after login;
-    // the old text match said «لاگین نیست» while the chat
-    // list was on screen (Aref 02:53 video), which also
-    // suppressed every incoming notification.
     var qrEl = document.querySelector(
       '[data-testid="qrcode"], [data-ref], canvas[aria-label*="Scan" i], canvas[aria-label*="QR" i]');
     var qrVisible = !!(qrEl && qrEl.offsetParent !== null);
@@ -413,46 +459,119 @@ const unreadProbeJs = r'''
       /log in to whatsapp web|link with phone number|ورود به واتساپ وب|با شماره تلفن وارد/i.test(bodyText.slice(0, 2000)));
     var errorPage = /^(chrome-error|about:neterror)/.test(location.href) ||
       /ERR_[A-Z_]+|checking the (connection|proxy)|proxy and the firewall|site can.t be reached|can.t reach this page|no internet|you.re offline|dns_probe|err_internet_disconnected|err_name_not_resolved|err_connection/i.test(title + ' ' + bodyText.slice(0, 400));
+    function cleanT(s){ return (s || '').replace(/\s+/g, ' ').trim(); }
+    // ---------- 1.1.73 ----------
+    // Aref 05:32 video: chat OPEN, own send notified with
+    // own text twice, incoming silent. Mechanisms found:
+    // (1) The unread row preview is the chat's LATEST
+    // message. Background view keeps badge=1 on the chat;
+    // Aref's reply flips preview to his own text; with
+    // preview inside the signature his send fired
+    // 'unread-signature-change' with own body, and
+    // lastOwn/ownPreview were empty in that view (no open
+    // chat, top-row icon variant missed).
+    // (2) Badge spans were counted even when no chat row
+    // owned them (nav badges, «N پیام خوانده‌نشده» divider
+    // in the open chat) — count rose on incoming, body
+    // was then taken from a row whose preview was own.
+    // Fixes: signature = name|badge|chatId (NO preview);
+    // badges counted ONLY with a real chat row; EVERY own
+    // bubble + own-preview row text returned in ownTexts;
+    // own-icon detection by substring + fa aria variants;
+    // incoming bubble identity by full data-id.
+    var ownTexts = [];
+    function noteOwn(t){
+      t = cleanT(t).replace(/^(you|شما)\s*:\s*/i, '');
+      if (t && ownTexts.indexOf(t) < 0 && ownTexts.length < 30) ownTexts.push(t);
+    }
+    // --- open-chat bubbles first (own evidence) ---
+    var lastIn = '', header = '', inProven = false, inSender = '', inText = '';
+    var inId = '', ownId = '', lastOwn = '';
+    try {
+      var hdr = document.querySelector(
+        '#main header span[title], #main header [data-testid="conversation-info-header-chat-title"], #main header span[dir="auto"], .chat-info .peer-title, .topbar .peer-title');
+      if (hdr) header = cleanT(hdr.getAttribute('title') || hdr.innerText || '').slice(0, 80);
+      if (!header) {
+        var hdrEl = document.querySelector('#main header');
+        if (hdrEl) header = cleanT((hdrEl.innerText || '').split('\n')[0] || '').slice(0, 80);
+      }
+      var cands = document.querySelectorAll(
+        '#main [data-id], #main .message-in, #main .message-out, .message.is-in, .message.is-out, .bubble.is-in, .bubble.is-out');
+      var row = null;
+      function jidOf(did) {
+        var mm = did.match(/^(?:true|false)_(.+?@(?:c\.us|g\.us|lid|broadcast))_/);
+        return mm ? mm[1] : '';
+      }
+      function bubbleText(el) {
+        var t = el.querySelector('span.selectable-text, .translatable-message, .message-text, .text-content');
+        var txt = cleanT(t && t.innerText);
+        if (!txt) {
+          // Fallback: row text minus time/meta lines.
+          var lines = (el.innerText || '').split('\n')
+            .map(cleanT).filter(function(x){
+              return x && !/^\d{1,2}:\d{2}/.test(x) && x.length > 1;
+            });
+          txt = lines.length ? lines[lines.length - 1] : '';
+        }
+        return txt.slice(0, 200);
+      }
+      for (var ci = 0; ci < cands.length; ci++) {
+        var el = cands[ci];
+        var did = el.getAttribute('data-id') || '';
+        var cls = (el.className && el.className.baseVal !== undefined)
+          ? el.className.baseVal : (el.className || '');
+        var isOut = did.indexOf('true_') === 0 ||
+          /(^|\s)(message-out|is-out)(\s|$)/.test(cls) ||
+          !!el.querySelector('[data-icon="tail-out"]');
+        if (isOut) {
+          var oj = jidOf(did); if (oj) ownId = oj;
+          var ot = bubbleText(el);
+          if (ot) { noteOwn(ot); lastOwn = ot; }
+          continue;
+        }
+        var isIn = did.indexOf('false_') === 0 ||
+          /(^|\s)(message-in|is-in)(\s|$)/.test(cls) ||
+          !!el.querySelector('[data-icon="tail-in"]');
+        if (isIn) { row = el; var ij = jidOf(did); if (ij) inId = ij; }
+      }
+      if (row) {
+        var pre = row.querySelector('[data-pre-plain-text]');
+        var meta = pre ? (pre.getAttribute('data-pre-plain-text') || '') : '';
+        var txt = bubbleText(row);
+        if (txt && ownTexts.indexOf(txt) < 0) {
+          var didIn = row.getAttribute('data-id') || '';
+          lastIn = (didIn + '|' + cleanT(meta) + '|' + txt).slice(0, 320);
+          inProven = true; inText = txt;
+          var sm = meta.match(/^\[[^\]]*\]\s*([^:]+):/);
+          if (sm) inSender = sm[1].trim().slice(0, 80);
+        }
+      }
+    } catch (e2) {}
+    // --- chat-list badges ---
     var badges = 0; var sigParts = []; var unreadName = ''; var unreadText = '';
     var ownPreviewText = ''; var unreadId = '';
-    // 1.1.72 ROOT FIX (Aref 04:45: own «چیزی برام نیومده»
-    // notified, incoming silent). Two defects combined:
-    // (a) badge spans were searched document-wide, so nav
-    // rail / filter-chip unread badges matched, and the
-    // row-climb (up to 8 parents) landed on a container
-    // whose first lines are the TOP chat row — name +
-    // Aref's own preview. That container text also entered
-    // the signature, so his own send changed the signature
-    // and fired 'unread-signature-change' with his own text
-    // as body, while the real unread row was never parsed
-    // (unreadText already set from the wrong row).
-    // (b) Persian WhatsApp Web 1:1 list preview for an own
-    // message has NO «شما:» prefix — only a check icon,
-    // whose data-icon name varies by build.
-    // Fix: badge rows ONLY inside the chat-list pane, row
-    // = the cell itself (never climb), signature only from
-    // verified non-own unread rows (name|preview|badge, no
-    // time), expanded own-icon detection, and lastOwn /
-    // ownPreview texts returned for Dart-side suppression.
     var pane = document.querySelector(
       '#pane-side, [data-testid="chat-list"], .chat-list, .dialogs, .chatlist');
     function isOwnPreviewRow(row) {
-      if (row.querySelector(
-        '[data-icon="msg-check"], [data-icon="msg-dblcheck"], [data-icon="msg-time"],' +
-        '[data-testid="msg-check"], [data-testid="msg-dblcheck"],' +
-        '[data-icon="status-check"], [data-icon="status-dblcheck"], [data-icon="status-time"],' +
-        '[data-icon="dblcheck"], [data-icon="check"], [data-icon="time"]')) return true;
+      var icons = row.querySelectorAll('[data-icon], [data-testid]');
+      for (var ii = 0; ii < icons.length; ii++) {
+        var v = (icons[ii].getAttribute('data-icon') ||
+                 icons[ii].getAttribute('data-testid') || '').toLowerCase();
+        if (/unread/.test(v)) continue;
+        if (/(dblcheck|msg-check|status-check|check|msg-time|status-time|tail-out)/.test(v)) return true;
+      }
       var labelled = row.querySelectorAll('[aria-label]');
       for (var li = 0; li < labelled.length; li++) {
-        var al = (labelled[li].getAttribute('aria-label') || '').trim();
-        if (/^(read|delivered|sent|خوانده شد|تحویل داده شد|ارسال شد)$/i.test(al)) return true;
+        var al = cleanT(labelled[li].getAttribute('aria-label') || '');
+        if (/^(read|delivered|sent)$/i.test(al)) return true;
+        if (/خوانده|تحویل داده|ارسال شد|ارسال‌شده/.test(al) &&
+            !/خوانده‌نشده|خوانده نشده|unread/i.test(al)) return true;
       }
       return false;
     }
     function rowNamePreview(row) {
       var lines = (row.innerText || '').split('\n')
-        .map(function(x){ return x.replace(/\s+/g,' ').trim(); })
-        .filter(function(x){ return x.length > 0; });
+        .map(cleanT).filter(function(x){ return x.length > 0; });
       if (lines.length < 2) return null;
       var titled = row.querySelectorAll('span[title]');
       var name = (titled.length > 0
@@ -471,40 +590,39 @@ const unreadProbeJs = r'''
       return {name: name, text: text};
     }
     function noteBadgeRow(row, n) {
-      if (!row) return;
+      if (!row) return false;
       var np = rowNamePreview(row);
-      if (!np) return;
-      if (isOwnPreviewRow(row) ||
-          /^(you|شما)\s*:/i.test(np.text) ||
-          /^[✓✔]{1,2}\s/.test(np.text)) {
-        // Own-sent preview: record for suppression, NEVER
-        // signature / notification body.
-        if (np.text && !ownPreviewText) {
-          ownPreviewText = np.text.replace(/^(you|شما)\s*:\s*/i, '');
-        }
-        return;
+      if (!np) return false;
+      var rid = row.getAttribute('data-id') || '';
+      if (!rid) {
+        var idEl = row.querySelector('[data-id*="@"]');
+        if (idEl) rid = idEl.getAttribute('data-id') || '';
       }
-      if (np.text) {
-        var rid = row.getAttribute('data-id') || '';
-        if (!rid) {
-          var idEl = row.querySelector('[data-id*="@"]');
-          if (idEl) rid = idEl.getAttribute('data-id') || '';
-        }
-        var part = np.name + '|' + np.text + '|' + n + '|' + rid;
-        if (sigParts.indexOf(part) < 0) sigParts.push(part);
-        if (!unreadText) {
-          unreadName = np.name; unreadText = np.text;
-          unreadId = rid;
-        }
+      // Signature identity WITHOUT preview (see header).
+      var part = np.name + '||' + n + '|' + rid;
+      if (sigParts.indexOf(part) < 0) sigParts.push(part);
+      var previewOwn = isOwnPreviewRow(row) ||
+        /^(you|شما)\s*:/i.test(np.text) ||
+        /^[✓✔]{1,2}\s/.test(np.text) ||
+        ownTexts.indexOf(cleanT(np.text)) >= 0;
+      if (previewOwn) {
+        if (np.text) { noteOwn(np.text); if (!ownPreviewText) ownPreviewText = cleanT(np.text); }
+        return true;
       }
+      if (np.text && !unreadText) {
+        unreadName = np.name; unreadText = np.text; unreadId = rid;
+      }
+      return true;
     }
     function badgeRowOf(el) {
       var row = el.closest('[data-testid="cell-frame-container"]');
       if (row) return row;
       row = el.closest('[role="listitem"], [role="row"]');
-      // A listitem outside the chat pane is nav/filter UI,
-      // never a chat row — reject it (1.1.72 root cause).
       if (row && pane && !pane.contains(row)) return null;
+      // No pane (mobile, chat open): a listitem that is not
+      // a chat cell is nav/divider UI, never a chat row.
+      if (row && !pane &&
+          !row.querySelector('[data-testid="cell-frame-container"]')) return null;
       return row;
     }
     var badgeScope = pane || document;
@@ -517,118 +635,54 @@ const unreadProbeJs = r'''
               label.match(/(unread|خوانده‌نشده)[^\d]*(\d+)/i);
       if (m) {
         var n = parseInt(m[1].match(/\d+/) ? m[1] : m[2], 10);
-        if (!isNaN(n) && n > 0) {
+        // Count ONLY badges owned by a real chat row: nav
+        // badges and the open-chat unread divider must not
+        // inflate the count (1.1.73 mechanism 2).
+        if (!isNaN(n) && n > 0 && noteBadgeRow(badgeRowOf(els[i]), n)) {
           badges += n;
-          noteBadgeRow(badgeRowOf(els[i]), n);
         }
       }
     }
-    // Icon-only unread counts (no aria-label wording).
     if (badges === 0) {
-      var icons = badgeScope.querySelectorAll(
+      var icons2 = badgeScope.querySelectorAll(
         '[data-testid="icon-unread-count"], [data-icon="unread-count"]');
-      for (var k = 0; k < icons.length; k++) {
-        var num = parseInt((icons[k].innerText || '').trim(), 10);
-        if (!isNaN(num) && num > 0) {
+      for (var k = 0; k < icons2.length; k++) {
+        var num = parseInt((icons2[k].innerText || '').trim(), 10);
+        if (!isNaN(num) && num > 0 &&
+            noteBadgeRow(badgeRowOf(icons2[k]), num)) {
           badges += num;
-          noteBadgeRow(badgeRowOf(icons[k]), num);
         }
       }
     }
-    // Generic badge fallback (Rubika/Telegram/IG): numeric
-    // unread/badge elements, row = nearest list item only,
-    // never a climbed container.
-    if (badges === 0) {
-      var gen = badgeScope.querySelectorAll(
-        '[class*="unread" i], [class*="badge" i]');
+    if (badges === 0 && pane) {
+      var gen = pane.querySelectorAll('[class*="unread" i], [class*="badge" i]');
       for (var g = 0; g < gen.length && g < 40; g++) {
         var gt = (gen[g].innerText || '').trim();
         if (/^\d{1,3}$/.test(gt)) {
           var gn = parseInt(gt, 10);
-          if (!isNaN(gn) && gn > 0) {
+          if (!isNaN(gn) && gn > 0 &&
+              noteBadgeRow(gen[g].closest(
+                '[role="listitem"], [role="row"], li, [data-testid="cell-frame-container"]'), gn)) {
             badges += gn;
-            noteBadgeRow(
-              gen[g].closest('[role="listitem"], [role="row"], li, [data-testid="cell-frame-container"]'),
-              gn);
           }
         }
       }
     }
-    // Top chat row own preview (suppression evidence even
-    // when that chat has no badge — the usual own-send case).
-    if (pane && !ownPreviewText) {
-      var topRow = pane.querySelector('[data-testid="cell-frame-container"]');
-      if (topRow && isOwnPreviewRow(topRow)) {
-        var tnp = rowNamePreview(topRow);
-        if (tnp && tnp.text) {
-          ownPreviewText = tnp.text.replace(/^(you|شما)\s*:\s*/i, '');
+    // Own previews from ALL chat rows (suppression evidence
+    // in the background view, where there is no open chat).
+    if (pane) {
+      var rows = pane.querySelectorAll('[data-testid="cell-frame-container"]');
+      for (var ri = 0; ri < rows.length && ri < 30; ri++) {
+        if (isOwnPreviewRow(rows[ri])) {
+          var rnp = rowNamePreview(rows[ri]);
+          if (rnp && rnp.text) {
+            noteOwn(rnp.text);
+            if (!ownPreviewText) ownPreviewText = cleanT(rnp.text);
+          }
         }
       }
     }
-    // Last incoming bubble in the open chat (1.1.65). WhatsApp:
-    // .message-in rows, data-pre-plain-text="[HH:MM, date] Name: "
-    // on the copyable span; text in span.selectable-text.
-    // Telegram Web: .message.is-in / .bubble.is-in.
-    var lastIn = '', header = '', inProven = false, inSender = '', inText = '';
-    try {
-      var hdr = document.querySelector(
-        '#main header span[title], #main header [data-testid="conversation-info-header-chat-title"], #main header span[dir="auto"], .chat-info .peer-title, .topbar .peer-title');
-      if (hdr) header = (hdr.getAttribute('title') || hdr.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-      if (!header) {
-        var hdrEl = document.querySelector('#main header');
-        if (hdrEl) header = ((hdrEl.innerText || '').split('\n')[0] || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-      }
-      // PROVEN incoming only (1.1.69). Classify every
-      // candidate row: outgoing markers (data-id true_,
-      // message-out, is-out, tail-out) ALWAYS win; incoming
-      // requires data-id false_ / message-in / is-in /
-      // tail-in. The old copyable-text fallback (any bubble
-      // not under message-out) notified Aref's OWN sent
-      // «منتظرم» on 2026-12-13 23:45 — removed, no fallback.
-      var cands = document.querySelectorAll(
-        '#main [data-id], #main .message-in, #main .message-out, .message.is-in, .message.is-out, .bubble.is-in, .bubble.is-out');
-      var row = null; var ownRowEl = null;
-      var inId = '', ownId = '';
-      function jidOf(did) {
-        var mm = did.match(/^(?:true|false)_(.+?@(?:c\.us|g\.us|lid|broadcast))_/);
-        return mm ? mm[1] : '';
-      }
-      for (var ci = 0; ci < cands.length; ci++) {
-        var el = cands[ci];
-        var did = el.getAttribute('data-id') || '';
-        var cls = (el.className && el.className.baseVal !== undefined)
-          ? el.className.baseVal : (el.className || '');
-        var isOut = did.indexOf('true_') === 0 ||
-          /(^|\s)(message-out|is-out)(\s|$)/.test(cls) ||
-          !!el.querySelector('[data-icon="tail-out"]');
-        if (isOut) { ownRowEl = el; var oj = jidOf(did); if (oj) ownId = oj; continue; }
-        var isIn = did.indexOf('false_') === 0 ||
-          /(^|\s)(message-in|is-in)(\s|$)/.test(cls) ||
-          !!el.querySelector('[data-icon="tail-in"]');
-        if (isIn) { row = el; var ij = jidOf(did); if (ij) inId = ij; }
-      }
-      if (row) {
-        var pre = row.querySelector('[data-pre-plain-text]');
-        var meta = pre ? (pre.getAttribute('data-pre-plain-text') || '') : '';
-        var txtEl = row.querySelector('span.selectable-text, .translatable-message, .message-text, .text-content');
-        var txt = ((txtEl && txtEl.innerText) || '')
-          .replace(/\s+/g, ' ').trim().slice(0, 200);
-        if (txt) {
-          lastIn = (meta.replace(/\s+/g, ' ').trim() + '|' + txt).slice(0, 280);
-          inProven = true; inText = txt;
-          var sm = meta.match(/^\[[^\]]*\]\s*([^:]+):/);
-          if (sm) inSender = sm[1].trim().slice(0, 80);
-        }
-      }
-    } catch (e2) {}
-    var lastOwn = '';
-    try {
-      if (typeof ownRowEl !== 'undefined' && ownRowEl) {
-        var ownTxtEl = ownRowEl.querySelector('span.selectable-text, .translatable-message, .message-text, .text-content');
-        lastOwn = ((ownTxtEl && ownTxtEl.innerText) || '')
-          .replace(/\s+/g, ' ').trim().slice(0, 200);
-      }
-    } catch (e3) {}
+    if (!lastOwn && ownTexts.length) lastOwn = ownTexts[ownTexts.length - 1];
     return JSON.stringify({title: title, badges: badges,
       sig: sigParts.slice(0, 5).join(' | '),
       conflict: conflict, loggedOut: loggedOut, loggedIn: loggedIn, errorPage: errorPage,
@@ -636,9 +690,8 @@ const unreadProbeJs = r'''
       inSender: inSender, inText: inText,
       unreadName: unreadName, unreadText: unreadText,
       lastOwn: lastOwn, ownPreview: ownPreviewText,
-      inId: (typeof inId !== 'undefined' ? inId : ''),
-      ownId: (typeof ownId !== 'undefined' ? ownId : ''),
-      unreadId: unreadId,
+      ownTexts: ownTexts,
+      inId: inId, ownId: ownId, unreadId: unreadId,
       href: location.href, vis: document.visibilityState || ''});
   } catch (e) {
     return JSON.stringify({title: document.title || '', badges: 0, sig: '', conflict: false, loggedOut: false, errorPage: false, lastIn: '', header: '', href: location.href, vis: ''});

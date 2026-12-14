@@ -129,12 +129,15 @@ void main() {
     test('probe JS: pane-scoped badges, no row climbing', () {
       expect(unreadProbeJs, contains('badgeScope'));
       expect(unreadProbeJs, contains('pane.contains(row)'));
-      expect(unreadProbeJs, contains('status-dblcheck'));
+      expect(unreadProbeJs, contains('dblcheck'));
       expect(unreadProbeJs, contains('ownPreview'));
       expect(unreadProbeJs, isNot(contains('up < 8')));
     });
 
-    test('sender id == own account id (self-chat) -> suppressed', () {
+    test('chat jid equal both directions -> still incoming (1.1.73)', () {
+      // WhatsApp data-id jid is the CHAT id for true_ and
+      // false_ alike; equality suppressed every 1:1
+      // incoming notification in 1.1.72 (05:32 video).
       const cur = UnreadProbe(
         chatHeader: 'عارف',
         incomingProven: true,
@@ -144,7 +147,7 @@ void main() {
         incomingId: '989120000000@c.us',
         ownId: '989120000000@c.us',
       );
-      expect(cleanMessageNotification(cur), isNull);
+      expect(cleanMessageNotification(cur)!.body, 'یادداشت خودم');
       const other = UnreadProbe(
         chatHeader: 'نگهبان VPN5G',
         incomingProven: true,

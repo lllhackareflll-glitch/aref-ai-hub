@@ -1395,6 +1395,9 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           _lastProbe = null;
           return;
         }
+        for (final t in probe.ownTexts) {
+          WebNotificationBridge.noteOwnSent(widget.account.id, t);
+        }
         var decision = evaluateUnread(_lastProbe, probe);
         final prev = _lastProbe;
         if (!decision.notify && prev == null) {
@@ -1413,7 +1416,10 @@ class _ProfileBrowserScreenState extends State<ProfileBrowserScreen>
           // (23:45 live: own «منتظرم» notified with junk
           // «پیام جدید در واتساپ (0 خوانده‌نشده)» body.)
           final clean = cleanMessageNotification(probe);
-          if (clean == null) {
+          if (clean == null && isOwnExplained(probe)) {
+            // 1.1.73: already answered; preview is own
+            // reply. Baseline already advanced above.
+          } else if (clean == null) {
             // 1.1.70: retry next probe; never save signature
             // for a notification that was not sent.
             _lastProbe = prev;

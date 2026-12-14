@@ -257,7 +257,7 @@ class AppSectionsConfig {
   Map<String, dynamic> toJson() => {
         'version': 1,
         'sections': {
-          for (final id in sectionIds) id: sections[id]!.toJson(),
+          for (final id in sectionIds) id: configFor(id).toJson(),
         },
       };
 
