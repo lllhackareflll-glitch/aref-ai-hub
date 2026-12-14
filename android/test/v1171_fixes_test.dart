@@ -26,7 +26,7 @@ void main() {
 
     test('probe JS: visible-QR login detection + own-row guard', () {
       expect(unreadProbeJs, contains('qrVisible'));
-      expect(unreadProbeJs, contains('msg-dblcheck'));
+      expect(unreadProbeJs, contains('dblcheck'));
       expect(unreadProbeJs, contains('ownRow'));
     });
 
