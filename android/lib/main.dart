@@ -63,8 +63,26 @@ OsNotificationLaunch? _pendingNotificationLaunch;
 /// screen).
 Future<void> Function()? _rerunRootGateCheck;
 
+/// Desktop behind a proxy (1.1.74 Linux gate): Dart's HttpClient
+/// ignores http_proxy/https_proxy env vars, so on a machine whose
+/// only egress is a proxy every backend call timed out
+/// («بک‌اند پاسخ نداد») while curl worked. Honour the standard
+/// env vars when present; no env = direct, unchanged behaviour.
+class _EnvProxyOverrides extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    final client = super.createHttpClient(context);
+    client.findProxy = HttpClient.findProxyFromEnvironment;
+    return client;
+  }
+}
+
 Future<void> main([List<String> args = const []]) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.environment.keys.any(
+      (k) => k.toLowerCase().endsWith('_proxy'))) {
+    HttpOverrides.global = _EnvProxyOverrides();
+  }
   await WindowsTrayService.init();
   for (final a in args) {
     if (a.startsWith('turkbot://')) {

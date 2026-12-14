@@ -25,7 +25,7 @@ class TermsGate extends StatefulWidget {
 ۵. برای کارکرد درست اعلان‌ها و ورود به حساب‌ها، برنامه ممکن است به اینترنت و مجوز اعلان نیاز داشته باشد.
 ۶. با ادامه، این قوانین را می‌پذیرید.
 
-TurkBot 1.1.54''';
+TurkBot''';
 
   @override
   State<TermsGate> createState() => _TermsGateState();
