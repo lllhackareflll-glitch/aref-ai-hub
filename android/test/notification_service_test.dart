@@ -78,4 +78,31 @@ void main() {
     await NotificationService().add(msg('n3', 'بعد از خرابی'));
     expect((await NotificationService().list()).map((e) => e.id), ['n3']);
   });
+
+  test('mark-read tombstone: same message never re-notifies',
+      () async {
+    final notified = <String>[];
+    final cancelled = <String>[];
+    NotificationService.osNotifier = (n) async => notified.add(n.id);
+    NotificationService.osCanceller = (id) async => cancelled.add(id);
+    addTearDown(() => NotificationService.osCanceller = null);
+
+    await NotificationService().add(msg('n1', 'سلام عارفم'));
+    expect(notified, ['n1']);
+    // «خوانده شد» action: delete + OS dismiss.
+    await NotificationService().delete('n1');
+    expect(cancelled, ['n1']);
+    expect(await NotificationService().list(), isEmpty);
+    expect(await NotificationService().unreadCount(), 0);
+
+    // Background sync re-detects the same unread web message:
+    // it must NOT come back (15:04 video — button looked dead).
+    await NotificationService().add(msg('n2', 'سلام عارفم'));
+    expect(notified, ['n1']);
+    expect(await NotificationService().list(), isEmpty);
+
+    // A genuinely new message still notifies.
+    await NotificationService().add(msg('n3', 'پیام تازه'));
+    expect(notified, ['n1', 'n3']);
+  });
 }

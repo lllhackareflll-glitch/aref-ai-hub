@@ -124,6 +124,48 @@ class AppNotification {
 
 class NotificationService {
   static const _key = 'turkbot_notifications';
+
+  /// 1.1.74 mark-read tombstones (Aref 15:04 video): tapping
+  /// «خوانده شد» deleted the entry — and with it the only
+  /// dedupe evidence — so the background sync re-detected the
+  /// same still-unread web message seconds later and re-posted
+  /// the OS notification; the button looked dead. Deleted
+  /// signatures are remembered 24h and add() refuses them.
+  static const _tombstoneKey = 'turkbot_notification_tombstones';
+
+  Future<Map<String, int>> _tombstones() async {
+    try {
+      final raw = await _storage.read(key: _tombstoneKey);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      final cutoff =
+          DateTime.now().subtract(const Duration(hours: 24));
+      return {
+        for (final e in decoded.entries)
+          if (e.value is int &&
+              DateTime.fromMillisecondsSinceEpoch(e.value as int)
+                  .isAfter(cutoff))
+            e.key.toString(): e.value as int,
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _tombstone(Iterable<AppNotification> items) async {
+    final real = items.where(
+        (n) => n.accountId != 'system' && n.accountId != 'council');
+    if (real.isEmpty) return;
+    try {
+      final map = await _tombstones();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final n in real) {
+        map['${n.accountId}|${n.body.trim()}'] = now;
+      }
+      await _storage.write(key: _tombstoneKey, value: jsonEncode(map));
+    } catch (_) {}
+  }
   static const _storage = FlutterSecureStorage();
 
   /// Item 5: OS mirror hooks, set once by main.dart at startup
@@ -275,6 +317,15 @@ class NotificationService {
 
     final dup = items.any(sameEvent);
     if (dup) return;
+    // 1.1.74: a message the user already marked read /
+    // dismissed must never re-notify from background sync.
+    if (item.accountId != 'system' && item.accountId != 'council') {
+      final stones = await _tombstones();
+      if (stones.containsKey(
+          '${item.accountId}|${item.body.trim()}')) {
+        return;
+      }
+    }
     items.insert(0, item);
     if (items.length > _maxKept) items.removeRange(_maxKept, items.length);
     await _save(items);
@@ -293,6 +344,7 @@ class NotificationService {
     final items = await list();
     final kept = items.where((n) => n.id != id).toList();
     if (kept.length != items.length) await _save(kept);
+    await _tombstone(items.where((n) => n.id == id));
     await _cancelOs(id);
   }
 
@@ -303,6 +355,8 @@ class NotificationService {
     final kept = items.where((n) => n.accountId != accountId).toList();
     if (kept.length != items.length) {
       await _save(kept);
+      await _tombstone(
+          items.where((n) => n.accountId == accountId));
       for (final n in items) {
         if (n.accountId == accountId) await _cancelOs(n.id);
       }
@@ -354,6 +408,7 @@ class NotificationService {
     final items = await list();
     if (items.isNotEmpty) {
       await _save(const []);
+      await _tombstone(items);
       // Item 5: dismiss their OS notifications too.
       for (final n in items) {
         await _cancelOs(n.id);
